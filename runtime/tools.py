@@ -22,7 +22,7 @@ VENV = ENV / "venv"
 _EXE = ".exe" if sys.platform == "win32" else ""
 PYTHON = VENV / ("Scripts" if _EXE else "bin") / f"python{_EXE}"
 PROGRAMS = {"uv": "uv", "gh": "gh", "jq": "jq", "ripgrep": "rg", "powershell": "pwsh", "node": "node" if _EXE else "bin/node"}
-BUILT = {"dotnet": "dotnet", "computer_use": "computer_use"}  # computer_use の操作プログラムと、その組み立てと実行に使う .NET SDK。使うホストだけに入れる。
+BUILT = {"dotnet": "dotnet", "computer_use": "computer_use", "libdatachannel": "bin/datachannel.dll"}  # computer_use の操作プログラムと、その組み立てと実行に使う .NET SDK、配信の部品。使うホストだけに入れる。
 # PATH には置かないもの。powershell は一緒に入っている .NET の DLL をほかのプログラムが拾わないように、node は画面のビルドだけに使い、会話が扱うプロジェクトの Node.js と替わらないように。
 _APART = {"powershell", "node"}
 GUIDE = "本人の端末で sagisysctl install を実行してください"
@@ -38,8 +38,9 @@ def installed() -> dict[str, dict[str, str]]:
 
 
 def file(name: str) -> str:
-    """実行ファイルの、版のフォルダからの場所。"""
-    return (PROGRAMS | BUILT)[name] + _EXE
+    """実行ファイルか DLL の、版のフォルダからの場所。"""
+    found = (PROGRAMS | BUILT)[name]
+    return found if found.endswith(".dll") else found + _EXE
 
 
 def program(name: str) -> Path:

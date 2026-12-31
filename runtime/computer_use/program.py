@@ -11,9 +11,9 @@ PICTURES = Path(__file__).parents[1] / "chrome/extension"  # トレイの絵。c
 def version(dotnet: str) -> str:
     """ソースと、取り込む絵の中身と、.NET の版で決まる。使う .NET の場所は、組み立てのときに実行ファイルに書く（computer_use.csproj）。"""
     found = sha256(f"{dotnet}\0".encode())
-    for path in sorted([*SOURCE.iterdir(), *PICTURES.glob("icon*.png")]):
+    for path in sorted([*SOURCE.iterdir(), *(SOURCE / "media").iterdir(), *PICTURES.glob("icon*.png")]):
         if path.is_file():
-            found.update(f"{path.name}\0{sha256(path.read_bytes()).hexdigest()}\0".encode())
+            found.update(f"{path.relative_to(SOURCE.parents[2]).as_posix()}\0{sha256(path.read_bytes()).hexdigest()}\0".encode())
     return found.hexdigest()[:16]
 
 

@@ -31,6 +31,7 @@ NUMBER = r"[1-9][0-9]{0,17}"
 FILE_ID = r"[0-9a-f]{32}"
 FILE = rf"attachments/{FILE_ID}"  # 添付
 PARTNER = r"partners/[a-z][a-z0-9_-]{0,31}"
+STREAM = r"[a-z0-9][a-z0-9_-]{0,31}"  # 配信の名前
 MAX_FILES = 8
 GZIP_MIN = 1024  # これより小さい応答は圧縮しない
 GZIP_LEVEL = 6  # 12 MB の JSON で 0.2 秒ほど
@@ -100,6 +101,11 @@ def _message_fields(body: Body) -> Fields:
     return {"text": _string, "files": _file_ids} if "files" in body else {"text": _text}
 
 
+def _watch_fields(body: Body) -> Fields:
+    """offer は、候補の接続先（ice）だけを聞くときに省く。"""
+    return {"name": _match(STREAM), **({"offer": _text} if "offer" in body else {})}
+
+
 def _refresh_fields(body: Body) -> Fields:
     return {"provider": PROVIDER, **({"refresh": _flag} if "refresh" in body else {})}
 
@@ -121,6 +127,7 @@ GET_ROUTES = (
     (r"events|overview", r"after=[0-9]{1,19}"),
     (rf"{JOB}/output|{FILE}/data", r"offset=[0-9]{1,19}"),
     (rf"{PARTNER}/icon|user/icon", ""),
+    (r"streaming", ""),
 )
 POST_ROUTES = (
     (r"conversations", _start_fields),
@@ -134,6 +141,11 @@ POST_ROUTES = (
     (rf"{CALL}/steer", {"message": _number, "text": _text}),
     # パートナーの新しい会話を始める。前の会話は履歴に残る。
     (rf"{PARTNER}/conversation", dict[str, Check]()),
+    # 操作の許可待ちを取り消す。許可の設定は変わらない。許可と拒否は、操作先の画面だけで受け付ける。
+    (r"requests/[0-9a-f]{32}/cancel", dict[str, Check]()),
+    # 配信を見る・止める。作る・変えるのは会話だけ。
+    (r"streaming/connect", _watch_fields),
+    (r"streaming/destroy", {"name": _match(STREAM)}),
 )
 PUT_ROUTES = (
     (rf"{FILE}/data", {"offset": _count, "data": _text}),

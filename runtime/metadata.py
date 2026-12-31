@@ -115,8 +115,21 @@ class PeerReplied(TypedDict):
     failed: NotRequired[bool]
 
 
+@final
+class Permitted(TypedDict):
+    """Chrome か computer_use で、本人が確認の画面で答えた。host は操作先、target はサイトかアプリ（タブの一覧と閲覧履歴なら Chrome）。項目は GET /requests と同じ。"""
+    kind: Literal["permission"]
+    request: str
+    feature: Literal["chrome", "computer_use"]
+    host: str
+    target: str
+    needs: str
+    action: str | None
+    result: Literal["allowed", "denied"]
+
+
 Notice = (Replied | Reported | Resulted | JobEnded | LongJob | Available | Booted | Unrevived | Briefed | HandedOver
-          | PeerAsked | PeerReplied)
+          | PeerAsked | PeerReplied | Permitted)
 Metadata = Talk | Notice
 
 

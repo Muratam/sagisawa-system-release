@@ -2,6 +2,7 @@
 
 電文は種類（channel）ごとに別の受け手へ渡す。受け手はその種類でできることだけを持つ。supervisor は HTTP API の振り分けに渡らない。
 本人の操作（relay.py）と、会話のコマンドからの読み取り（remote.py）と、チャットとパートナーからの Chrome と computer_use の操作（drive.py）は、別の種類・別の受け手で、それぞれ許した経路だけを通す。
+本人の許可の答え（requests.py）は、待っている依頼を進めるだけで、発言や操作にはつながらない。
 """
 import asyncio
 import json

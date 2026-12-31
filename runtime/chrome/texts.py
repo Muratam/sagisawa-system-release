@@ -45,6 +45,7 @@ ERRORS = {
     "option": (409, "選択肢を特定できません。options を確認してください"),
     "file": (409, "ファイルを選ぶ欄です。upload で渡してください"),
     "no_input": (409, "ファイルを渡せる場所が見つかりません。入力欄やドロップ先を指定し直すか、本人に操作を頼んでください"),
+    "no_page": (404, "指定した id は閲覧履歴にありません。GET /chrome/history の pages にある id を指定してください"),
     "download": (404, "この会話には指定の id のダウンロード記録がありません。id を確認してください"),
     "unstarted": (409, "クリック後にダウンロードの開始を確認できませんでした。押し直さず、opened の新しいタブや snapshot で結果を確認してください"),
     "mixed": (409, "同じ URL のダウンロードが重なり、対象を特定できません。Chrome の保存先に残ったファイルの確認を本人に頼んでください"),
@@ -58,7 +59,7 @@ ERRORS = {
     "frame": (409, "指定したのは埋め込み枠です。target の ref を frame に渡し、snapshot や find で枠内の要素を探してください"),
     "not_frame": (400, "frame には role が iframe の要素の ref を指定してください"),
     "unframed": (409, "枠を特定できないか、埋め込み枠で使えない操作です。撮影には一番外側の枠の ref を指定してください。枠内の drag は real を省いてください。枠をまたぐドラッグや別サイトの枠からのダウンロードは本人に頼んでください"),
-    "dialog": (409, "ダイアログが開いているため、今回は操作していません。dialog の state が open なら POST /chrome/dialog で答え、manual なら本人に Chrome での回答を頼んでください"),
+    "dialog": (409, "ダイアログが開いているため、今回は操作していません。dialog の state が open なら POST /chrome/input/dialog で答え、manual なら本人に Chrome での回答を頼んでください"),
     "manual": (409, "このダイアログには本人が Chrome で回答する必要があります"),
     "no_dialog": (409, "指定した id のダイアログはすでに閉じています。本人が先に答えた可能性があります。今の dialog とページを確認してください"),
     "no_prompt": (400, "text を指定できるのは prompt に accept: true で答えるときだけです"),
@@ -68,26 +69,28 @@ ERRORS = {
     "unrecorded": (409, "このタブには通信の記録がありません。network に record: true を渡して記録を始めてから、reload などで通信を起こしてください"),
     "heavy": (409, "画像または PDF が大きすぎます。screenshot で範囲を絞ってください"),
     "timeout": (408, "時間内に条件を満たしませんでした"),
-    "repeated": (409, "前回の操作（previous）の結果が届かなかったため、今回は実行していません。次に同じ操作を送ると実行されます。先に GET /chrome/history とページで前回の結果を確認してください"),
+    "repeated": (409, "前回の操作（previous）の結果が届かなかったため、今回は実行していません。次に同じ操作を送ると実行されます。先に GET /chrome/actions/history とページで前回の結果を確認してください"),
     # 本人の許可。どれも操作していない
-    "permission": (403, "このサイトで必要な許可がありません。本人に操作先の Chrome の拡張機能で site と必要な許可（needs）を確認してもらってください"),
+    "permission": (403, "サイト（site）と必要な許可（needs）を本人に伝え、操作先の Chrome 拡張「鷺沢システム」の「確認待ち」で回答を求めてください"),
     "denied_site": (403, "本人がこのサイトの読み取りと操作を断っています"),
-    "confirm": (409, "操作を保留しました。本人に操作先の Chrome の拡張機能で内容を確認してもらい、「1 回だけ許可」が選ばれたら同じ操作を送ってください"),
+    "confirm": (409, "まだ実行していません。何をするかを本人に伝えてください。サイト（site）や操作名・取得条件（action）もあれば伝え、操作先の Chrome 拡張「鷺沢システム」の「確認待ち」で回答を求めてください"),
+    "disallowed": (403, "操作先の Chrome 拡張「鷺沢システム」で「許可しない」に設定されています。別の手段で取得しないでください"),
+    "ungranted": (403, "拡張機能に閲覧履歴を読む権限がありません。本人に操作先の Chrome 拡張「鷺沢システム」の「サイトの許可」で「Chrome で許可する」を押し、確認に答えてもらってください"),
     "declined": (403, "本人がこの操作を断りました"),
     "secret": (403, "パスワードなどの秘密の欄です。本人に入力を頼んでください"),
     # 接続と、時間切れ
     "late": (503, "前の操作を待つ間に時間切れになりました。今回の操作は開始していません"),
     "stuck": (504, "ページが応答しません。読み込み中か、ダイアログが出ている可能性があります。操作していません"),
-    "uncertain": (504, "操作を送りましたが、結果は不明です。繰り返さず、GET /chrome/history と snapshot で確認してください"),
-    "paused": (504, "ダイアログでページが止まりました。操作が届いた可能性があります。繰り返さず、回答後に GET /chrome/history とページで結果を確認してください"),
-    "pending": (504, "移動の結果は不明です。操作を繰り返さず、GET /chrome/history と GET /chrome/tabs で確認してください"),
+    "uncertain": (504, "操作を送りましたが、結果は不明です。繰り返さず、GET /chrome/actions/history と snapshot で確認してください"),
+    "paused": (504, "ダイアログでページが止まりました。操作が届いた可能性があります。繰り返さず、回答後に GET /chrome/actions/history とページで結果を確認してください"),
+    "pending": (504, "移動の結果は不明です。操作を繰り返さず、GET /chrome/actions/history と GET /chrome/tabs で確認してください"),
     "stopped": (503, "Chrome との接続が切れたため、操作を開始しませんでした"),
     "unknown": (502, "拡張機能がこの操作に対応していません。本人に chrome://extensions で再読み込みを依頼してください"),
-    "failed": (502, "操作が途中まで進んだ可能性があります。繰り返さず、GET /chrome/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください"),
+    "failed": (502, "操作が途中まで進んだ可能性があります。繰り返さず、GET /chrome/actions/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください"),
 }
-LATE = "Chrome の応答が時間内に届かず、結果は不明です。操作を繰り返さず、GET /chrome/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください"
-LOST = "操作の途中で接続が切れました。結果は不明です。操作を繰り返さず、再接続後に GET /chrome/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください。"
-UNSURE = "結果は不明です。操作が遅れて実行されることがあります。繰り返さず、少し待ってから同じ host を付けて GET /chrome/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください"
+LATE = "Chrome の応答が時間内に届かず、結果は不明です。操作を繰り返さず、GET /chrome/actions/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください"
+LOST = "操作の途中で接続が切れました。結果は不明です。操作を繰り返さず、再接続後に GET /chrome/actions/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください。"
+UNSURE = "結果は不明です。操作が遅れて実行されることがあります。繰り返さず、少し待ってから同じ host を付けて GET /chrome/actions/history で状況を調べ、GET /chrome/tabs や snapshot で結果を確認してください"
 OLD = "{peer} の鷺沢システムが古いため、操作しませんでした。{peer} で鷺沢システムを更新し、再起動してください"
 LARGE_FILE = "一度に渡せるファイルの大きさは合計 50 MiB までです"
 SLOW = "ファイルの転送が時間切れになりました。まだページには渡していません。同じ upload を送ると転送を再開します"

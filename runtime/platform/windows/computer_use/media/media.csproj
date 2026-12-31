@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    配信の映像と音を扱う部品。Direct3D 11・窓の取得・音の取得と、WebRTC との境目（Edge.cs）。
+    毎秒何十回も作っては離すので、COM をポインタのまま使う（NativeMethods.json の allowMarshaling）。この設定は組み立ての単位ごとなので、UI Automation を使う本体と分ける。
+    窓の許可と会話のことは知らない。
+  -->
+  <PropertyGroup>
+    <AssemblyName>media</AssemblyName>
+    <RootNamespace>ComputerUse.Media</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 音のエンコードとデコード（Opus）。Windows の標準には、エンコードがない。 -->
+    <PackageReference Include="Concentus" Version="[2.2.3]" GeneratePathProperty="true" />
+    <!-- 部品のライセンスの文。libdatachannel の分は、配布物のまま env/libdatachannel/ にある。その中で文が抜けている plog だけを、ここで補う。 -->
+    <None Include="$(PkgConcentus)/LICENSE" Link="licenses/Concentus.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="plog-LICENSE.txt" Link="licenses/plog.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

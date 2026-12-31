@@ -32,13 +32,14 @@ localhost のポートは [`config/system.toml`](../../examples/system.toml) の
 
 | 経路 | 内容 |
 |---|---|
-| 空・`index.html`・`elements.js`・`partner.js` | 画面の入口。毎回再検証する |
+| 空・`index.html`・`elements.js`・`partner.js`・`stream.js` | 画面の入口。毎回再検証する |
 | `assets/<名前>` | ハッシュ付きの名前のファイル。1 年保存する |
 | `GET api/health` | `{"ok": true}`。見回り用で、本人確認も `Host` の検査もしない |
 | `GET api/peers` | このホストの名前と、直接つないだホストの一覧 |
 | `api/v1/…` | このホストのランタイム。`…` はランタイムの `/api/v1/` より後と同じ |
 | `api/peers/<名前>/v1/…` | 別のホストのランタイム |
 
+- [映像と音声の配信](../../docs/api.md#映像と音声の配信)では `GET streaming`、`POST streaming/connect`、`POST streaming/destroy` を中継する。
 - **ランタイムへの中継は `ROUTES` にある操作に限る。** ランタイムに経路を足しても、ここに書くまで `404`。項目の過不足や形式の誤りは `400`。クエリの `host` は断る。
 - 書き込みには、操作先の `GET overview` か `GET status` で得た `instance` を `X-Sagisawa-Instance` に付ける。本文は 256 KiB までの JSON。
 - 別のホストに送る前の切断は、書き込みなら `424`（未送信）、読み取りなら `503`。送った後の切断と、応答がないときは `504`。同時に待つのは 12 件までで、超えたらすぐ `424` か `503` を返す。

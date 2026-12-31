@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json.Serialization;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Security;
@@ -13,7 +14,12 @@ using Windows.Win32.System.Threading;
 namespace ComputerUse;
 
 /// <summary>許可の単位。Key で見分け、Name と Origin（発行元か場所）は本人に見せる。Closed なら、許可を求めずに断る。</summary>
-sealed record App(string Key, string Name, string Origin, bool Closed = false);
+sealed record App(string Key, string Name, string Origin, bool Closed = false)
+{
+    /// <summary>ストアアプリならそのパッケージ、署名があればその名前。別の実行ファイルが同じアプリの部品かを見分けるのに使う。</summary>
+    [JsonIgnore] public string? Package { get; init; }
+    [JsonIgnore] public string? Signer { get; init; }
+}
 
 /// <summary>
 /// 窓のアプリを、窓の題名やファイル名のように簡単に偽れる情報を使わずに見分ける。
@@ -31,7 +37,13 @@ static class Apps
     static readonly ConcurrentDictionary<(string Path, DateTime Written), App> files = [];
 
     /// <summary>process は、窓のプロセス。</summary>
-    public static unsafe App Of(HWND window, uint process)
+    public static App Of(HWND window, uint process)
+    {
+        var app = Of(process);
+        return ClosedClasses.Contains(Surface.Class(window)) ? app with { Closed = true } : app;
+    }
+
+    public static App Of(uint process)
     {
         using var opened = PInvoke.OpenProcess_SafeHandle(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, process);
         if (opened.IsInvalid || Elevated(opened) || Path(opened) is not { } path)
@@ -45,8 +57,7 @@ static class Apps
         {
             return Unknown;  // 更新などで、動いている間に実行ファイルがなくなった。
         }
-        return process == Environment.ProcessId || path == Environment.ProcessPath || Forbidden(path) || ClosedClasses.Contains(Surface.Class(window))
-            ? app with { Closed = true } : app;
+        return process == Environment.ProcessId || path == Environment.ProcessPath || Forbidden(path) ? app with { Closed = true } : app;
     }
 
     /// <summary>ファイルの本当の場所。区切りの違い、「..」、短い名前、リンクをなくし、動いているプロセスの場所（Path）と比べられるようにする。path は絶対パス。</summary>
@@ -114,6 +125,17 @@ static class Apps
         return PInvoke.QueryFullProcessImageName(process, PROCESS_NAME_FORMAT.PROCESS_NAME_WIN32, path, ref size) ? new string(path[..(int)size]) : null;
     }
 
+    /// <summary>
+    /// 別の実行ファイルが、同じアプリの部品か。path は、それぞれの実行ファイルの場所。
+    /// 同じパッケージか、同じ発行元の署名があって、親のフォルダーの中にあるもの。フォルダーだけ、署名だけでは、並べて置いた別のアプリや、同じ会社の別のアプリを含んでしまう。
+    /// Windows のフォルダーには別々のアプリが並ぶので、部品とみなさない。
+    /// </summary>
+    public static bool Helps(App child, string path, App parent, string home) =>
+        child.Package is not null && child.Package == parent.Package
+        || child.Signer is not null && child.Signer == parent.Signer && Under(path, System.IO.Path.GetDirectoryName(home)!) && !Under(path, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+
+    static bool Under(string path, string folder) => path.StartsWith(folder.TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase);
+
     static App? Store(SafeHandle process, string path)
     {
         Span<char> name = stackalloc char[256];
@@ -121,7 +143,7 @@ static class Apps
         if (PInvoke.GetApplicationUserModelId(process, ref size, name) != WIN32_ERROR.ERROR_SUCCESS)
             return null;
         var id = new string(name[..((int)size - 1)]);
-        return new App($"store {id}", Title(path), Texts.Store(id));
+        return new App($"store {id}", Title(path), Texts.Store(id)) { Package = id.Split('!')[0] };
     }
 
     static App File_(string path)
@@ -132,7 +154,7 @@ static class Apps
             using var signer = X509CertificateLoader.LoadCertificate(X509Certificate.CreateFromSignedFile(path).GetRawCertData());
 #pragma warning restore SYSLIB0057
             var product = FileVersionInfo.GetVersionInfo(path).OriginalFilename is { Length: > 0 } original ? original : System.IO.Path.GetFileName(path);
-            return new App($"signed {signer.Subject} {product}", Title(path), Texts.Publisher(signer.GetNameInfo(X509NameType.SimpleName, false), path));
+            return new App($"signed {signer.Subject} {product}", Title(path), Texts.Publisher(signer.GetNameInfo(X509NameType.SimpleName, false), path)) { Signer = signer.Subject };
         }
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return new App($"file {path.ToLowerInvariant()} {Convert.ToHexString(SHA256.HashData(file))}", Title(path), Texts.Unsigned(path));

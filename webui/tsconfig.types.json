@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": false, "declaration": true, "emitDeclarationOnly": true, "rewriteRelativeImportExtensions": true, "rootDir": ".", "outDir": "dist/types", "types": [] },
-  "include": ["elements/public.ts", "partner/public.ts"]
+  "include": ["elements/public.ts", "partner/public.ts", "stream/public.ts"]
 }

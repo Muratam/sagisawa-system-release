@@ -43,7 +43,7 @@ async function enter(owner, given, turn, needs) {
     await sleep(PAUSE);
   }
   if (tab.status === "unloaded") throw new Refused("unloaded");
-  const from = { owner, tab: given.tab, place: tab.id, who: await whoIs(owner) };
+  const from = { owner, tab: given.tab, place: tab.id, who: await whoIs(owner), request: turn.request };
   const seat = await seatOf(tab.id, given, turn);
   await allow(tab.url, seat ? "read" : needs, from);
   return { tab, from, seat };

@@ -35,4 +35,7 @@ export function within(work, due, reason) {
 export const HOLD = 100;
 export const STEP = 25;
 
+// ランタイムと同じ形の時刻
+export const isoOf = (time) => new Date(time).toISOString().replace("Z", "+00:00");
+
 export const sleep = (time) => new Promise((resolve) => setTimeout(resolve, time));

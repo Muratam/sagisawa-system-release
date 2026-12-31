@@ -17,7 +17,7 @@ from typing import Any, cast
 from runtime import Control, platform
 from runtime.chrome import Owner, Refused
 from runtime.chrome.history import Act
-from runtime.chrome.operations import CARRIED, check
+from runtime.chrome.operations import CARRIED, LOOKUPS, check, parse_query
 from runtime.chrome.receivers import resolve
 from runtime.chrome.texts import ERRORS, LARGE_FILE, SLOW
 from runtime.files import MAX_COLLECT, fold_name, open_plain, safe_name
@@ -30,7 +30,7 @@ _PIECE = 360 * 1024  # upload で 1 度に運ぶ大きさ（バイト）。base6
 _ALL = 40  # ファイルを運ぶ操作の全体で待つ秒数。ほかの操作と同じくらいにする。
 _REST = 15  # そのうち、中身を運んだ後の手順に残す秒数
 
-Send = Callable[[bytes, float, int], tuple[int, bytes]]  # 本文・期限（monotonic）・履歴の番号を渡し、手元か別のホストの Chrome の応答を待つ。
+Send = Callable[[bytes, float, int, str], tuple[int, bytes]]  # 本文・期限（monotonic）・履歴の番号・本人に尋ねるときの番号を渡し、手元か別のホストの Chrome の応答を待つ。
 Recall = Callable[[float], tuple[int, bytes]]  # 期限を渡し、拡張の控えを読む。
 _RECALL = 8  # その秒数
 
@@ -57,11 +57,21 @@ def parse(operation: str, data: bytes, sender: object = None) -> dict[str, objec
     return decode(data, examine)
 
 
+def parse_get(operation: str, query: str) -> dict[str, object]:
+    """クエリで条件を受け取る GET。別のホストに送る前にも、形を確かめる。"""
+    try:
+        return parse_query(name_of(operation), query)
+    except UnicodeError:
+        raise Error(400, "クエリを UTF-8 として読めません。% で符号化してください") from None
+    except ValueError as error:
+        raise Error(400, str(error)) from None
+
+
 def name_of(operation: str) -> str:
     return operation.removeprefix("chrome").lower()
 
 
-def _keep(result: dict[str, Any], folder: Path) -> None:
+def keep(result: dict[str, Any], folder: Path) -> None:
     """画像か PDF を呼んだ会話の作業場所に保存し、パスに置き換える。"""
     for each in (result, *result.get("results", ())):
         if (image := each.pop("image", None)) is None:
@@ -222,47 +232,47 @@ def drive(control: Control, chat: History, operation: str, data: bytes, send: Se
                 checked = False
         return acts.view(chat.id, host, notes), checked
 
-    def ask(given: bytes, due: float, act: int) -> tuple[int, dict[str, Any]]:
+    def ask(given: bytes, due: float, act: int, request: str) -> tuple[int, dict[str, Any]]:
         nonlocal note
         if act:
             note = None
-        code, found = send(given, due, act)
+        code, found = send(given, due, act, request)
         result = cast(dict[str, Any], json.loads(found))
         if act:
             note = result.pop("note", None)
         return code, result
 
-    def step(due: float) -> Step:
+    def step(due: float, request: str) -> Step:
         def run(order: str, arguments: dict[str, object]) -> dict[str, Any]:
             # 状況を決めるのは、ファイルをページに渡す手順と、ダウンロードを始める手順だけ。
             deciding = order in ("attach", "download") and "id" not in arguments
-            code, result = ask(encode({"step": order, "arguments": arguments}), due, number if deciding else 0)
+            code, result = ask(encode({"step": order, "arguments": arguments}), due, number if deciding else 0, request)
             if code != 200:
                 raise Refused(code, result)
             return result
         return run
 
-    def perform() -> tuple[int, dict[str, Any]]:
+    def perform(request: str) -> tuple[int, dict[str, Any]]:
         if name not in CARRIED:
-            code, result = ask(data, inf, number)
-            _keep(result, room / "chrome")
+            code, result = ask(data, inf, number, request)
+            keep(result, room / "chrome")
             return code, result
         due = monotonic() + _ALL
         body = parse(operation, data)
-        return 200, _upload(room, body, step(due), due) if name == "upload" else _download(room / "chrome", body, step(due), due)
+        return 200, _upload(room, body, step(due, request), due) if name == "upload" else _download(room / "chrome", body, step(due, request), due)
 
     def run() -> tuple[int, bytes]:
         nonlocal number
         if name == "history":
             found, checked = look()
             return 200, encode({"acts": [act.shown() for act in found], "checked": checked})
-        if name in ("tabs", "group"):
-            return send(data, inf, 0)
         try:
             given = json.loads(data)
         except ValueError:
             given = None
         given = given if isinstance(given, dict) else {}  # 誤りは、受けた側が断る。
+        if name == "group" or name == "tabs" and "scope" not in given:
+            return send(data, inf, 0, "")
         if (doubt := acts.doubt(chat.id, host, name, given)) is not None:
             old = next(act for act in look()[0] if act.number == doubt)
             if old.acted:
@@ -271,12 +281,14 @@ def drive(control: Control, chat: History, operation: str, data: bytes, send: Se
                 return refused.code, encode(refused.body)
         number = acts.begin(chat.id, host, job, name, given)
         try:
-            try:
-                code, result = perform()
-            except Refused as error:
-                code, result = error.code, error.body
-            except (Failed, Error) as error:
-                code, result = error.code, {"error": str(error)}
+            with control.requests.asking(chat) as request:
+                try:
+                    code, result = perform(request)
+                except Refused as error:
+                    code, result = error.code, error.body
+                except (Failed, Error) as error:
+                    code, result = error.code, {"error": str(error)}
+                result = control.requests.note(chat, "chrome", host, name, result)
             state = acts.finish(chat.id, number, code, str(result.get("reason") or "") if code != 200 else "", note)
         finally:
             acts.leave(chat.id, number)
@@ -292,18 +304,24 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
     assert isinstance(driver, Driver)
     owner = Owner(driver.host, driver.conversation, driver.link)
 
-    def send(data: bytes, due: float, act: int) -> tuple[int, bytes]:
+    def send(data: bytes, due: float, act: int, request: str) -> tuple[int, bytes]:
         given = json.loads(data)
         order, arguments = (given["step"], given["arguments"]) if name_of(operation) in CARRIED else (name_of(operation), given)
+        names = owner.names(driver.role, driver.title)
         if operation == "chromeOpen":
-            arguments.update(owner.names(driver.role, driver.title))
+            arguments.update(names)
+        elif order in LOOKUPS:  # 確認の画面に出す。タブを開いたことのない会話の名前は、拡張が知らない。
+            arguments["who"] = names["who"]
         try:
             if operation == "chromeHandover":
                 try:
                     arguments["to"] = resolve(control, driver.host, arguments["to"])
                 except KeyError:
                     raise _denied("receiver") from None
-            return 200, encode(control.chrome.ask(owner, order, arguments, due, act))
+            result = control.chrome.ask(owner, order, arguments, due, act, request)
+            if order == "tabs" and "scope" in arguments:
+                result["tabs"] = [{**tab, "holder": control.chrome.holder(tab["holder"], owner)} for tab in result["tabs"]]
+            return 200, encode(result)
         except Refused as error:
             return error.code, encode(error.body)
 
@@ -311,4 +329,4 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
     data = encode(body)
     if isinstance(sender, History):
         return drive(control, sender, operation, data, send, lambda due: (200, encode(control.chrome.ask(owner, "history", {}, due))), job=job)
-    return Waiting(lambda: send(data, inf, driver.act))
+    return Waiting(lambda: send(data, inf, driver.act, driver.request))

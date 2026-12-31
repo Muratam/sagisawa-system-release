@@ -8,11 +8,11 @@
 
 - **日常のAIのロール** — 相談・調査を行う使い捨ての [チャット](roles/chat.md)、[設定した人格](docs/operations.md#パートナー)で会話できる永続の [パートナー](roles/partner.md)
 - **開発のAIのロール** — 進行状況を一元管理してタスクをワーカーに割り振る[統括](roles/supervisor.md)、実装と動作確認を行う[ワーカー](roles/worker.md) と [レビュワー](roles/reviewer.md)
-- **`sagisysctl` での一元管理** - 専用の管理CLI [`sagisysctl`](sagisysctl/readme.md) での、実行環境の構築・常駐管理・[GitHub認証](sagisysctl/readme.md#github)・[Web UI](sagisysctl/readme.md#画面)や[Chrome拡張](runtime/prompts/chrome.md#初めて接続する)のセットアップ
+- **`sagisysctl` での一元管理** - 専用の管理CLI [`sagisysctl`](sagisysctl/readme.md) での、実行環境の構築・常駐管理・[GitHub認証](sagisysctl/readme.md#github)・[Web UI](sagisysctl/readme.md#画面)や[Chrome拡張](docs/chrome.md#初めて接続する)のセットアップ
 - **ランタイムでの状態の一元管理** — [依存関係](docs/api.md#開始条件と作業場所の準備)に応じた並列実行、会話・タスクの[保存](docs/architecture.md#sqlite-に保存する記録)と[復旧](docs/operations.md#異常終了後の復旧)
 - **ランタイムの操作の共通インターフェイス** — [Web UI](docs/system-chat.md)・[CUI](runtime/cui/readme.md)・[ローカル API](docs/api.md)・[AIが使える `runtime_api`](mcps/shell/readme.md)
 - **別ホスト間での連携** — [Linux・Windows・macOS](docs/peers.md)で、各ホストで起動した鷺沢システムを相互に接続・連携
-- **AIによる PC 操作** — [Chrome](runtime/prompts/chrome.md) や [Windows アプリ](runtime/prompts/computer_use.md)をAIが操作
+- **AIによる PC 操作** — [Chrome](docs/chrome.md) や [Windows アプリ](docs/computer_use.md)をAIが操作
 - **拡張性** — [パートナーのロールのカスタマイズ](docs/api.md#起動時の指示文)、[外付けコマンド](docs/operations.md#外付けコマンド)でのカスタムツール・カスタムサービス連携
 
 

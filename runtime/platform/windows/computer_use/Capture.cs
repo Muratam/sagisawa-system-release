@@ -170,15 +170,9 @@ static class Capture
             var shown = sized ?? picture;
             foreach (var (format, quality) in new[] { ("png", 0), ("jpg", 90), ("jpg", 75) })
             {
-                using var file = new MemoryStream();
+                using var file = quality == 0 ? new MemoryStream() : Jpeg(shown, quality);
                 if (quality == 0)
                     shown.Save(file, ImageFormat.Png);
-                else
-                {
-                    using var options = new EncoderParameters(1);
-                    options.Param[0] = new EncoderParameter(Encoder.Quality, (long)quality);
-                    shown.Save(file, ImageCodecInfo.GetImageEncoders().First(each => each.FormatID == ImageFormat.Jpeg.Guid), options);
-                }
                 if (file.Length <= Most)
                     return (Convert.ToBase64String(file.GetBuffer(), 0, (int)file.Length), format, scale);
             }
@@ -186,7 +180,16 @@ static class Capture
         }
     }
 
-    static Bitmap Resize(Bitmap picture, double scale)
+    public static MemoryStream Jpeg(Bitmap picture, int quality)
+    {
+        var file = new MemoryStream();
+        using var options = new EncoderParameters(1);
+        options.Param[0] = new EncoderParameter(Encoder.Quality, (long)quality);
+        picture.Save(file, ImageCodecInfo.GetImageEncoders().First(each => each.FormatID == ImageFormat.Jpeg.Guid), options);
+        return file;
+    }
+
+    public static Bitmap Resize(Bitmap picture, double scale)
     {
         var sized = new Bitmap(Math.Max(1, (int)(picture.Width * scale)), Math.Max(1, (int)(picture.Height * scale)), PixelFormat.Format32bppRgb);
         using var graphics = Graphics.FromImage(sized);

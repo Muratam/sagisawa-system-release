@@ -8,6 +8,7 @@
 | `core/` | 画面を持たない共通の処理（React に頼らない）。[通信と会話](#通信と会話core)を参照 |
 | `system/` | 鷺沢システムの本体の画面 |
 | `elements/` | `elements.js` で公開する Web Components。外に見せる型は `public.ts` |
+| `stream/` | `stream.js` で公開する配信の視聴部品と `openStream`。型は `public.ts` |
 | `partner/` | `partner.js` で公開する、画面を持たないパートナーの会話。外に見せる型は `public.ts` |
 | `standalone/` | localhost の画面枠（`index.html`） |
 | `chrome/` | Chrome 拡張の画面。拡張の本体（`manifest.json`・権限の判定・緊急停止）は [runtime/chrome/extension/](../runtime/chrome/extension/)。画面の文言も本体の `_locales/ja/messages.json` から取り込む |
@@ -34,7 +35,7 @@ npm run build:web      # 片方だけなら build:web か build:chrome
 
 ## 公開する部品
 
-`npm run build:types` が、2 つの `public.ts` から `dist/types/` に `.d.ts` を作る。使う側のリポジトリには、このフォルダを丸ごと写す。
+`npm run build:types` が、3 つの `public.ts` から `dist/types/` に `.d.ts` を作る。使う側のリポジトリには、このフォルダを丸ごと写す。
 
 ### `<sagisawa-system>`
 
@@ -75,6 +76,49 @@ const stop = partner.subscribe(() => draw(partner.state)); // useSyncExternalSto
 - 下書きは会話が新しくなっても引き継ぐ。添付は引き継げないので外し、名前を `lostAttachments` に出す。どちらも `<sagisawa-system>` の入力欄とは別。
 - 止まった会話の再開や、つながらない理由の確認は鷺沢システムの画面で行う。`conversation` が `stopped` か `failed` のときは、`state.target` を `openConversation()` に渡して会話を開くボタンを用意する。
 
+### `<sagisawa-system-stream>` と `openStream`
+
+[配信](../docs/streaming.md)を視聴する。ポータルでは `/system/stream.js`、localhost のルートで使うときは `/stream.js` をモジュールとして読む。型は [stream/public.ts](stream/public.ts) の `StreamModule` など。React は不要。
+
+```html
+<script type="module" src="/system/stream.js"></script>
+<div style="width:100%;aspect-ratio:16/9">
+  <sagisawa-system-stream name="sagisawa"></sagisawa-system-stream>
+</div>
+```
+
+要素は親の幅と高さに広がる。親の高さが決まるようにする。複数置くと、それぞれが接続する。
+
+| 属性と同名のプロパティ | 使い方 |
+|---|---|
+| `name`・`host` | 配信名と管理ホスト。`host` の省略・空文字・手元の名前は手元を指す |
+| `volume`・`muted` | 音量は 0〜1（既定 1）。`muted` 属性は値が `"false"` でも消音。解除するには属性を外す |
+| `fit` | `contain`（既定）は全体を収める。`cover` は枠いっぱいに映してはみ出す部分を切る。`fill` は枠に合わせて伸縮する |
+| `active` | `active="false"` だけが視聴を止める。プロパティでは真偽値を使う |
+
+- 一時的に音量を下げるには `gain`（0〜1、既定 1）を変える。`fade(0.2, 100)` は 100 ミリ秒で倍率を 0.2 にする。消音時以外の音量は `volume × gain`。途中で `volume` を変えてもフェードは続く。`sinkId` で出力先を選べない場合は元の出力先のまま。
+- `status` または `soundBlocked` が変わると `statuschange` が起きる。要素に直接リスナーを付け、両プロパティを読む。音の自動再生が制限されると映像だけが出て `soundBlocked` が真になる。ページを 1 回押すかキーを打つと音が出る。
+- `connecting` は初回の接続中、`playing` は再生中。映像を表示するのは `playing` と、最後の映像を残す `reconnecting` の間だけ。ほかの状態では透明になる。
+- 合成ホストから終了の合図が届くと、その時点で切断と判断する。10 秒以上再生していた場合は切断を検知すると待たずに再接続を試す。短い接続や失敗が続く場合は 1 秒から倍々に最長 30 秒まで間隔を延ばす。`failed` は接続の拒否や失敗、`signed-out` は再ログインが必要な状態。`missing`（配信なし）の間は 5 秒ごとに試す。
+- 再接続時に、トレイで止めた配信は `410` で `failed`、破棄した配信は `404` で `missing` になり、最後の映像が消える。終了の合図が届かないと、[映像が十数秒残ることがある](../docs/streaming.md#停止破棄後に映像が消えるまで)。同じ名前で作り直すと自動で接続する。
+- H.264 を使えないブラウザでは、要素は理由を表示せずに再接続を繰り返す。配信側でエンコーダーがすべて使えなくなった場合は、すでに接続している画面に次の `PUT /streaming` まで最後の映像が残る。
+- `name` が空、`active` が偽、または DOM から外れると `closed` になり、視聴だけが終わる。接続を保って移すには同じ処理の中で戻すか `moveBefore` を使う。
+
+自分で再生する場合は、例えば `<video autoplay playsinline muted></video>` に次のように映す。
+
+```js
+const { openStream } = await import("/system/stream.js");
+const connection = await openStream({ name: "sagisawa" });
+document.querySelector("video").srcObject = connection.mediaStream;
+const unsubscribe = connection.subscribe(() => console.log(connection.status));
+function stopViewing() {
+  unsubscribe();
+  connection.close();
+}
+```
+
+`openStream` は初回に接続できないと失敗し、`error.code` が `missing`・`signed-out`・`failed` のいずれかになる。一度つながれば自動で再接続し、同じ `mediaStream` のトラックだけを交換する。`host` と `signal` も渡せる。`signal` で中断すると接続前ならその理由で失敗し、接続後なら視聴を終える。
+
 ## 通信と会話（core）
 
 | ファイル | 中身 |
@@ -103,5 +147,5 @@ const stop = partner.subscribe(() => draw(partner.state)); // useSyncExternalSto
 - **Web 画面**（`env/webui/web/`）　`assets/` をそろえてから固定名の入口を置き換える。前の版の `assets/` は、使われなくなってから 7 日間残す。公開する入口は `vite.web.ts` の `PUBLIC` に加える。
 - **Chrome 拡張**（`runtime/chrome/extension/dist/`）　画面だけを、Chrome に読み込んだ拡張の中に置き、フォルダごと入れ替える。Git では無視する。worktree では、`npm run build:chrome` の後に、その worktree の `runtime/chrome/extension/` を Chrome に読み込んで試せる。
   - 入口は拡張の `popup.html` と `popup.js`。**緊急停止はここに置き、React には移さない。** `dist/` がないか壊れていても押せるようにするため。
-  - 本体から取り込む `consent.js` などは、ビルドした時点のものが `popup.js` に入る。画面と本体は `chrome.storage` と `handover` の電文だけでつながるので、その形を変えるときは、片方だけが新しい間も動くか確かめる。
+  - 本体から取り込む `consent.js` などは、ビルドした時点のものが `popup.js` に入る。画面と本体は `chrome.storage` と `handover` の電文だけでつながるので、その形を変えるときは、片方だけが新しい間も動くか確かめる。`dist/version.json`（ビルドした本体の版）が今の本体と違う間は、画面での回答を会話に届けられないものとして扱い、許可待ちの `notify` を偽にする。
 - **依存**（`env/webui/dependencies/`）　`package-lock.json` か Node.js の版が変わったときだけ、npm のレジストリから取得する。

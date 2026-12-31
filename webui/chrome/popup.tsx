@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Tabs } from "../shared/components/Tabs.tsx";
 import { mount } from "../shared/mount.tsx";
 import { Asks } from "./Asks.tsx";
+import { Casts } from "./Casts.tsx";
 import { Connection } from "./Connection.tsx";
 import { History } from "./History.tsx";
 import { useAsks } from "./hooks.ts";
+import { Lookups } from "./Lookups.tsx";
 import { Passing } from "./Passing.tsx";
 import { Sites } from "./Sites.tsx";
 import { text } from "./text.ts";
@@ -19,8 +21,9 @@ function Popup() {
     <>
       <Connection />
       <Asks asks={asks} changes={changes} />
+      <Casts />
       <Tabs label={text("name")} tabs={TABS} selected={tab} onChange={setTab} className={s.tabs}>
-        <div className={s.panel}>{tab === "passing" ? <Passing asked={changes} /> : tab === "sites" ? <Sites /> : <History />}</div>
+        <div className={s.panel}>{tab === "passing" ? <Passing asked={changes} /> : tab === "sites" ? <><Sites /><Lookups /></> : <History />}</div>
       </Tabs>
     </>
   );

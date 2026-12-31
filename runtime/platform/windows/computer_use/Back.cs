@@ -218,6 +218,15 @@ sealed class Back : IScreen, IDisposable
     /// <summary>中でアプリを起動する。許可は Desk.cs が確かめている。</summary>
     public void Start(string path) => (hand ?? throw Unready()).Ask("start", new { path }, Answer);
 
+    /// <summary>配信の裏の取得役（Feeder.cs）を起動する。操作役が動いていなければ偽。</summary>
+    public bool Feed(string pipe)
+    {
+        if (hand is not { } link)
+            return false;
+        link.Tell("feed", new { pipe });
+        return true;
+    }
+
     public Doer Worker() => new Far(this, Interlocked.Increment(ref count));
 
     /// <summary>操作役の中の作業プロセス。</summary>

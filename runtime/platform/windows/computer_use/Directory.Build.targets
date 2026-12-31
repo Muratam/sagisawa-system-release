@@ -1,0 +1,7 @@
+<Project>
+  <Target Name="CheckWindowsSdk" BeforeTargets="CoreCompile">
+    <!-- ハッシュは、nuget.org が示す .nupkg の packageHash。版（Directory.Build.props）を上げるときに一緒に替える。 -->
+    <VerifyFileHash File="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.windows.sdk.net.ref/$(WindowsSdkPackageVersion)/microsoft.windows.sdk.net.ref.$(WindowsSdkPackageVersion).nupkg"
+                    Algorithm="SHA512" HashEncoding="base64" Hash="BG2X8tqoPJu7Lde8hlg/3bF9QwOW3VsxI7MGPEQM5+i4YG0WgNeesIeia2VTRkVEnoC9SdxpFGJtdGQHHIBwcA==" />
+  </Target>
+</Project>

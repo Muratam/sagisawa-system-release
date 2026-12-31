@@ -32,10 +32,14 @@ static class Reply
         ? throw new Refused(error.GetString()!, answer.GetProperty("more"), answer.GetProperty("state").Deserialize<Outcome>()) : answer.GetProperty("result");
 }
 
-/// <summary>窓口から裏の画面の操作役（Hand.cs）への接続。電文は 1 行の JSON で、要求は {id, operation, arguments}。切れたら、待っている要求をすべて断る。</summary>
+/// <summary>
+/// ほかの役への接続。窓口から裏の画面の操作役（Hand.cs）と配信の合成役（Stage.cs）へ、合成役から裏の取得役（Feeder.cs）へ使う。
+/// 電文は 1 行の JSON で、要求は {id, operation, arguments}。切れたら、待っている要求をすべて断る。heard には、相手が頼まれずに知らせた、id のない電文を渡す。
+/// </summary>
 sealed class Link : IDisposable
 {
     readonly Stream stream;
+    readonly Action<JsonElement>? heard;
     readonly Lock gate = new();
     readonly Dictionary<int, TaskCompletionSource<JsonElement>> waiting = [];
     readonly TaskCompletionSource ended = new();
@@ -45,9 +49,9 @@ sealed class Link : IDisposable
     /// <summary>応答がないので切った。相手は固まっている。</summary>
     public bool Hung { get; private set; }
 
-    public Link(Stream stream)
+    public Link(Stream stream, Action<JsonElement>? heard = null)
     {
-        this.stream = stream;
+        (this.stream, this.heard) = (stream, heard);
         new Thread(Read) { IsBackground = true }.Start();
         new Thread(Write) { IsBackground = true }.Start();
     }
@@ -58,7 +62,16 @@ sealed class Link : IDisposable
     /// <summary>応答を待つ。limit ミリ秒で届かなければ、固まったとみなして切る。</summary>
     public JsonElement Ask(string operation, object arguments, int limit)
     {
-        var reply = new TaskCompletionSource<JsonElement>();
+        var reply = Begin(operation, arguments);
+        if (!reply.Wait(limit))
+            Hang();
+        return Reply.Open(reply.Result);
+    }
+
+    /// <summary>待たずに頼む。返るのは応答の電文で、切れたら断りの電文になる（Reply.Open）。頼んだ順に届く。</summary>
+    public Task<JsonElement> Begin(string operation, object arguments)
+    {
+        var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         int id;
         lock (gate)
         {
@@ -67,12 +80,14 @@ sealed class Link : IDisposable
             waiting[id = ++count] = reply;
         }
         Send(new { id, operation, arguments });
-        if (!reply.Task.Wait(limit))
-        {
-            Hung = true;
-            Dispose();
-        }
-        return Reply.Open(reply.Task.Result);
+        return reply.Task;
+    }
+
+    /// <summary>応答がないので、固まったとみなして切る。</summary>
+    public void Hang()
+    {
+        Hung = true;
+        Dispose();
     }
 
     /// <summary>応答を待たずに伝える。</summary>
@@ -105,8 +120,13 @@ sealed class Link : IDisposable
             while (reader.ReadLine() is { } line)
             {
                 var answer = JsonDocument.Parse(line).RootElement;
+                if (!answer.TryGetProperty("id", out var id))
+                {
+                    heard?.Invoke(answer);
+                    continue;
+                }
                 lock (gate)
-                    if (waiting.Remove(answer.GetProperty("id").GetInt32(), out var reply))
+                    if (waiting.Remove(id.GetInt32(), out var reply))
                         reply.SetResult(answer);
             }
         }

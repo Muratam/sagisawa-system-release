@@ -84,6 +84,10 @@ TOOLS = {
                         "0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d1567"
                         "59ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282"),
     }, whole=True, hash="sha512"),
+    # computer_use の配信（WebRTC）に使う DLL。電子署名はない。ライセンスと更新の手順は docs/computer_use.md にある。
+    "libdatachannel": Tool("0.25.1", f"{_GITHUB}/paullouisageneau/libdatachannel/releases/download/v0.25.1", {
+        "windows-x64": ("libdatachannel-v0.25.1-windows-x64.zip", "561b77285cc2f248182611131fbeb5f7811ee881e39a80ef74e741ffc4e15d7b"),
+    }, whole=True),
 }
 REQUIREMENTS = CODE / "runtime/cui/requirements.txt"
 _CPU = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
@@ -111,7 +115,7 @@ def _requirements() -> str:
 def _versions() -> dict[str, str]:
     """今のコードが求める版。"""
     found = {**{name: tool.version for name, tool in _wanted().items()}, "venv": _requirements()}
-    return found | ({"dotnet": TOOLS["dotnet"].version, "computer_use": program.version(TOOLS["dotnet"].version)} if _using() else {})
+    return found | ({"dotnet": TOOLS["dotnet"].version, "computer_use": program.version(TOOLS["dotnet"].version), "libdatachannel": TOOLS["libdatachannel"].version} if _using() else {})
 
 
 def _using() -> bool:
@@ -234,8 +238,11 @@ def _fetch(name: str, tool: Tool, work: Path) -> Path:
         if file_digest(body, tool.hash).hexdigest() != digest:
             raise Fail(f"{name} {tool.version} の {tool.hash.upper().replace('SHA', 'SHA-')} が一致しないため、取得したファイルは使いません。配布元と指定した版を確認してから、もう一度実行してください")
     _unpack(tool, packed, name, folder)
-    code, output = run([str(folder / tools.file(name)), "--version"], timeout=60, env={**os.environ, **_DOTNET, "DOTNET_CLI_HOME": str(work)})
-    if code or tool.version not in output:
+    entry = folder / tools.file(name)
+    library = entry.suffix == ".dll"  # 実行できないので、読み込めるかを見る。
+    args = [sys.executable, "-I", "-c", "import ctypes, sys; ctypes.CDLL(sys.argv[1])", str(entry)] if library else [str(entry), "--version"]
+    code, output = run(args, timeout=60, env={**os.environ, **_DOTNET, "DOTNET_CLI_HOME": str(work)})
+    if code or not library and tool.version not in output:
         raise Fail(f"{name} {tool.version} が動きません（終了コード {code}）\n{tail(output)}")
     return folder
 
@@ -335,7 +342,17 @@ def _develop(found: _Installed, work: Path) -> list[str]:
         found["computer_use"] = {"version": version, "digest": _digest(fresh)}
         _place(fresh, place)
         changed.append(_NAMES["computer_use"])
-    return changed
+    return changed + _stream(found, work)
+
+
+def _stream(found: _Installed, work: Path) -> list[str]:
+    """配信の部品。なくてもアプリは操作できるので、そろわなければ知らせるだけにする。操作プログラムは installed.json で探すので、消しておけば配信だけを断る。"""
+    try:
+        return _equip("libdatachannel", TOOLS["libdatachannel"], found, work)
+    except (Fail, OSError) as error:
+        found.pop("libdatachannel", None)
+        print(f"配信（/streaming）の部品をそろえられませんでした。アプリの操作はそのまま使えます。Microsoft Visual C++ 再頒布可能パッケージ（x64）がなければ入れ、原因を直してから、もう一度実行してください\n{error}", file=sys.stderr, flush=True)
+        return []
 
 
 def develop() -> list[str]:

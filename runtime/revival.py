@@ -1,6 +1,7 @@
 """ランタイムの起動後に、前回の終了まで動いていたワーカーとレビュワーを復帰させ、途切れた仕事の続きを始めさせる。
 
 どの会話も、つながずに受付だけを再開する。続きがある会話だけに一度通知し、その処理で AI につなぐ。
+パートナーは partners.py が再開し、続きの判定と通知（Left）だけをここと共通にする。
 発言・依頼・コマンドは、ランタイムからは送り直さない。
 """
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from .conversations.session import Conversation
 from .history import History, Message, Reply
 from .metadata import BOOT, Booted, key
 from .notices import name, unheard
+from .partners import PARTNER
 
 _WAIT = 60  # 統括への通知に載せるため、復帰の結果を待つ秒数
 
@@ -26,6 +28,14 @@ _WORKER = """
 - レビューの続きはあなたが進めます。レビュワーには続きを頼んでいません。依頼先の履歴に返答があればそれを使ってください。なければ、待っていても返答は届かないので、返答のない分を `reviewer` 宛てに送り直してください（前の起動の後に送り直した分も、返答を受け取っていなければ同じです）。
 - 統括に送って返答がまだの発言は、統括が確かめて答えます。送り直さずに待ってください。
 - 残りがなければ、何もせず短く答えてください。"""
+_PARTNER = """
+
+今の応答で途切れた返答を続けてください。発言の再送もコマンドの再実行もしていません。
+- `GET /conversations/{id}/messages` で途切れた発言を、`GET /conversations/{id}/progress?message=<番号>` とジョブの詳細で途中の文と実行済みのコマンドを確認してください。添付は作業場所の `files/` にあります。
+- 済んだ操作は繰り返さず、残りだけを進めてください。残りがなければ何もせず、短く答えてください。
+- 途切れる前に声で話した台詞は言い直さず、今回の返答の本文だけで話が分かるように書いてください。
+- この返答はほかの会話には届きません。ほかの会話への返答が途切れたら、`POST /messages` で送り元に答えてください。
+- 返答が届いていない依頼は、相手の履歴に返答があればそれを使い、なければ送り直してください。統括の返答待ちなら、送り直さずに待ってください。"""
 _REVIEWER = "\n\nこれらの発言への返答を、確認できた範囲で最後まで書いてください。"
 
 
@@ -33,16 +43,27 @@ def _listed(label: str, items: list[str]) -> str:
     return f"\n{label}: {'、'.join(items)}" if items else ""
 
 
-class _Left:
-    """会話に残った、途切れた仕事。restarting は、再起動の操作で終わったときの、そのイベントの番号。"""
+class Left:
+    """会話に残った、途切れた仕事と、それを知らせる起動の通知。会話を始め直すと分からなくなることがあるため、その前に作る。"""
 
-    def __init__(self, calls: Conversations, history: History, restarting: int = 0) -> None:
+    def __init__(self, calls: Conversations, history: History) -> None:
         self._calls, self._history = calls, history
+        events = calls.tasks.events
+        restarted = events.last("system.restarting", None)
+        self._planned = restarted > events.last("conversation.started", history.id)  # 再起動の操作で終わった。
         self._jobs, self._stopped = calls._mcp.jobs.missed(history.id), calls._mcp.jobs.stopped(history.id)
         self._notices, self._cut = history.cut()
-        self._refused = restarting > 0 and history.refused(restarting)
+        self._halted = False  # 本人が止めた後に、何も届いていないパートナー
+        if history.role == PARTNER:
+            stopped = history.halted()
+            self._halted = not history.running or history.count() <= stopped
+            self._notices = [m for m in self._notices if m.id > stopped]
+            # 渡していないタスクの結果は、つながったときに partners.py が送り直す。
+            self._cut = [m for m in self._cut if m.id > stopped and not (
+                m.status == "failed" and m.metadata and m.metadata.get("kind") == "result")]
+        self._refused = self._planned and history.refused(restarted)
         with calls._lock:
-            self._replies = calls._missed(lambda sender: sender is history)
+            self._replies = calls._missed(lambda sender: calls._same(sender, history))
 
     def _asked(self) -> tuple[list[tuple[History, Message, Reply]], list[tuple[History, Message, Reply]]]:
         """本人が続ける依頼と、統括が続ける発言。返答がある分は、統括の分も本人が履歴で読む。"""
@@ -53,10 +74,30 @@ class _Left:
         """続きを知らせるか。止まっているのが正しい会話と、ほかの会話が続きを進めるものは知らせない。"""
         if self._history.role == "reviewer":
             return bool(self._direct() or self._stopped)  # ワーカーからの依頼は、ワーカーが続きを進める。
-        task = self._calls.tasks.get(self._history.number)
-        if task.work.question or (task.report is not None and not task.reopened):
-            return False
+        if self._history.role == PARTNER:
+            if self._halted:
+                return False
+        else:
+            task = self._calls.tasks.get(self._history.number)
+            if task.work.question or (task.report is not None and not task.reopened):
+                return False
         return bool(self._notices or self._cut or self._jobs or self._stopped or self._refused or self._asked()[0])
+
+    def held(self) -> bool:
+        """異常終了を繰り返しても AI を呼び続けないように、知らせずに待つか。前の通知に答えていないときに当たる。"""
+        return not self._planned and any(key(m.metadata) == BOOT and m.sent for m in self._history.unanswered())
+
+    def notify(self, conversation: Conversation) -> Future[str]:
+        """再開した会話に起動の通知を送る。"""
+        history = self._history
+        cause = "再起動の操作" if self._planned else "停止か異常終了の後の起動"
+        text = f"ランタイムが起動し直し、この会話を自動で復帰しました（{cause}）。"
+        if not history.connection.session:
+            text += "以前の文脈は残っていないため、依頼は履歴で読み直してください。"
+        text += self.text()
+        if history.role != "reviewer":
+            text += (_PARTNER if history.role == PARTNER else _WORKER).format(id=history.id, number=history.number)
+        return conversation.submit(text, notification=True, metadata=self._metadata(), done=self.told)[1]
 
     def _direct(self) -> list[Message]:
         """レビュワーに直接届き、途切れたユーザーの発言。"""
@@ -69,7 +110,7 @@ class _Left:
     def unheard(self) -> str:
         return f"\n{unheard(self._calls, self._history, self._notices)}" if self._notices else ""
 
-    def metadata(self) -> Booted:
+    def _metadata(self) -> Booted:
         return {"kind": "boot", "unheard": [m.id for m in self._notices]} if self._notices else {"kind": "boot"}
 
     def text(self) -> str:
@@ -128,20 +169,13 @@ class Revival:
             self._calls.tasks.events.emit("conversation.resume_failed", conversation=history.id)
 
     def _revive(self, history: History) -> None:
-        calls, events = self._calls, self._calls.tasks.events
-        # 会話を始め直すと分からなくなるため、先に読む。
-        restarted = events.last("system.restarting", None)
-        planned = restarted > events.last("conversation.started", history.id)
-        left = _Left(calls, history, restarted if planned else 0)
+        calls, left = self._calls, Left(self._calls, history)
         due = left.due()
-        # 異常終了を繰り返しても AI を呼び続けないように、前の通知に答えていなければ送らない。
-        held = due and not planned and any(key(m.metadata) == BOOT and m.sent for m in history.unanswered())
+        held = due and left.held()
 
         def recall() -> tuple[str, Callable[[], None]]:
             """通知しない会話には、次に届いた発言に残りを添える。"""
-            if due and not held:
-                return "", lambda: None
-            now = _Left(calls, history)
+            now = Left(calls, history)
             found = now.unheard() + now.text() if history.role == "worker" else now.stopped()
             return f"【ランタイム通知】ランタイムが起動し直しました。{found}" if found else "", now.told
 
@@ -149,14 +183,7 @@ class Revival:
         if held or not due:
             (self._held if held else self._idle).append(history)
             return
-        cause = "再起動の操作" if planned else "停止か異常終了の後の起動"
-        text = f"ランタイムが起動し直し、この会話を自動で復帰しました（{cause}）。"
-        if not history.connection.session:
-            text += "以前の文脈は残っていないため、依頼は履歴で読み直してください。"
-        text += left.text()
-        if history.role == "worker":
-            text += _WORKER.format(id=history.id, number=history.number)
-        _, result = conversation.submit(text, notification=True, metadata=left.metadata(), done=left.told)
+        result = left.notify(conversation)
         self._woken.append(conversation)
         result.add_done_callback(lambda f: self._ended(conversation, f))
 

@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 CHAT = "chat"
 COMPUTER_USE = "computer_use"  # ランタイムが用意する機能。外付けコマンドと同じ commands で割り当てるが、シェルのコマンドではなく API で使う。
-_GUIDE = Path(__file__).with_name("prompts") / "computer_use.md"
 
 
 def owner(role: str, number: str) -> str:
@@ -114,8 +113,7 @@ class Commands:
 
     def listing(self, role: str, number: str) -> str:
         """AI に伝える一覧。なければ空。"""
-        return "\n\n".join(filter(None, (_describe(self._given.get(owner(role, number), [])),
-                                        _COMPUTER_USE_NOTE if self.computer_use(role, number) else "")))
+        return _describe(self._given.get(owner(role, number), []))
 
     def computer_use(self, role: str, number: str) -> bool:
         """COMPUTER_USE を使える会話か。役割と番号には、ランタイムが接続元から確かめたものを渡す。"""
@@ -132,10 +130,6 @@ class Commands:
             return None, {}
         return (self._folder / to if to in self._given else None,
                 {"SAGISAWA_ROLE_ID": to, "SAGISAWA_CONVERSATION_ID": conversation})
-
-
-_COMPUTER_USE_NOTE = (f"【{COMPUTER_USE}】Windows のアプリを対象に、runtime_api の /computer_use/ を使えます。"
-                      f"本人が許可したアプリでウインドウを撮影し、部品を読み取ったり操作したりできます。本人が裏の画面を開いていれば、その中でアプリを起動し、マウスとキーでも操作できます。使う前にガイドを読んでください。\nガイド: {_GUIDE}")
 
 
 def _describe(commands: Iterable[Command]) -> str:

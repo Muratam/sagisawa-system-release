@@ -7,6 +7,7 @@
 // 会話が使えるのは、自分で開いたか、自分の click で開いたか、渡されて、今も自分のグループの中にあるタブだけ。操作のたびに find で確かめる。
 
 import "./address.js";
+import { lookUp } from "./consent.js";
 import { dialogOn, leaving, untilDialog } from "./dialogs.js";
 import { inTurn, Refused } from "./turns.js";
 
@@ -22,7 +23,11 @@ chrome.tabs.onReplaced.addListener(async (added, removed) => {
 });
 
 export const tabs = {
-  async tabs(owner) {
+  async tabs(owner, { scope, who }, { request }) {
+    if (scope === "all") {
+      await lookUp("tabs", {}, [], { owner, who: (await whoIs(owner)) || who, request });
+      return { tabs: await everyTab(owner) };
+    }
     const { tabs } = await find(owner);
     return { tabs: tabs.map(describe) };
   },
@@ -73,6 +78,21 @@ async function find(owner) {
   const inside = await chrome.tabs.query({ groupId: group.id });
   const tabs = inside.map((tab) => ({ ...tab, number: saved.tabs.indexOf(tab.id) + 1 })).filter((tab) => tab.number);
   return { group, tabs };
+}
+
+// 普通のウインドウの全部のタブ。シークレットは除く。番号は、この会話が使えるタブにだけ付ける。holder は担当の会話で、持ち主はランタイムが読める形に直す。
+async function everyTab(owner) {
+  const [windows, all, groups, held, mine] = await Promise.all([chrome.windows.getAll({ windowTypes: ["normal"] }), chrome.tabs.query({ windowType: "normal" }), chrome.tabGroups.query({}), grouped(), find(owner)]);
+  return all.filter(({ incognito }) => !incognito).map((tab) => {
+    const group = groups.find(({ id }) => id === tab.groupId);
+    const holder = held.find(({ ids }) => ids.includes(tab.id));
+    return {
+      ...describe({ ...tab, number: mine.tabs.find(({ id }) => id === tab.id)?.number ?? null }),
+      window: tab.windowId, index: tab.index, focused: windows.some(({ id, focused }) => id === tab.windowId && focused), pinned: tab.pinned, audible: tab.audible ?? false, muted: tab.mutedInfo?.muted ?? false,
+      group: group ? { title: maskText(group.title ?? ""), color: group.color, collapsed: group.collapsed } : null,
+      holder: holder ? { owner: holder.owner, who: holder.who } : null,
+    };
+  });
 }
 
 export async function own(owner, number) {

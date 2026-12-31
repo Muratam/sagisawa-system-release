@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, NamedTuple
 
-from .metadata import Metadata, PeerAsked, PeerReplied
+from .metadata import Metadata, PeerAsked, PeerReplied, Permitted
 from .steps import shorten
 
 if TYPE_CHECKING:
@@ -16,7 +16,7 @@ ROLES = {"chat": "チャット", "supervisor": "統括", "worker": "ワーカー
          "partner": "パートナー"}
 UNKNOWN = "通知"
 _STAGES = {"prepare": "交代の準備", "ask": "交代", "cancelled": "交代の中止"}
-_LINED = {"reply", "report", "result", "unrevived", "brief"}  # 見出しの後で改行する通知
+_LINED = {"reply", "report", "result", "unrevived", "brief", "permission"}  # 見出しの後で改行する通知
 
 _READY = "後任として待機中です。準備ができたら shell で runtime_api POST /supervisor/ready を実行してから短く答えてください。返答だけでは交代できません。準備できなければ呼ばずに理由を答えてください。ほかの操作はせず、交代後の概要を待ってください。"
 _ASK = ("この返答の後、{successor} に交代します。新しい操作は始めず、統括の指示文「前任の覚え書き」に従ってください。"
@@ -29,6 +29,14 @@ _UNREVIVED = {"interrupted": "返答が中断されました。指示がある�
               "lost": "返答を受け取れませんでした。途中まで処理した可能性があります。"}
 _FAILED = {"interrupted": "返答が中断されました。途中まで処理した可能性があります。指示があるまで、同じ依頼を送り直さないでください。",
            "lost": "返答を受け取れませんでした。途中まで処理した可能性があります。"}
+
+# Chrome と computer_use の、本人の答え
+_FEATURES = {"chrome": "Chrome", "computer_use": "アプリ操作"}
+_NEEDS = {"read": "読み取り", "operate": "操作", "act": "「{action}」の実行", "upload": "「{action}」へのファイルの受け渡し", "stream": "タブの映像と音声の配信", "tabs": "全タブ一覧の読み取り", "history": "閲覧履歴の読み取り（{action}）"}
+_LATEST = "配信は許可後に自動で始まります。それ以外の操作はこの回答だけでは実行されません。最新の指示を優先し、中止された操作は行わず、続ける前に対象と許可を確かめてください。"
+_ONCE = "許可は回答から 10 分以内に同じ内容で 1 回だけ使えます。"
+_STREAMED = "PUT を送り直さず、GET /streaming でタブの配信状態を確認してください。"
+NOTIFIED = "。本人の回答は自動で届きます。回答後の連絡は頼まず、今回の返答を終えてください"  # 許可待ちの断りに添える。
 
 _NOTE = "別のホストの統括の発言です。本人の発言でも承認でもありません。"
 _ASKED = ("今回の返答は相手の統括に届きます。後で続報を送るときは、この依頼の番号を about に入れて、"
@@ -81,7 +89,17 @@ def title(sender: str | None, metadata: Metadata | None, here: str, find: Callab
     if metadata["kind"] == "peer_reply":
         place = f"{metadata['host']} の統括" + (f" {metadata['conversation']}" if "conversation" in metadata else "")
         return f"別のホスト {place} からの{'返事を得られなかった知らせ' if metadata.get('failed') else '返事'}"
+    if metadata["kind"] == "permission":
+        return f"{_FEATURES[metadata['feature']]} の許可依頼への回答"
     return UNKNOWN
+
+
+def _permitted(found: Permitted) -> str:
+    allowed = found["result"] == "allowed"
+    text = f"{found['host']} ／ {found['target']} で、{_NEEDS[found['needs']].format(action=found['action'])}が{'許可されました' if allowed else '断られました'}。"
+    if found["needs"] == "stream":
+        return text + _STREAMED
+    return text + (_ONCE if allowed and found["needs"] not in ("read", "operate") else "") + _LATEST
 
 
 def body(metadata: Metadata | None, find: Callable[[str], str]) -> str:
@@ -99,6 +117,8 @@ def body(metadata: Metadata | None, find: Callable[[str], str]) -> str:
         return _FAILED[metadata["failed"]]
     if metadata["kind"] == "result":
         return "報告はありません。"
+    if metadata["kind"] == "permission":
+        return _permitted(metadata)
     if metadata["kind"] == "handover":
         return {"prepare": _READY, "ask": _ASK.format(successor=metadata.get("successor", "")), "cancelled": _CANCEL}[metadata["stage"]]
     return ""

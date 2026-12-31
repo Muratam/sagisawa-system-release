@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Text.Json;
+using ComputerUse.Media;
 
 namespace ComputerUse;
 
@@ -18,6 +19,7 @@ sealed class Channel : IDisposable
     readonly StreamReader reader;
     readonly BlockingCollection<byte[]> outgoing = [];  // 書くのは専用のスレッド。ランタイムが固まって読まなくても、緊急停止と許可の画面を待たせない。
     readonly int limit;
+    readonly Dictionary<string, string> unreadable = [];  // 管理するホスト → 最後の want を読めなかった理由。読むスレッドだけが使う。
     volatile Choice choice;
 
     public string Address { get; }
@@ -44,10 +46,10 @@ sealed class Channel : IDisposable
     }
 
     /// <summary>
-    /// 要求を受け付け始める。operations は、本人が接続している間だけ呼ぶ。
-    /// alive は、画面が動いていることを確かめ、動いている会話の一覧を受け取る。固まっていれば戻らない。ended は切れたときに 1 度呼ぶ。
+    /// 要求を受け付け始める。operations は、本人が接続している間だけ呼ぶ。standing は、いつでも呼ぶ。accept には、配信の want を、届いた順に、管理するホストの名前と渡す。
+    /// alive は、画面が動いていることを確かめ、動いている会話と、終わったと分かっていない会話の一覧を受け取る。固まっていれば戻らない。ended は切れたときに 1 度呼ぶ。
     /// </summary>
-    public void Start(Dictionary<string, Func<JsonElement, object?>> operations, Action<HashSet<string>> alive, Action ended)
+    public void Start(Dictionary<string, Func<JsonElement, object?>> operations, Dictionary<string, Func<JsonElement, object?>> standing, Action<string, Want> accept, Action<HashSet<string>, HashSet<string>> alive, Action ended)
     {
         new Thread(Write) { IsBackground = true }.Start();
         new Thread(() =>
@@ -57,12 +59,35 @@ sealed class Channel : IDisposable
                 while (reader.ReadLine() is { } line)
                 {
                     var request = JsonDocument.Parse(line).RootElement;
-                    Task.Run(() => Answer(request, operations, alive));
+                    if (request.TryGetProperty("stream", out var stream))
+                        Take(stream, accept);
+                    else
+                        Task.Run(() => Answer(request, operations, standing, alive));
                 }
             }
             catch (IOException) { }
             ended();
         }) { IsBackground = true }.Start();
+    }
+
+    /// <summary>配信の want を渡す。読めなければ捨て、前の want のまま続ける。期限（Streams.cs の Expiry）は延びない。同じ want は 20 秒ごとに届くので、同じ理由は 1 回だけログに残す。</summary>
+    void Take(JsonElement stream, Action<string, Want> accept)
+    {
+        var from = "";
+        try
+        {
+            from = stream.GetProperty("from").GetString() ?? throw new JsonException("from が null");
+            var want = stream.GetProperty("want").Deserialize<Want>(Wire.Names) ?? throw new JsonException("want が null");
+            unreadable.Remove(from);
+            accept(from, want);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            var why = (error as JsonException)?.Path ?? error.Message;
+            if (unreadable.GetValueOrDefault(from) != why)
+                Log.Say(Texts.Unreadable(from, why));
+            unreadable[from] = why;
+        }
     }
 
     /// <summary>本人の操作。送る前から効く。halt は、送るより先に行う。</summary>
@@ -73,18 +98,24 @@ sealed class Channel : IDisposable
         Send(JsonSerializer.SerializeToUtf8Bytes(new { choice = chosen.ToString().ToLowerInvariant() }));
     }
 
-    /// <summary>許可の設定を預け、次の起動で受け取る。</summary>
-    public void Keep(Decisions permits) => Send(JsonSerializer.SerializeToUtf8Bytes(new { permits }, Names));
+    /// <summary>許可の設定を預け、次の起動で受け取る。asks は、番号のある依頼の全部。</summary>
+    public void Keep(Decisions permits, List<Asked> asks) => Send(JsonSerializer.SerializeToUtf8Bytes(new { permits, asks }, Names));
 
-    void Answer(JsonElement request, Dictionary<string, Func<JsonElement, object?>> operations, Action<HashSet<string>> alive)
+    /// <summary>配信の have を、管理するホスト from に返す。</summary>
+    public void Report(string from, byte[] have) => Send(JsonSerializer.SerializeToUtf8Bytes(new { stream = new { from, have = JsonDocument.Parse(have).RootElement } }, Names));
+
+    void Answer(JsonElement request, Dictionary<string, Func<JsonElement, object?>> operations, Dictionary<string, Func<JsonElement, object?>> standing, Action<HashSet<string>, HashSet<string>> alive)
     {
         var id = request.GetProperty("id").GetInt32();
         var name = request.GetProperty("operation").GetString()!;
         var arguments = request.GetProperty("arguments");
+        HashSet<string> Owners(string name) => [.. arguments.GetProperty(name).EnumerateArray().Select(each => each.GetString()!)];
         var answer = Reply.Of(id, () =>
         {
             if (name == Ping)
-                alive([.. arguments.GetProperty("owners").EnumerateArray().Select(each => each.GetString()!)]);
+                alive(Owners("present"), Owners("known"));
+            else if (standing.TryGetValue(name, out var always))
+                return always(arguments);
             else if (Choice != Choice.Connected)
                 throw new Refused("stopped");
             else

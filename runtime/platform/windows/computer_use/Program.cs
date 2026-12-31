@@ -7,6 +7,7 @@ static class Program
     /// tray はランタイム（runtime/computer_use/connection.py）が起動する窓口で、トレイ・許可・窓の担当を受け持つ。
     /// work は窓口（Worker.cs）が起動する作業プロセスで、相手のアプリに触れる。固まれば、窓口がこれだけを終わらせる。
     /// back は裏の画面の表示の窓（View.cs）、hand はその中の操作役（Hand.cs）で、どちらも窓口（Back.cs）が起動する。
+    /// stream は配信の合成役（Stage.cs）で、窓口（Streams.cs）が配信のある間だけ起動する。stream back は裏の画面の取得役（Feeder.cs）で、操作役が起動する。
     /// 操作役が起動する work にだけ、裏の画面の番号が付き、マウスとキーの実入力を使える（Input.cs）。
     /// </summary>
     [STAThread]
@@ -33,13 +34,24 @@ static class Program
             case ["work", .. var on]:
                 if (on is [var number])
                     Input.Allow(uint.Parse(number));
-                // UI Automation は、画面を持たないスレッドから使う。
-                var work = new Thread(Work.Run);
-                work.Start();
-                work.Join();
+                Apart(Work.Run);  // UI Automation は、画面を持たないスレッドから使う。
+                return 0;
+            case ["stream", var pipe]:
+                Apart(() => Stage.Run(pipe));
+                return 0;
+            case ["stream", "back", var pipe]:
+                Apart(() => Feeder.Run(pipe));
                 return 0;
             default:
                 return 2;
         }
+    }
+
+    /// <summary>画面を持たないスレッドで行い、終わるまで待つ。</summary>
+    static void Apart(ThreadStart run)
+    {
+        var thread = new Thread(run);
+        thread.Start();
+        thread.Join();
     }
 }

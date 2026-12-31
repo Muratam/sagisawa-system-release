@@ -12,7 +12,7 @@
 | 別の会話に依頼する | `POST /messages` | [送り先](#役割間の送信)・[返送](#役割間の返送)・[別のホストの統括](peers.md#権限) |
 | タスクを進める | `GET /tasks?completed=false` | [段階と担当](#タスクの作成完了取りやめ)・[開始条件](#開始条件と作業場所の準備)・[質問](#タスクの質問と宛先)・[報告](#報告の受領と差し戻し) |
 | 担当を引き継ぐ | `GET /supervisor` | [交代](#統括の交代)・[次の AI](#次の統括の-ai)・[自動交代](#統括の自動交代) |
-| Chrome の接続を確かめる | `GET /chrome/status` | [タブとページの操作・制約](../runtime/prompts/chrome.md#会話からの操作) |
+| Chrome の接続を確かめる | `GET /chrome/status` | [タブ・閲覧履歴・ページの操作](../runtime/prompts/chrome.md#会話からの操作) |
 | 登録先を調べる | `GET /projects`・`GET /files/roots` | [登録プロジェクト](#登録プロジェクト)・[ファイルの閲覧](files.md#閲覧の-api)・[別のホスト](#別のホストの操作) |
 
 引数と応答の定義は `GET /openapi.json` で読める。`path` に経路を渡すと、その経路だけを返す。`{id}` は実際の番号でもよい。
@@ -29,7 +29,7 @@ runtime_api '/conversations/C1/messages?message=3,5'
 **読み取り**　本人と `shell` を使える会話は、担当外も含めて会話・履歴・経過・設定、タスク、ジョブと出力、登録先、ホストの状態、イベントを読める。次の制限がある。
 
 - [Chrome](../runtime/prompts/chrome.md) の `/chrome/status` 以外の経路は、手元でも別のホストでもチャットとパートナーだけが使える。
-- [`/computer_use/`](../runtime/prompts/computer_use.md) を使える会話は、会話のあるホストで [`computer_use` を割り当てたチャットとパートナー](operations.md#computer_use)に限る。本人は `GET /computer_use/status` だけを使える。ほかの会話からの要求は `403`。`host` で[別のホストのウインドウも操作できる](#computer_use-の操作)。
+- [`/computer_use/`](../runtime/prompts/computer_use.md) を使える会話は、会話のあるホストで [`computer_use` を割り当てたチャットとパートナー](computer_use.md#導入と設定)に限る。本人は `GET /computer_use/status` だけを使える。ほかの会話からの要求は `403`。`host` で[別のホストのウインドウも操作できる](#computer_use-の操作)。
 - レビュワーは GET のみ。ジョブ停止を含む書き込みは `403`。[名無し](#名無しの使い方)からは GET も含めてすべて `403`。
 - [添付 API](#会話への添付) で各会話が読めるのは自分の会話の分だけ。指示文・添えた文や[ツールの入出力](#ツールの入出力)を取得する専用 API と `/models`・`/limits` は本人専用。イベントの連続配信は会話のコマンドから使えない。
 - [ファイルの閲覧](files.md#閲覧の-api)は各ホストの公開範囲に限る。範囲内なら、ほかの会話の添付やツールの入出力の保存ファイルも読める。保護された項目も一覧に出るが、[中身は読めない](files.md#公開範囲)。[別のホスト](#別のホストの操作)では設定などの読み取りにも本人確認が要る。
@@ -41,6 +41,7 @@ runtime_api '/conversations/C1/messages?message=3,5'
 | 名無しを作成・操作する | 可 | 誰が作ったものでも可 |
 | 名無し以外を起動・再開・停止する | 全役割（[パートナー](#パートナー)の起動は専用の経路） | 統括は統括と担当タスクのワーカー・レビュワー。ワーカーは同じタスクのレビュワー。終了済みタスクの両者は表の統括も停止可 |
 | 名無し以外へのユーザー発言・追加指示、稼働中の設定変更、チャットのアーカイブ | 可 | 不可 |
+| [操作の許可待ちを取り消す](#操作の許可待ち) | 可 | 依頼元のチャットかパートナー自身だけ |
 | 添付を渡す | ユーザーのファイルをアップロード | 自分の会話から `POST /attachments` で本人に渡す |
 | [役割間の送信](#役割間の送信)・題名・[返答の印](#発言の付加情報と返答の印) | 不可 | 宛先に制限あり。題名はチャット自身、印は自分の処理中の返答だけ |
 
@@ -51,6 +52,7 @@ runtime_api '/conversations/C1/messages?message=3,5'
 | 次の統括の AI の指定、`/models`・`/limits` の更新 | 可 | 不可 |
 | [別のホストの統括への依頼と取り消し](peers.md#権限) | 取り消しのみ | 表の統括だけ |
 | `host` を付けた書き込み | [本人確認と経路の制限](#本人だけの操作)あり | 不可 |
+| [映像と音声の配信](#映像と音声の配信) | 視聴・終了 | チャットとパートナーが作成・変更・終了。条件を満たせば視聴と 1 コマの取得も可 |
 | 手元のジョブの停止 | 可 | 担当外も可 |
 | [接続の on・off](peers.md#接続を止める再開する) | 可 | 統括だけ |
 | ランタイムの再起動・停止 | 可 | 統括だけ。停止には[実行中のコマンドがないこと](#状態とイベント)が必要 |
@@ -103,7 +105,7 @@ runtime_api '/conversations/C1/messages?message=3,5'
 
 ### 別のホストの読み取り
 
-本人と `shell` を使える全会話は、[経路の一覧](../runtime/api/spec.py)の `READABLE` にある GET を使える。稼働確認・版・状態・統括・登録プロジェクト・会話の一覧と詳細・履歴・経過・タスク・ジョブと出力・イベント・接続先と依頼・AI の能力・[ホストの計測](#ホストの計測)・[ファイルの閲覧](files.md#閲覧の-api)・Chrome の接続状態（`/chrome/status`）・OpenAPI の定義が対象。`computer_use` の接続状態（`/computer_use/status`）は、本人と割り当てた会話だけが読める。絞り込みは手元と同じ。
+本人と `shell` を使える全会話は、[経路の一覧](../runtime/api/spec.py)の `READABLE` にある GET を使える。稼働確認・版・状態・統括・登録プロジェクト・会話の一覧と詳細・履歴・経過・タスク・ジョブと出力・イベント・接続先と依頼・AI の能力・[ホストの計測](#ホストの計測)・[ファイルの閲覧](files.md#閲覧の-api)・[操作の許可待ち](#操作の許可待ち)・[配信の一覧](#映像と音声の配信)・Chrome の接続状態（`/chrome/status`）・OpenAPI の定義が対象。`computer_use` の接続状態（`/computer_use/status`）は、本人と割り当てた会話だけが読める。絞り込みは手元と同じ。
 
 ```sh
 runtime_api '/conversations/C115/messages?host=desktop-pc&message=3,5'
@@ -112,13 +114,15 @@ runtime_api '/tasks?completed=false&host=sagisawa'
 
 ### Chrome の操作
 
-チャットとパートナーは `host` を付けて [Chrome のタブやページを操作](../runtime/prompts/chrome.md#会話からの操作)できる。`instance` は不要。手元の名前なら省略時と同じ。`/chrome/status` 以外は本人の端末やほかの役割からは `403`。未接続や混雑なら書き込みでも `503` が返る。
+チャットとパートナーは `host` を付けて [Chrome を操作](../runtime/prompts/chrome.md#会話からの操作)できる。`instance` は不要。手元の名前なら省略時と同じ。`/chrome/status` 以外は本人の端末やほかの役割からは `403`。未接続や混雑なら書き込みでも `503` が返る。
+
+操作先の `GET /chrome/status` の `lookups` で[全タブ一覧と閲覧履歴の許可](chrome.md#タブと履歴の読み取り)を確認できる。`GET /chrome/history` と `GET /chrome/history/visits` は [Chrome の閲覧履歴](../runtime/prompts/chrome.md#閲覧履歴を調べる)、`GET /chrome/actions/history` は呼び出した会話の操作履歴を返す。
 
 [ファイルの送受信と PDF 保存](../runtime/prompts/chrome.md#ファイルの送受信と-pdf-保存)では、`host` で別の Chrome を指定しても、ファイルを読み書きするのは呼び出した会話の作業場所。
 
 ### computer_use の操作
 
-[`computer_use` を割り当てたチャットとパートナー](operations.md#computer_use)は `host` を付けて、[受け付ける設定にした Windows のホスト](operations.md#別のホストから操作する)の[ウインドウを操作](../runtime/prompts/computer_use.md#別のホストのウインドウを使う)できる。`instance` は不要。手元の名前なら省略時と同じ。撮影した画像は、呼び出した会話の作業場所に保存する。
+[`computer_use` を割り当てたチャットとパートナー](computer_use.md#導入と設定)は `host` を付けて、[受け付ける設定にした Windows のホスト](computer_use.md#別のホストから操作する)の[ウインドウを操作](../runtime/prompts/computer_use.md#別のホストのウインドウを使う)できる。`instance` は不要。手元の名前なら省略時と同じ。撮影した画像は、呼び出した会話の作業場所に保存する。
 
 - ホスト間の通信で止まると `reason` は `peer`。送る前に断ったか、相手が処理していないと分かる操作は `state` が `stopped`。送った後の切断や時間切れで結果が分からないときは `504` で `unknown`。遅れて実行されることがあるので、繰り返さず、少し待ってから同じ `host` で確かめる。担当中のウインドウは `screenshot` で撮影する。`start` の後は `windows` で起動状況を調べ、必要なら `attach` してから撮影する。
 - 相手の版が古ければ、操作を送らずに `503` を返す。Windows 以外のホストと、受け付ける設定のないホストも `503` で、`reason` は `unsupported` と `unaccepted`。
@@ -137,7 +141,7 @@ curl --unix-socket "$socket" -H "X-Sagisawa-Instance: $instance" \
 ```
 
 - 指示文・添えた文・ツールの入出力・添付・モデルの候補・利用枠・会話の設定を読める。
-- チャットの起動、[パートナーの新しい会話の開始](#パートナー)、発言、追加指示、添付、会話の再開、モデルと思考量の変更、アーカイブ、[名無しの常駐設定](#名無しの使い方)、候補と利用枠の取得、次の統括の AI の指定ができる。
+- チャットの起動、[パートナーの新しい会話の開始](#パートナー)、発言、追加指示、添付、会話の再開、モデルと思考量の変更、アーカイブ、[名無しの常駐設定](#名無しの使い方)、[操作の許可待ちの取り消し](#操作の許可待ち)、[配信の視聴と終了](#映像と音声の配信)、候補と利用枠の取得、次の統括の AI の指定ができる。
 - ランタイムの停止・再起動、会話の終了、ジョブの停止、タスクの変更、統括の交代、役割間の送信、イベントの連続配信は対象外。
 
 `host` を省くと手元だけで処理する。手元の名前を指定した GET も手元の権限で処理する。[Chrome](#chrome-の操作) と [`computer_use`](#computer_use-の操作) の操作を除き、手元の名前を指定した書き込みには、相手に書くときと同じ本人確認と経路の制限があり、手元の起動識別子が要る。
@@ -169,7 +173,7 @@ curl --unix-socket "$socket" -H "X-Sagisawa-Instance: $instance" \
 - 終了後は `activity` が `null`。`resumable: true` は HTTP 起動の終了済み会話にセッション ID が記録されている印。[再開の条件](operations.md#会話の再開)と[権限](#主体別の権限)を確認し、`POST /conversations/{id}/resume` に `{}` を送る。起動中・記録不足・担当タスクの終了などは `409`。
 - 再開だけでは発言は届かない。履歴を確かめ、必要な依頼だけを再開した会話 ID に送る。`model`・`effort` は再開時にも指定できる。[省略時の引き継ぎと調整](operations.md#起動時の既定値)を参照する。
 
-休止と復帰は `GET /events` の `conversation.asleep`・`conversation.waking`・`conversation.awake` で分かる。`conversation.started` は新規起動・手動再開のほか、ランタイム起動時の[ワーカーとレビュワーの復帰](operations.md#ワーカーとレビュワーの復帰)でも届く。`conversation.stopped` は会話の終了を示す。
+休止と復帰は `GET /events` の `conversation.asleep`・`conversation.waking`・`conversation.awake` で分かる。`conversation.started` は新規起動・手動再開のほか、ランタイム起動時の[ワーカーとレビュワーの復帰](operations.md#ワーカーとレビュワーの復帰)でも届く。パートナーは[続きの通知](operations.md#続きの通知)の有無にかかわらず、起動のたびに `conversation.started` が届く。`conversation.stopped` は会話の終了を示す。
 
 ## 会話の永続リンクと起動識別子
 
@@ -266,14 +270,14 @@ GitHub に問い合わせるのは[ランタイムの起動・再起動のとき
 
 ## 名無しの使い方
 
-名無し（`anonymous`）は、役割の指示やシェルを渡さずに AI とやりとりする会話。作成元も所有者も記録しない。[操作できる役割](#主体別の権限)なら、ほかの会話が作った名無しにも発言できる。
+名無し（`anonymous`）は、役割の指示やシェルを渡さずに AI とやりとりする会話。作成元も所有者も記録しない。チャット・パートナー・統括・ワーカーは名無しを作成でき、ほかの会話が作った名無しも操作できる。レビュワーは閲覧だけ。会話から稼働中の [AI の設定](#ai-の設定)を変更できるのは名無しに限る。
 
-`POST /conversations/anonymous` に次の項目だけを送る。必須は `provider` だけ。ほかの項目を加えたり、通常の `POST /conversations` で `role` に `anonymous` を指定したりすると `400` になる。`host` を付けての作成はできない。
+`POST /conversations/anonymous` に次の項目だけを送る。必須項目は `provider` だけで、 `GET /capabilities` で `login` が真の AI から選ぶ。ほかの項目を加えたり、通常の `POST /conversations` で `role` に `anonymous` を指定したりすると `400` になる。`host` を付けての作成はできない。
 
 | 項目 | 内容 |
 |---|---|
 | `provider`・`model`・`effort` | [AI の設定](#ai-の設定)と同じ。思考量の既定は `high` |
-| `title` | 一覧で探すための[題名](#会話の題と終わり方)。作成時だけ指定できる |
+| `title` | `GET /conversations` の一覧で探すための[題名](#会話の題と終わり方)。作成時だけ指定できる |
 | `instructions` | 最初の発言の先頭に空行を挟んで付ける文。空なら付けない。返答がないまま失敗すると次の発言にも付く。変えるときは新しい会話を作る |
 | `tools` | `web_search`・`web_fetch`・`generate_image` から選ぶ配列。既定は `[]`。AI が対応しないものは除いて起動する。[ツールの権限](architecture.md#ツールの権限)と [AI ごとの制約](architecture.md#web-検索と-url-の読み込み)を参照 |
 
@@ -303,7 +307,7 @@ echo '{"archived":true}' | runtime_api PUT "$path/archive" >/dev/null
 
 名無しに限り、`PUT /conversations/{id}/resident` に `{"resident":true}` を送ると返答後も休止せず、休止中ならすぐに復帰する。解除は `{"resident":false}`（既定）。応答の `resident` で設定を確認でき、変わると `conversation.resident` を発行する。停止しても設定は残り、停止中に変えた場合も再開後に効く。
 
-続けて使うときは[休止・終了の状態](#休止中終了後に続きを送る)を確認する。[アーカイブ](#チャットと名無しのアーカイブ)だけでは停止しない。
+停止した名無しに続きを頼むときは、`GET /conversations` で `resumable` を確認し、[再開してから発言を送る](#休止中終了後に続きを送る)。使い終わったら例のように停止してから[アーカイブ](#チャットと名無しのアーカイブ)する。
 
 ## 会話への添付
 
@@ -467,6 +471,38 @@ HTTP 起動のチャットと名無しには稼働中も `PUT /conversations/{id
 - 閲覧、アーカイブの解除、印のない通知、AI の発言、返答の印を `false` に戻す操作、断られた発言、伝わらなかった追加指示では変わらない。
 - 変更時だけ `conversation.needs_user` を発行する。値は含まないので会話情報を再取得する。`updated_at` は変わらない。
 
+## 映像と音声の配信
+
+[許可の範囲と視聴の手順](streaming.md)・[会話からの設定例](../runtime/prompts/streaming.md)。名前は管理ホストごとに決まる。設定はメモリ上だけにあり、管理ホストのランタイムが終了すると消える。
+
+| 経路 | 手元で使える人 | `host` を付けた場合 |
+|---|---|---|
+| `GET /streaming` | 本人と `shell` を使える全会話 | 同じ |
+| `PUT /streaming` | チャットとパートナー | 不可 |
+| `POST /streaming/destroy` | 本人、チャット、パートナー | 本人だけ |
+| `POST /streaming/connect` | 本人と、共有の条件を満たすチャットとパートナー | 本人だけ |
+| `POST /streaming/frame` | 共有の条件を満たすチャットとパートナー | 不可 |
+
+- **作成と変更**　PUT は `name`・合成ホスト `compositor`・配置の配列 `windows`（0〜16 件）を含む設定全体を送る。省いた項目は既定値に戻る。配信画面の幅と高さは 48 以上の偶数。どちらかが 48 未満なら `400`。各 `rect` の幅と高さの下限は 1。`computer_use` のウインドウは合成ホストのものに限り、会話に割り当てが要る。最長 5 秒待ち、許可待ちや切断でも `200` で一覧の 1 件と同じ形を返す。
+- **本人が止めた配信**　管理ホストが[トレイからの停止](streaming.md#windows-のタスクトレイから止めるとき)を受け取ると、配信全体が `failed`・`stopped_by_user` になる。同じ名前への PUT は `409` で設定は変わらず、`connect` と `frame` は `410` を返す。再開するには本人に確認してから `POST /streaming/destroy` で破棄し、PUT で作り直す。
+- **拡張機能で止めたタブ**　そのソースが `denied`・`stopped_by_user` になる。本人が再開を希望した場合は、配信を破棄せずにそのタブを含めて PUT し直すと、改めて許可を求める。
+- **一覧**　設定に配信の `status`・`reason`、会話を含む視聴者数 `viewers`、共有の可否 `shareable`、会話が最後に視聴を始めたか 1 コマを受け取った時刻 `seen_at` を加えた配列。各ソースの状態と理由、説明 `message`、映像の幅と高さも `windows` に入る。配信全体が `running` でも各ソースを確認する。未許可のアプリの音が混ざらないように[音声だけを止めている間](streaming.md#windows-アプリの映像や音が出ないとき)も、ウインドウの状態は `running` のままで、音声の停止は一覧に出ない。
+- **共有の条件**　作成者以外のチャットやパートナーも、非表示・許可待ち・切断中を含む全ソースの `shareable` が真で、ウインドウがあれば `computer_use` の割り当てもあるときに限り、視聴と 1 コマの取得ができる。共有できないソースがあれば `403` の `blocked` にその名前が並ぶ。途中で条件を満たさなくなると会話の視聴だけが切れる。
+- **今の 1 コマ**　`frame` に `{"name":"sagisawa"}` を送る。会話の作業場所に保存した JPEG の `path` と `width`・`height`・`at` が返る。音声は含まない。画像を保存できなければ `503`。
+- **視聴**　[視聴部品](../webui/readme.md#公開する部品)を使わずに接続する場合は、`connect` に配信名だけを送り、返った `ice` を使って WebRTC の映像と音声を `recvonly` にする。候補を集めてから同じ経路に `name` と `offer`（SDP）を送り、`answer` を受け取る。視聴を終えるには `RTCPeerConnection.close()` を呼ぶ。
+- **終了**　`destroy` に配信名だけを送ると、元のタブやアプリを閉じずに配信を終え、名前を返す。
+- **失敗**　配信名が見つからないと `404`、`offer` が 16 KiB を超えると `413`。配信や視聴者の追加が上限を超えると `429` で、それまでの設定と視聴は続く。合成ホストに接続できなければ `503`、応答が間に合わなければ `504`。
+
+## 操作の許可待ち
+
+配信では PUT が成功しても、ソースの `status` が `waiting` なら許可待ち。タブは `needs` が `stream`、ウインドウは `read` で、一覧に載り、回答は会話に自動で届く。許可後に PUT を送り直す必要はない。
+
+Chrome と Windows アプリの `403 permission`（サイトやアプリの許可）と `409 confirm`（個別の操作の確認）では `notify` を見る。真なら操作先の「確認待ち」での回答が依頼元の会話に届く。偽なら自動通知はなく、許可したら知らせるよう本人に頼む。Chrome は対象サイトを `site` に返す。全タブ一覧と閲覧履歴の確認には `site` がない。
+
+- **一覧**　`GET /requests` の `requests` は、指定したホストにある会話の許可待ちを古い順に並べたもの。各項目は `id`、依頼元の `conversation`、機能 `feature`、操作先の `host`、対象 `target`、必要な許可 `needs`、操作名 `action`（通常の読み取りや操作では `null`）、依頼時刻 `at`。全タブ一覧（`needs` が `tabs`）と閲覧履歴（`history`）では `target` は `Chrome`。`action` は全タブ一覧では `null`、閲覧履歴では取得条件。変更時に `conversation.requests` を発行し、`GET /overview` は差分でも `requests` を全件返す。
+- **番号**　`notify` が真のときだけ返る `request_id` が一覧の `id`。同じ会話から同じ確認を求めても回答待ちの間は同じ番号を使う。[本人の対応待ち](#本人の対応待ち)とは独立し、新しい発言でも消えない。
+- **取り消し**　[取り消せる人と会話](#主体別の権限)は、会話のあるホストで `POST /requests/{id}/cancel` に `{}` を送る。`{id}` には `request_id` を入れ、不明なら `GET /requests` で調べる。`200` で取り消した項目を返す。権限がなければ `403`、不明な番号は `404`、終了済みは `409`（再起動後は `404`）。止まるのはその依頼の通知と自動復帰だけ。[回答場所と一覧から消える条件](system-chat.md#操作の許可待ち)を参照。
+
 ## 発言の付加情報と返答の印
 
 `GET /conversations/{id}/messages` の `text` は発言の本文や通知時点の一覧。見出しや注記は AI に渡す直前に付ける。ジョブ終了など、`text` が空の通知もある。付加情報がなければ `metadata` は項目ごと省く。
@@ -480,13 +516,14 @@ HTTP 起動のチャットと名無しには稼働中も `PUT /conversations/{id
 | `reply` | 手元の依頼への返答 | 相手の `conversation` とそこでの依頼の発言番号 `message`。中断・返答なしなら `failed`（`interrupted`・`lost`） |
 | `report` | ワーカーの最終報告 | `task`、2 回目から `round` |
 | `result` | 完了・取りやめ | `task`、取りやめなら `cancelled: true` |
+| `permission` | [操作の許可依頼への回答](#操作の許可待ち) | `request`（依頼番号）、`feature`、`host`、`target`、`needs`、`action`、`result`（許可 `allowed`、拒否 `denied`）。操作は未実行 |
 | `job` | ジョブ終了 | `job`、終了コード `returncode`、任意の説明 `label` |
 | `long_job` | 長く動いているコマンド | `job`、`conversation`、経過時間 `minutes`（各項目は任意） |
 | `available` | タスクを開始・再開できる | `task`、`action`（`start`・`resume`） |
 
 | `kind` | 起動・交代・別ホストの通知 | 同じ `metadata` に入る項目 |
 |---|---|---|
-| `boot` | ランタイムの起動 | 未達の通知があれば、その会話での発言番号の一覧 `unheard` |
+| `boot` | [統括への起動通知](operations.md#起動の通知)と[パートナー・ワーカー・レビュワーへの続きの通知](operations.md#続きの通知) | 未達の通知があれば、その会話での発言番号の一覧 `unheard` |
 | `unrevived` | 起動後の続きに返答がなかった | `conversation`、`reason`（中断 `interrupted`・復帰失敗 `wake`・返答なし `lost`）は任意 |
 | `brief` | 未完了タスクの概要 | 前任に覚え書きを頼んだ発言があれば、その一覧 `notes` |
 | `handover` | 交代の準備・覚え書きの依頼・中止 | `stage`（`prepare`・`ask`・`cancelled`）、依頼時は後任の `successor` |
@@ -514,9 +551,11 @@ HTTP 起動のチャットと名無しには稼働中も `PUT /conversations/{id
 
 名無しの `text` は作成時の `instructions`（空なら `null`）で、`mark` は `null`。再開や変更の知らせも添えない。
 
-パートナーには[ランタイムの操作](../runtime/prompts/runtime.md)、[Chrome の説明](../runtime/prompts/chrome.md)、[役割の指示](../roles/partner.md)、登録プロジェクト・[外付けコマンド](operations.md#外付けコマンド)・[`computer_use`](operations.md#computer_use)と作業場所、`persona.md` の順でシステムの指示を渡す。圧縮後も有効。再起動すると、同じ会話にも変更後の指示が効く。
+パートナーには[ランタイムの操作](../runtime/prompts/runtime.md)、[役割の指示](../roles/partner.md)、登録プロジェクト、[外付けコマンド](operations.md#外付けコマンド)、PC の操作案内、担当と作業場所、`persona.md` の順でシステムの指示を渡す。圧縮後も有効。再起動すると、同じ会話にも変更後の指示が効く。
 
-ほかの役割の `text` には、役割の指示、ランタイムの操作（`shell` を使える会話だけ）、Chrome の説明（チャットだけ）、登録プロジェクト、外付けコマンドと `computer_use`（割り当てのあるチャットだけ）、担当と作業場所が渡したときのまま入る。後で `roles/`・`runtime/prompts/` や登録を変えても変わらない。
+ほかの役割の `text` には、役割の指示、ランタイムの操作（レビュワーを除く）、登録プロジェクト、外付けコマンドと PC の操作案内（対象のチャットだけ）、担当と作業場所が渡したときのまま入る。後で `roles/`・`runtime/prompts/` や登録を変えても変わらない。
+
+PC の操作案内は `shell` を使えるチャットとパートナーにだけ渡す。[Chrome](../runtime/prompts/chrome.md) と[映像と音声の配信](../runtime/prompts/streaming.md)、[割り当てがある場合](computer_use.md#導入と設定)は [`computer_use`](../runtime/prompts/computer_use.md) について、概要、安全上の注意、操作前に読むガイドの絶対パスを示す。ガイドの本文は含めない。
 
 - ほかの役割では、最初の発言に添えて渡すときに `text` を記録する。まだ発言を渡していない会話や記録のない会話では `null` になる。
 - 最初の返答の前に途切れ、復帰で[新しいセッション](operations.md#ワーカーとレビュワーの復帰)に渡し直したら、その内容に置き換わる。同じセッションを続ける再開と復帰では変わらない。
@@ -527,7 +566,7 @@ HTTP 起動のチャットと名無しには稼働中も `PUT /conversations/{id
 
 履歴の `added` が真なら、`GET /conversations/{id}/added?message=3` の `texts` で、発言に添えて AI に渡した文を順に読める。添えた文の記録がなければ空。発言自体の見出しは含まない。
 
-- 復帰・再開の知らせ、作業場所・保存先・登録プロジェクト・外付けコマンド・`shell` の説明の変更を知らせる文（返答を受け取ったら同じ変更は再通知しない）、一般ファイルの添付の注意書き・名前・保存先
+- 復帰・再開の知らせ、作業場所・保存先・登録プロジェクト・外付けコマンド・PC の操作案内・`shell` の説明の変更を知らせる文（返答を受け取ったら同じ変更は再通知しない）、一般ファイルの添付の注意書き・名前・保存先
 - ワーカーやレビュワーへの最初の依頼に添えた依頼文と作業場所、完了・取りやめの通知に添えた依頼文
 - 概要に添えた前任の覚え書き、起動の知らせに添えた未達の通知
 

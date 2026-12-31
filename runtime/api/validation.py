@@ -9,7 +9,7 @@ from runtime.history import check_title
 from runtime.projects import HTTP_PROVIDERS
 from runtime.tasks import check_short
 from .base import Error
-from .spec import BASE, IDS, INPUTS, MAX_OFFSET, REQUEST_ID, ROUTES, SV, TARGET, TASK_ID, TOOLS, WORKER_EFFORT
+from .spec import BASE, IDS, INPUTS, MAX_OFFSET, PEER_REQUEST_ID, ROUTES, SV, TARGET, TASK_ID, TOOLS, WORKER_EFFORT
 
 UNNUMBERED = "不明な番号です"
 UNKNOWN = "不明なパスです"
@@ -82,7 +82,7 @@ def _check(kind: str, value: object) -> None:
         check_title(value)
         return
     elif kind == "about":
-        if not isinstance(value, str) or not re.fullmatch(REQUEST_ID["pattern"], value):
+        if not isinstance(value, str) or not re.fullmatch(PEER_REQUEST_ID["pattern"], value):
             raise ValueError
         return
     elif kind == "engine":

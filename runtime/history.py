@@ -811,6 +811,17 @@ class History:
             notices = [m for m in left if not m.sent and m.source == "system" and not (m.sender or key(m.metadata))]
             return notices, [m for m in left if m not in notices and (m.sent or key(m.metadata) != BOOT)]
 
+    def count(self) -> int:
+        with self._lock:
+            return len(self._messages)
+
+    def halted(self) -> int:
+        """最後に会話が終わるまでに受け付けた発言の数。終わったことがなければ -1。"""
+        if not (stopped := self._events.trace(self.id).stopped):
+            return -1
+        received = sum(e["type"] == "message.received" and e["conversation"] == self.id for e in self._events.after(stopped))
+        return self.count() - received
+
     def refused(self, restarting: int) -> bool:
         """restarting 番の再起動の予約の後に、断られたコマンドや操作があるか。返答を終えていても仕事が残っている。"""
         since = str(self._events.after(restarting - 1)[0]["at"] or "")

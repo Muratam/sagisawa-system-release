@@ -13,9 +13,9 @@ from runtime.computer_use.texts import OLD as COMPUTER_USE_OLD
 from runtime.conversations.manager import AccessDenied
 from runtime.history import History
 from runtime.peers.relay import Failed
-from . import chrome, computer_use, conversations, files, system, tasks
+from . import chrome, computer_use, conversations, files, streaming, system, tasks
 from .base import Driver, Error, Guest, Restarting, Sender, Stream, Waiting, encode
-from .spec import ANYONE, ATTACHABLE, BROWSING, CHOOSABLE, DRIVEN, LOCAL, OPTIONS, PAGES, READABLE, RELAYED, ROUTES, WINDOWS
+from .spec import ANYONE, ATTACHABLE, BASE, BROWSING, CHOOSABLE, DRIVEN, LOCAL, OPTIONS, PAGES, QUERIED, READABLE, RELAYED, ROUTES, WINDOWS
 from .validation import UNKNOWN as PATHLESS
 from .validation import UNNUMBERED, parse, template
 
@@ -24,6 +24,7 @@ _UNLISTED = "モデルの候補と利用枠は会話からは取得できませ�
 _UNOWNED = "会話からは自分の会話のファイルを読むことだけができます"
 _UNDRIVEN = "Chrome のタブやページは、チャットとパートナーからだけ操作できます"
 _UNASSIGNED = "この会話では computer_use を使えません。会話のあるホストで、チャットやパートナーへの割り当てを設定の commands で確認してください"
+_UNQUERIED = "不明なパラメーターです"
 _ONCE = "別のホストから届いた要求は、中継しません"
 # ランタイムと同じ unit の中から来て、どの会話のコマンドか決まらない接続。setsid で分けたコマンドや、元のコマンドの後に残った処理など。
 STRAY = Guest("", "", "")
@@ -104,9 +105,9 @@ def choose_host(
 
 
 def _current(unknown: str, text: str, wait: Callable[[], tuple[int, bytes]]) -> tuple[int, bytes]:
-    """手元が知っている経路を、相手が古くて知らない。unknown はそのときの相手の文。タブやファイルがないのと取り違えないようにする。"""
+    """手元が知っている経路かクエリを、相手が古くて知らない。unknown は、経路を知らないときの相手の文。タブやファイルがないのと取り違えないようにする。"""
     code, data = wait()
-    if code == 404 and data == encode({"error": unknown}):
+    if (code, data) in ((404, encode({"error": unknown})), (400, encode({"error": _UNQUERIED}))):
         raise Failed(503, text)
     return code, data
 
@@ -117,19 +118,22 @@ def _assigned(control: Control, sender: History) -> bool:
 
 def _drive(control: Control, host: str, method: str, target: str, data: bytes, instance: str, sender: History, job: int | None) -> Waiting:
     """手元の会話からの、別のホストの Chrome か computer_use の操作。"""
-    route, head, _ = _route(target.partition("?")[0])
+    path, _, query = target.partition("?")
+    route, head, _ = _route(path)
     operation, driver = ROUTES[route][method][0], chrome.identify(control, sender)
+    if operation in QUERIED:  # 相手にはクエリのまま送る。
+        data = encode(chrome.parse_get(operation, query))
     old = (OLD if head == "chrome" else COMPUTER_USE_OLD).format(peer=host)
     ask = control.peers.drive(head, host, method, target, instance, driver)
 
-    def send(body: bytes, due: float, act: int) -> tuple[int, bytes]:
-        return _current(PATHLESS, old, lambda: ask(body, due, act))
+    def send(body: bytes, due: float, act: int, request: str) -> tuple[int, bytes]:
+        return _current(PATHLESS, old, lambda: ask(b"" if method == "GET" else body, due, act, request))
 
     if head == "computer_use":
         body = computer_use.parse(operation, data) if operation in WINDOWS else parse(data, {})
-        return computer_use.drive(control, sender, operation, body, lambda: computer_use.fetch(operation, host, lambda: send(data, inf, 0)), host=host)
-    recall = control.peers.drive(head, host, "GET", f"{target.rpartition('/')[0]}/history", instance, driver)
-    return chrome.drive(control, sender, operation, data, send, lambda due: recall(b"", due, 0), host=host, job=job)
+        return computer_use.drive(control, sender, operation, body, lambda request: computer_use.fetch(operation, host, lambda: send(data, inf, 0, request)), host=host)
+    recall = control.peers.drive(head, host, "GET", f"{BASE}/chrome/actions/history", instance, driver)
+    return chrome.drive(control, sender, operation, data, send, lambda due: recall(b"", due, 0, ""), host=host, job=job)
 
 
 def forward(
@@ -177,6 +181,8 @@ def _authorize(
     """
     calls = control.conversations
     filing = head == "attachments" or operation in ("attachments", "upload")
+    if head == "streaming":
+        return streaming.authorize(control, operation, body, sender)
     if head == "chrome":  # 別のホストの会話からも届く。
         if operation != "chromeStatus" and (sender is None or sender.role not in DRIVERS):
             raise AccessDenied(_UNDRIVEN)
@@ -221,9 +227,11 @@ def _authorize(
             raise AccessDenied(_UNLISTED)
         if operation == "renew":
             raise AccessDenied("新しい会話で始められるのは本人だけです")
+        if operation == "cancelRequest" and (sender.role not in DRIVERS or control.requests.owner(number) != sender.id):
+            raise AccessDenied("回答の通知を取り消せるのは、本人と依頼元のチャットまたはパートナーだけです")
         if operation in ("restart", "stop") and sender.role != "supervisor":
             raise AccessDenied(RESERVED)
-    if operation in ("title", "respond", "write", "stopJob", "restart", "stop"):  # 再起動待ちでも受け付ける。
+    if operation in ("title", "respond", "write", "stopJob", "restart", "stop", "cancelRequest"):  # 再起動待ちでも受け付ける。
         return
     if control.restarting:
         raise Restarting()
@@ -294,11 +302,13 @@ def dispatch(
         except ValueError:
             raise Error(409, "イベント番号が範囲外です") from None
     # 書き込みでは、host の書き損じなどを黙って捨てて手元に書かないように、どのパラメーターも断る。
-    if query and (method != "GET" or operation not in ("openapi", "output", "download", "progress", "conversations", "messages", "added", "tasks", *BROWSING)):
-        raise Error(400, "不明なパラメーターです")
+    if query and (method != "GET" or operation not in ("openapi", "output", "download", "progress", "conversations", "messages", "added", "tasks", *BROWSING, *QUERIED)):
+        raise Error(400, _UNQUERIED)
     if operation in LOCAL and not isinstance(caller, (str, Driver)):
         raise Error(403, "ランタイムが起動した会話のコマンドからだけ使えます")
-    body = chrome.parse(operation, data, caller) if operation in PAGES else computer_use.parse(operation, data) if operation in WINDOWS else parse(data, fields, attachable=operation in ATTACHABLE, choosable=operation in CHOOSABLE,
+    if operation in QUERIED:
+        parse(data, fields)
+    body = chrome.parse_get(operation, query) if operation in QUERIED else chrome.parse(operation, data, caller) if operation in PAGES else computer_use.parse(operation, data) if operation in WINDOWS else streaming.parse(data) if operation == "putStreaming" else parse(data, fields, attachable=operation in ATTACHABLE, choosable=operation in CHOOSABLE,
                  targeted=operation == "question", optional=OPTIONS.get(operation, {}))
     sender: Sender | None = None
     try:
@@ -335,10 +345,14 @@ def dispatch(
             return code, chrome.handle(control, operation, body, sender, calling_job)
         if head == "computer_use":
             return code, computer_use.handle(control, operation, body, sender)
+        if head == "streaming":
+            return code, streaming.handle(control, operation, body, sender)
         if head == "partners":
             return code, system.handle_partner(control, operation, number)
         if head in ("peers", "peer-requests"):
             return code, system.handle_peer(control, operation, number, sender)
+        if head == "requests":
+            return code, control.requests.cancel(number) if number else {"requests": control.requests.listing()}
         if head in ("models", "limits"):
             return code, system.handle_catalog(control, operation, body)
         return code, system.handle(control, operation, query)

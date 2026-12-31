@@ -380,14 +380,15 @@ class AllowedTest(_Loopback):
                 "limits", "host-metrics", "events", "events?after=0", "overview", "overview?after=0", "conversations?id=C1", "conversations?id=C1,AN1",
                 c + "messages", c + "settings", c + "prompt", c + "progress", c + "progress?message=1", c + "added?message=1",
                 "jobs/1", "jobs/1/output", "jobs/1/output?offset=65536", c + "detail?message=1&step=2&offset=0", c + f"detail?blob={'a' * 64}&offset=0",
-                c + "details?message=1&after=1000", "attachments/" + FID, DATA, DATA + "?offset=524288", c + "attachments", "conversations/P1/messages", "partners/sagisawa/icon", "user/icon")
+                c + "details?message=1&after=1000", "attachments/" + FID, DATA, DATA + "?offset=524288", c + "attachments", "conversations/P1/messages", "partners/sagisawa/icon", "user/icon", "streaming")
         posts = (*(("conversations", {"provider": p, "role": "chat", **x}) for p in ("claude", "codex", "agy")
                    for x in ({}, {"model": "opus"}, {"effort": "low"}, CHOICE, {"model": "", "effort": ""})),
                  *((path, {"provider": "agy", **x}) for path in ("models", "limits") for x in ({}, {"refresh": True})),
                  (c + "messages", {"text": "x"}), (c + "messages", {"text": "", "files": [FID]}), (c + "attachments", {"name": "あ.png", "size": 0}),
                  ("conversations/SV1/resume", {}), ("conversations/A1/resume", CHOICE), (an + "messages", {"text": "x"}), (an + "resume", {}),
                  (an + "steer", {"message": 1, "text": "x"}), (c + "steer", {"message": 1, "text": "x"}), ("conversations/P1/messages", {"text": "x"}),
-                 ("partners/sagisawa/conversation", {}))
+                 ("partners/sagisawa/conversation", {}), (f"requests/{FID}/cancel", {}),
+                 ("streaming/connect", {"name": "sagisawa"}), ("streaming/connect", {"name": "sagisawa", "offer": "v=0"}), ("streaming/destroy", {"name": "sagisawa"}))
         puts = ((DATA, PART), (c + "settings", CHOICE), (c + "archive", {"archived": False}), (an + "settings", CHOICE), (an + "archive", {"archived": True}),
                 ("supervisor/next", {"provider": "codex"}))
         want = list[tuple[str, str]]()

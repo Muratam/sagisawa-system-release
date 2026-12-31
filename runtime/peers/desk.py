@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
 from math import inf
+from threading import Thread
 from typing import TYPE_CHECKING, Any
 
 from runtime.events import Events
@@ -20,6 +21,7 @@ from .link import Channel, Link, explain
 from .relay import Failed, Home, Relay
 from .remote import Remote
 from .settings import Settings
+from .streaming import Streaming
 
 if TYPE_CHECKING:
     from socket import socket
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from runtime.conversations.manager import Conversations
     from runtime.conversations.session import Conversation
     from runtime.history import History
+    from runtime.requests import Requests
 
 _ATTEMPTS = 5  # 途切れた依頼を統括に渡す回数の上限
 _REASONS = {"limit": "利用上限に達しました", "auth": "AI の認証に失敗しました",
@@ -47,9 +50,9 @@ def describe(listing: dict[str, Any]) -> list[str]:
 
 
 class Desk:
-    def __init__(self, calls: "Conversations", settings: Settings | None, failure: str = "") -> None:
+    def __init__(self, calls: "Conversations", requests: "Requests", settings: Settings | None, failure: str = "") -> None:
         """failure は設定の誤り。"""
-        self._calls = calls
+        self._calls, self._requests = calls, requests
         self._name = settings.name if settings else None
         self._failure = failure
         self._peers = settings.peers if settings else {}
@@ -59,17 +62,22 @@ class Desk:
         self._remote = Remote(settings) if settings else None
         self._drives: dict[str, Drive] = {kind.name: kind(settings, self._remote) for kind in (Chrome, ComputerUse)} if settings and self._remote else {}
         self._relays = [relay for relay in (self._home, self._remote, *self._drives.values()) if relay is not None]
+        self.streaming = Streaming(self._remote) if self._remote else None
         self._link = self._create_link(settings) if settings else None
         calls.peer_names, calls.host, calls.book = tuple(self._peers), self._name or "", self._book
 
     def _create_link(self, settings: Settings) -> Link:
-        channels = dict[str, Channel](supervisor=self._book)
+        channels = dict[str, Channel](supervisor=self._book, requests=self._requests)
+        if self.streaming is not None:
+            channels["streaming"] = self.streaming
         for relay in self._relays:
             channels[relay.name] = relay
         link = Link(settings, channels, self)
         for relay in self._relays:
             relay.changed, relay.off = link.wake, self._book.off
-        self._book.changed = link.wake
+        self._book.changed = self._requests.changed = link.wake
+        if self.streaming is not None:
+            self.streaming.changed = link.wake
         return link
 
     # Link の Switches
@@ -82,8 +90,20 @@ class Desk:
 
     def met(self, peer: str, connected: bool) -> None:
         self._book.met(peer, connected)
+        self._requests.met(peer)
         for relay in self._relays:
             relay.met(peer, connected)
+        if self.streaming is not None:
+            self.streaming.met(peer, connected)
+        if connected and self._requests.waits(peer):
+            Thread(target=self._resume, args=(peer,), daemon=True).start()
+
+    def _resume(self, peer: str) -> None:
+        """前の接続から続く、本人の許可を待つ依頼がある。相手が前の版に戻っていれば断るだけの読み取りで、版を確かめてから、答えを求める。"""
+        assert self._remote is not None
+        with suppress(Failed):
+            if self._remote.wait(self._remote.read(peer, "/api/v1/requests", "", None))[0] == 200:
+                self._requests.allow(peer)
 
     def switch(self, names: list[str], off: bool) -> str:
         """相手との接続を on・off にする。断る理由を返し、断らなければ空。"""
@@ -127,11 +147,11 @@ class Desk:
         call = home.ask(peer, method, target, instance, body)
         return lambda: home.wait(call)
 
-    def drive(self, kind: str, peer: str, method: str, target: str, instance: str, driver: "Driver") -> Callable[[bytes, float, int], tuple[int, bytes]]:
-        """相手の Chrome か computer_use（kind）の操作に、本文・期限・履歴の番号を渡して応答を待つ処理。操作ループの外で呼ぶ。送れないことも、その Failed で分かる。"""
+    def drive(self, kind: str, peer: str, method: str, target: str, instance: str, driver: "Driver") -> Callable[[bytes, float, int, str], tuple[int, bytes]]:
+        """相手の Chrome か computer_use（kind）の操作に、本文・期限・履歴の番号・確認依頼の番号を渡して応答を待つ処理。操作ループの外で呼ぶ。送れないことも、その Failed で分かる。"""
         if (relay := self._drives.get(kind)) is None:
             raise Failed(404, "この名前のホストは、設定にありません")
-        return lambda body, due, act: relay.ask(peer, method, target, instance, body, driver, due, act)
+        return lambda body, due, act, request: relay.ask(peer, method, target, instance, body, driver, due, act, request)
 
     def _front(self, sender: "History") -> bool:
         return sender.http and sender.role == "supervisor" and sender.number == self._calls._front

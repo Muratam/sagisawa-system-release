@@ -1,4 +1,4 @@
-"""この PC の窓を使っている、別のホストの会話。ここで忘れた会話の担当と確認待ちは、操作プログラムが外す。"""
+"""この PC の窓を使っている、別のホストの会話。"""
 import json
 from collections.abc import Callable
 from contextlib import suppress
@@ -25,8 +25,8 @@ class Visitors:
         with self._lock:
             self._seen[owner] = monotonic()
 
-    def present(self) -> list[Owner]:
-        """今も使っている会話。相手のホストに確かめ、終わっていればすぐ、確かめられなければ _AWAY 秒で忘れる。"""
+    def look(self) -> tuple[list[Owner], list[Owner]]:
+        """今も使っている会話と、終わったと分かっていない会話。前の方からは、相手のホストに _AWAY 秒の間確かめられなければ除く。後の方の確認待ちには、つながり直した後で答えられる。"""
         with self._lock:
             owners = list(self._seen)
         due = monotonic() + _WAIT
@@ -42,8 +42,7 @@ class Visitors:
                     self._settle([owner for owner in owners if owner.host == host],
                                  {(each["id"], each["link"]) for each in json.loads(data) if each["running"]})
         with self._lock:
-            self._seen = {owner: at for owner, at in self._seen.items() if monotonic() - at < _AWAY}
-            return list(self._seen)
+            return [owner for owner, at in self._seen.items() if monotonic() - at < _AWAY], list(self._seen)
 
     def _settle(self, owners: list[Owner], running: set[tuple[str, str]]) -> None:
         with self._lock:

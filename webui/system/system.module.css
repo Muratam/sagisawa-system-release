@@ -924,6 +924,22 @@ svg.rowIcon {
   display: flex;
   align-items: center;
 }
+.root .withdraw {
+  flex: none;
+  align-self: flex-start;
+  margin: 3px 4px 0 0;
+  padding: 3px 10px;
+  font-size: 0.78rem;
+}
+/* 狭い幅では、取り消すボタンを文の下に置く */
+@container (max-width: 560px) {
+  .requestItem {
+    flex-wrap: wrap;
+  }
+  .root .withdraw {
+    margin: 0 0 8px 38px;
+  }
+}
 /* 行のリンクの外に、アイコンの上へ重ねるボタン */
 .root .rowFaceBtn {
   position: absolute;

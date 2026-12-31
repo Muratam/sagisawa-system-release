@@ -32,7 +32,7 @@ type Check = Callable[[socket.socket, str, Message], None]
 API = "api/"
 OWN = "v1/"
 AWAY = re.compile(rf"peers/({gateway.PEER})/v1/(.*)")  # 別のホスト
-ENTRIES = {"": "index.html", "index.html": "index.html", "elements.js": "elements.js", "partner.js": "partner.js"}
+ENTRIES = {"": "index.html", "index.html": "index.html", "elements.js": "elements.js", "partner.js": "partner.js", "stream.js": "stream.js"}
 ASSET = re.compile(r"assets/([A-Za-z0-9_-][A-Za-z0-9_.-]*)")
 TYPES = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",

@@ -59,11 +59,16 @@ export type Metadata =
   | { kind: "long_job"; job?: number; conversation?: string; minutes?: number }
   | { kind: "available"; task: string; action: "start" | "resume" }
   | { kind: "boot" }
+  | ({ kind: "permission"; request: string; result: "allowed" | "denied" } & Permission)
   | { kind: "unrevived"; conversation?: string; reason?: string }
   | { kind: "brief" }
   | { kind: "handover"; stage: "prepare" | "ask" | "cancelled"; successor?: string }
   | { kind: "peer_request"; host: string; conversation: string }
   | { kind: "peer_reply"; host: string; conversation?: string; failed?: boolean };
+/** Chrome か Computer Use で本人の許可が要る操作。host は操作先のホスト、target はサイトかアプリ、needs は必要な許可（act は重要操作の 1 回だけ、upload はファイルを渡す、stream はタブの配信）、action は act と upload の短い説明 */
+export type Permission = { feature: "chrome" | "computer_use"; host: string; target: string; needs: "read" | "operate" | "act" | "upload" | "stream" | "tabs" | "history"; action: string | null };
+/** 本人の回答を待っている許可の確認。conversation は依頼元の会話、at はできた時刻。許可と拒否は操作先だけで行い、ここからは取り消しだけができる */
+export type PermissionRequest = Permission & { id: string; conversation: string; at: string };
 /** AI が自分の返答に付ける印。needs_user は本人の確認や操作が必要なときに付ける */
 export type ResponseMetadata = { needs_user?: boolean };
 /**
@@ -87,8 +92,8 @@ export type Progress = { conversation: string; message: number | null; status: M
 /** ツールの実行の記録の一部。data は JSON Lines（base64）で、文字の途中で切れることがある。open は続きが届き得るか、lost は保存できず記録にも載っていない件数 */
 export type DetailPart = { data: string; next_offset: number; more: boolean; open: boolean; lost: number };
 export type Hidden = { rows: { step: number; tool: string; at: string | null }[]; more: boolean };
-/** instance はランタイムの起動ごとに変わる。会話・タスク・コマンドの番号はこれと組で扱う。restarting_at は再起動を予約した時刻、partners_failure はパートナーの設定の全体を読めない理由。partners の無い古いランタイムは、0 人とみなす。user は連携していなければ null */
-export type Status = { instance: string; restarting: boolean; restarting_at: string | null; supervisor: Supervisor; partners?: readonly Partner[]; partners_failure?: string | null; user?: User | null };
+/** instance はランタイムの起動ごとに変わる。会話・タスク・コマンドの番号はこれと組で扱う。restarting_at は再起動を予約した時刻、partners_failure はパートナーの設定の全体を読めない理由。partners の無い古いランタイムは、0 人とみなす。requests は回答を待っている許可の確認（古い順）で、無い古いランタイムは 0 件とみなす。user は連携していなければ null */
+export type Status = { instance: string; restarting: boolean; restarting_at: string | null; supervisor: Supervisor; partners?: readonly Partner[]; partners_failure?: string | null; requests?: readonly PermissionRequest[]; user?: User | null };
 /** 本人を表す GitHub のアカウント。icon は画像の版（無ければ null） */
 export type User = { login: string; icon: string | null };
 /** 設定にあるパートナー（設定順）。conversation は今の会話（まだ無ければ null）、starting は新しい会話を用意しているか、failure はつながらない理由（無ければ null）、icon は画像の版（無ければ null） */
@@ -221,7 +226,8 @@ async function call<T>(url: string, init: RequestInit, ms: number, stall?: numbe
   };
   try {
     if (stall) beat();
-    r = await fetch(url, { ...init, cache: "no-store", credentials: "same-origin", signal: AbortSignal.any([AbortSignal.timeout(ms), stalled.signal, ...(init.signal ? [init.signal] : [])]) });
+    // API は転送しない。転送はログインの画面へのもので、追うと別のサイトに着いて通信の失敗と見分けられず、別のタブで進めているログインも乱す
+    r = await fetch(url, { ...init, redirect: "manual", cache: "no-store", credentials: "same-origin", signal: AbortSignal.any([AbortSignal.timeout(ms), stalled.signal, ...(init.signal ? [init.signal] : [])]) });
     json = /^application\/json\b/i.test(r.headers.get("content-type") ?? "");
     if (json) body = stall ? JSON.parse(await textOf(r, beat)) : await r.json();
   } catch (e) {
@@ -319,6 +325,8 @@ export const catalogPost = (instance: string, provider: string, refresh: boolean
 export const nextPut = (instance: string, provider: string): Post => toPost("/supervisor/next", instance, { provider }, "PUT");
 /** パートナーの新しい会話を始める。前の会話は履歴に残る。応答は受付だけで、替わったかは一覧の conversation で見る */
 export const renewPost = (instance: string, partner: string): Post => toPost(`/partners/${encodeURIComponent(partner)}/conversation`, instance, {});
+/** 許可の確認を待つのをやめる。許可の設定は変わらない */
+export const cancelPost = (instance: string, request: string): Post => toPost(`/requests/${encodeURIComponent(request)}/cancel`, instance, {});
 /** チャットの一覧での印だけを変える。終了も削除もしない */
 export const archivePut = (instance: string, id: string, archived: boolean): Post => toPost(`${at(id)}/archive`, instance, { archived }, "PUT");
 
@@ -336,7 +344,11 @@ export const writeFile = (instance: string, file: string, offset: number, data: 
 export const checkCatalog = (instance: string, provider: string, refresh: boolean) => post<Catalog>(catalogPost(instance, provider, refresh));
 export const chooseNext = (instance: string, provider: string) => post<Supervisor>(nextPut(instance, provider));
 export const renewPartner = (instance: string, partner: string) => post<Partner>(renewPost(instance, partner));
+export const cancelRequest = (instance: string, request: string) => post<PermissionRequest>(cancelPost(instance, request));
 export const archiveCall = (instance: string, id: string, archived: boolean) => post<Call>(archivePut(instance, id, archived));
+
+/** 配信の視聴。1 回目は offer なしで経路の設定（ice）だけを受け取り、2 回目に offer を渡して answer を受け取る */
+export const connectStream = (instance: string, name: string, offer: string | null, signal: AbortSignal) => post<{ ice: RTCIceServer[]; answer: string | null }>(toPost("/streaming/connect", instance, offer === null ? { name } : { name, offer }), signal);
 
 type Ticks = { busy: number; total: number; cores: number };
 type Amount = { used: number; total: number };

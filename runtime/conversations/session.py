@@ -14,7 +14,7 @@ from ..checks import Checks
 from ..commands import owner
 from ..files import File, Files, divide
 from ..history import History, Message, Told
-from ..metadata import Metadata
+from ..metadata import BOOT, Metadata, key
 from ..notices import Composed
 from ..partners import PARTNER
 
@@ -69,7 +69,7 @@ class Conversation:
     ) -> None:
         """instructions は、新しいセッションの最初の発言の先頭に添える指示文。渡すときに記録する。
 
-        listing は、この会話に載せる今の登録プロジェクトと外付けコマンドの一覧を返す。
+        listing は、この会話に載せる今の登録プロジェクト・外付けコマンドの一覧と PC の操作案内を返す。
 
         compose は、ほかの会話やランタイムからの発言を AI に渡す形に整える。
 
@@ -306,7 +306,7 @@ class Conversation:
         if (now.path, now.data) == (told.path, told.data):
             what = "登録プロジェクトの変更】今の掲載内容は次のとおりです。"
             if owner(self.role, self.number):
-                what = "登録プロジェクト・外付けコマンドの変更】一覧を更新しました。外付けコマンドは次の一覧にあるものだけを使ってください。"
+                what = "登録プロジェクト・外付けコマンド・PC の操作案内の変更】外付けコマンドと PC の操作は次の一覧にあるものだけを使ってください。"
             return f"{note}【ランタイム通知・{what}\n{listing}", now
         moves = "" if told.data in ("", now.data) else f"- 以前の保存先 {told.data} → {now.data}\n"
         return f"{note}{_MOVED.format(room=now.path, moves=moves)}\n{listing}", now
@@ -392,6 +392,8 @@ class Conversation:
             attached = self._files.note(others)
             images = [self._files.image(f) for f in shown]
             ai = self._wake()
+            if key(metadata) == BOOT:  # 残りは通知の本文に書いてあるので、重ねて添えない。
+                self._note, self._noted = "", lambda: None
             if ai.given is not None:  # 会話を記録する前に渡していた分。後で渡した分は届いたときに残る。
                 self.history.give("tools", ai.given)
             notes, told = self._notes()

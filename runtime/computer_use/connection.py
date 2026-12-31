@@ -3,15 +3,17 @@
 起動のたびにソケットで待ち受け、起動したプログラムだけとつなぐ。終わるか固まれば、起動し直す。
 電文は 1 行の JSON。
 つないだとき: プログラムへ {"name": このホストの名前, "choice": 本人が最後に選んだ状態, "permits": 本人が決めたアプリの許可か null, "limit": プログラムから送れる 1 通の上限, "peers": 操作を受け付ける別のホスト}
-要求: プログラムへ {"id", "operation", "arguments"}。応答は {"id", "result"} か {"id", "error", "more", "state"}。state は、断った操作の状況（Refused.cs の Outcome）
+要求: プログラムへ {"id", "operation", "arguments"}。本人に尋ねるときの番号（runtime/requests.py）は、arguments の request で渡す。応答は {"id", "result"} か {"id", "error", "more", "state"}。state は、断った操作の状況（Refused.cs の Outcome）
+配信（runtime/streaming/）: プログラムへ {"stream": {"from": 管理するホスト。手元なら空, "want"}}、プログラムから {"stream": {"from", "have"}}。want は変わるたびと一定の間隔で、have は want を受けるたびと変わるたびに届く。本人が接続していなくても送る。
 本人がトレイで選んだとき: プログラムから {"choice": "off"・"connected"・"stopped"}。ほかに状態を変える方法はない。止めたときも、途中の要求にはプログラムが、どこまで済んだかを答える。
-本人が許可の画面で決めたとき: プログラムから {"permits"}。中身は読まずに保存し、次の起動で渡す。
+本人の許可か、尋ねていることが変わったとき: プログラムから {"permits", "asks": [{"request", "owner", "result"}]}。permits は中身を読まずに保存し、次の起動で渡す。
+asks は番号のある依頼の全部で、起動の直後にも届く。尋ねた分は、その要求の応答より先に届く。
 """
 import json
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import closing, suppress
 from pathlib import Path
@@ -61,11 +63,14 @@ def _lines(connection: socket.socket) -> Iterator[bytes]:
 
 
 class Connection:
-    def __init__(self, name: str, peers: list[str], saved: Mapping[str, Any], save: Callable[[str, object], None]) -> None:
-        """peers は、操作を受け付ける別のホスト。saved は、前に save に渡した項目と値。"""
+    def __init__(self, name: str, peers: list[str], saved: Mapping[str, Any], save: Callable[[str, object], None],
+                 report: Callable[[Sequence[Mapping[str, Any]]], None]) -> None:
+        """peers は、操作を受け付ける別のホスト。saved は、前に save に渡した項目と値。report には asks を渡す。"""
         self._peers = peers
         self._name, self._choice, self._permits, self._save = name, str(saved.get("choice", "off")), saved.get("permits"), save
-        self._owners: Callable[[], list[str]] = list
+        self._report = report
+        self.streamed: Callable[[dict[str, Any] | None], None] = lambda _: None  # 配信の電文を渡す。プログラムを使えるかが変わったら None
+        self._owners: Callable[[], dict[str, list[str]]] = dict
         self._lock, self._sending = Lock(), Lock()
         self._closing, self._ended = Event(), Event()  # ランタイムが終わる。今のプログラムとの接続が終わった。
         self._stage = "starting"  # 使える状態になる前か、異常。空なら choice が状態になる。
@@ -75,8 +80,8 @@ class Connection:
         self._count = 0
         self._waiting = dict[int, Future[dict[str, Any]]]()
 
-    def start(self, address: Path, program: Path, owners: Callable[[], list[str]]) -> None:
-        """ランタイムの排他ロックを取った後に呼ぶ。待たずに戻る。owners は動いている会話で、プログラムは終わった会話の担当を外す。"""
+    def start(self, address: Path, program: Path, owners: Callable[[], dict[str, list[str]]]) -> None:
+        """ランタイムの排他ロックを取った後に呼ぶ。待たずに戻る。owners は会話の一覧で、プログラムは、present にない会話の担当を外し、known にない会話の確認待ちを消す。"""
         self._owners = owners
         self._thread = Thread(target=self._run, args=(address, program), daemon=True)
         self._thread.start()
@@ -91,6 +96,19 @@ class Connection:
     def state(self) -> str:
         with self._lock:
             return self._stage or self._choice
+
+    @property
+    def stage(self) -> str:
+        """プログラムが動いていれば空。本人が接続しているかは問わない。"""
+        with self._lock:
+            return self._stage
+
+    def tell(self, message: Mapping[str, object]) -> None:
+        """応答のない電文を送る。動いていなければ送らない。"""
+        with self._lock:
+            connection = self._socket
+        if connection is not None:
+            self._send(connection, message)
 
     def ask(self, operation: str, arguments: Mapping[str, object], seconds: float, *, always: bool = False) -> dict[str, Any]:
         """応答を待つ。always なら、本人が接続していなくても送る。
@@ -173,10 +191,13 @@ class Connection:
             wait = 0
             while not self._closing.is_set() and not self._ended.wait(wait):
                 with suppress(Cut):  # 切れたなら _ended で抜ける。
-                    self.ask("ping", {"owners": self._owners()}, _ALIVE, always=True)
+                    self.ask("ping", self._owners(), _ALIVE, always=True)
                     with self._lock:
-                        if self._socket is not None:
+                        ready = self._socket is not None and self._stage != ""
+                        if ready:
                             self._stage = ""
+                    if ready:
+                        self.streamed(None)
                 wait = _EVERY
         except TimeoutError:
             return SILENT
@@ -208,12 +229,17 @@ class Connection:
         with suppress(OSError, ValueError, LookupError, TypeError):
             for line in _lines(connection):
                 message = json.loads(line)
+                if "stream" in message:
+                    self.streamed(message["stream"])
+                    continue
                 if "choice" in message:
                     self._choose(message["choice"])
                     continue
                 if "permits" in message:
                     self._permits = message["permits"]
                     self._save("permits", self._permits)
+                    self._save("asks", message["asks"])
+                    self._report(message["asks"])
                     continue
                 with self._lock:
                     reply = self._waiting.pop(message["id"], None)
@@ -226,6 +252,7 @@ class Connection:
             for reply in self._waiting.values():
                 reply.set_exception(Cut(self._stage, sent=True))
             self._waiting.clear()
+        self.streamed(None)
         self._ended.set()
 
     def _choose(self, choice: str) -> None:

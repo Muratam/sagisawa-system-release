@@ -16,8 +16,9 @@
 | 接続状態と依頼の確認（`GET /peers`・`GET /peer-requests`・`GET /peer-requests/{id}`） | 本人と [`shell` を使える全会話](api.md#主体別の権限) |
 | [別のホストの読み取り](api.md#別のホストの読み取り) | 本人と `shell` を使える全会話 |
 | 相手の表の統括への依頼（手元の `POST /messages`） | 表の統括だけ |
-| [Chrome のタブやページの操作](api.md#chrome-の操作) | チャットとパートナーだけ。接続状態は通常の読み取りと同じ |
+| [Chrome の操作（全タブ一覧や閲覧履歴の取得を含む）](api.md#chrome-の操作) | チャットとパートナーだけ。接続状態と許可設定を返す `GET /chrome/status` は通常の読み取りと同じ |
 | [Windows アプリの操作](api.md#computer_use-の操作) | 送る側で `computer_use` を割り当てたチャットとパートナーだけ。操作先に受け付ける設定が要る。接続状態は本人も読める |
+| [映像と音声の配信](api.md#映像と音声の配信) | 一覧は本人と `shell` を使える全会話。別の管理ホストへの視聴と終了の要求は本人だけ。合成とウインドウの取得には、合成ホスト側で管理ホストに `computer_use = true` が必要 |
 | 送信前の依頼の取り消し（手元の `POST /peer-requests/{id}/cancel`） | 本人と表の統括 |
 | [本人だけの操作](api.md#本人だけの操作)（発言、添付など） | 送る側が[本人と確かめた接続](#本人の操作)だけ |
 
@@ -66,7 +67,7 @@ server = { url = "wss://example.com/system-link" }
 - `name` は自分の名前。相手を `[link.peers.<名前>]` に 1 台以上登録する。名前は英小文字・数字・`-` で 1〜32 字、先頭の `-` は不可。自分と相手には別の名前を使い、両側の設定で一致させる。
 - 鍵は `secrets/link/sagisawa.key` を使う。相手ごとに分けるなら `laptop = { key = "laptop.key" }` のように `secrets/link/` 内のファイル名だけを書く。
 - 自分からつなぐ相手にだけ `url` を書く。`wss://`（既定 443）を使う。手元の確認に限り `127.0.0.1`・`[::1]` で `ws://`（既定 80）も使える。パスは `/`（既定）から始め、英数字と `/._~-` を使える。ユーザー名・パスワード・クエリ・フラグメントは付けない。
-- 相手の会話から[このホストの Windows アプリを操作](operations.md#別のホストから操作する)させるなら、その相手に `computer_use = true` を加える。省くと受け付けない。例は `laptop = { computer_use = true }`。操作される側だけに書く。**このホストですでに許可したアプリも、そのまま相手の会話から使えるようになる。**
+- 相手の会話から[このホストの Windows アプリを操作](computer_use.md#別のホストから操作する)させるなら、その相手に `computer_use = true` を加える。省くと受け付けない。例は `laptop = { computer_use = true }`。操作される側だけに書く。**このホストですでに許可したアプリも、そのまま相手の会話から使えるようになる。**
 - `url` のない相手が 1 台でもいれば `listen` が必須。すべての相手に `url` があれば `listen` は指定できない。`127.0.0.1:<ポート>` か `[::1]:<ポート>` で、番号は 1〜65535。
 
 **`[link]` が不正でもランタイムは起動するが、ホスト間通信は止まる。** 鍵の不足はその相手との接続に影響する。ポートが使用中なら 10 秒ごとに待ち受けを試し直す。
@@ -301,10 +302,12 @@ Linux では、接続元がランタイムと同じ OS ユーザーで動き、�
 各電文は `channel` と `type` を持つ JSON。1 通送るたびに次の順で送信待ちを確認する。知らない `channel` が届いたら接続を切る。`off` にした側は `channel` が `link`、`type` が `off` の電文を送ってから切る。
 
 1. [`supervisor`](../runtime/peers/book.py) は表の統括への通知と、依頼の状態・返事だけを扱う。HTTP API の振り分けは通らず、コマンド・設定・ほかの記録や会話は操作できない。`type` は `request`・`arrived`・`refused`・`state`・`noted`。
-2. [`home`](../runtime/peers/relay.py) は本人の操作。`request` に `method`・`target`・`instance`・`body` を載せる。
-3. [`api`](../runtime/peers/remote.py) は読み取り。送受信の両側で [`READABLE`](../runtime/api/spec.py) の GET に限定する。`request` は `home` の `body` の代わりに `conversation` と `role` を持つ。
-4. [`chrome`](../runtime/peers/drive.py) はチャットやパートナーからの `/chrome/` の操作。`request` は `home` の項目に `conversation`・`link`・`title` を加える。接続後、最初の操作を送る前に `api` で `GET /chrome/status` を送り、`roles` に依頼元の役割があるかを確かめる。`roles` がなければチャットだけに対応するものとして扱う。
-5. [`computer_use`](../runtime/peers/drive.py) は `/computer_use/` の操作で、電文は `chrome` と同じ。送る側が割り当てを、受ける側が[受け付ける設定](#設定)を確かめる。最初の操作の前に `api` で `GET /computer_use/status` を送り、`200` 以外が返る相手には、版が古いものとして操作を送らない。
+2. [`requests`](../runtime/requests.py) は操作先での許可待ちと回答を会話のあるホストに伝える。
+3. [`streaming`](../runtime/peers/streaming.py) は管理ホストから設定の全体（`want`）、取得元と合成ホストから現状（`have`）を送り、1 コマの要求と応答（`frame`・`image`）も扱う。相手の `GET /streaming` が未対応なら、この種類を送らず `outdated` とする。
+4. [`home`](../runtime/peers/relay.py) は本人の操作。`request` に `method`・`target`・`instance`・`body` を載せる。
+5. [`api`](../runtime/peers/remote.py) は読み取り。送受信の両側で [`READABLE`](../runtime/api/spec.py) の GET に限定する。`request` は `home` の `body` の代わりに `conversation` と `role` を持つ。
+6. [`chrome`](../runtime/peers/drive.py) はチャットやパートナーからの `/chrome/` の操作。[タブと履歴の読み取り](chrome.md#タブと履歴の読み取り)には操作先のプロファイルの設定が適用される。`request` は `home` の項目に `conversation`・`link`・`title` を加える。接続後、最初の操作を送る前に `api` で `GET /chrome/status` を送り、`roles` に依頼元の役割があるかを確かめる。`roles` がなければチャットだけに対応するものとして扱う。
+7. [`computer_use`](../runtime/peers/drive.py) は `/computer_use/` の操作で、電文は `chrome` と同じ。送る側が割り当てを、受ける側が[受け付ける設定](#設定)を確かめる。最初の操作の前に `api` で `GET /computer_use/status` を送り、`200` 以外が返る相手には、版が古いものとして操作を送らない。
 
 `chrome` と `computer_use` では送る側が接続元のプロセスから会話を特定する。受ける側は会話 ID の先頭でチャット（`C`）とパートナー（`P`）を見分ける。受ける側は、それぞれの種類の経路だけを通す。タブの持ち主とウインドウの担当は、認証済みの接続から決めたホスト名、会話 ID、`link` の組で区別する。
 

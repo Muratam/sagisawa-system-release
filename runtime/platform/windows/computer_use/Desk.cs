@@ -46,14 +46,17 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         return new { windows = roots.Select(each => Describe(each, owner)), back = back.State };
     }
 
+    /// <summary>番号の窓と、裏の画面のものか。なければ null。担当も許可も確かめない。配信（Streams.cs）が使う。</summary>
+    public (Sight, bool)? Seen(long number) => Look().FirstOrDefault(each => each.Number == number) is { } found ? (found.Sight, found.Screen == back) : null;
+
     /// <summary>窓を担当する。needs までの許可がなければ、担当せずに本人に尋ねる。</summary>
-    public object Attach(string owner, string who, int number, Level needs, int wait)
+    public object Attach(string owner, string who, string id, int number, Level needs, int wait)
     {
         var halted = Halted();
         var window = Root(Find(number));
         if (Holder(window) is { } holder && holder != owner)
             throw new Refused("held");
-        permits.Need(window.App, needs, owner, who, wait, halted);
+        permits.Need(window.App, needs, owner, who, id, wait, halted);
         window = Root(Find(number));  // 答えを待つ間に閉じたかもしれない。
         lock (gate)
         {
@@ -69,7 +72,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
     }
 
     /// <summary>裏の画面でアプリを起動し、出た窓を返す。担当はしない。</summary>
-    public object Start(string owner, string who, string path, int wait)
+    public object Start(string owner, string who, string id, string path, int wait)
     {
         var end = Environment.TickCount64 + Whole;
         var halted = Halted();
@@ -77,7 +80,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
             throw back.Unready();
         path = Apps.Real(path);
         var app = Apps.At(path);
-        permits.Need(app, Level.Operate, owner, who, wait, halted);
+        permits.Need(app, Level.Operate, owner, who, id, wait, halted);
         if (Apps.Running(path))  // 二重の起動を、動いている方の窓に渡すアプリがある。本人の窓が前に出てしまう。
             throw new Refused("elsewhere", new { app = app.Name });
         List<Window> Mine() => [.. Look().Where(each => each.Screen == back && each.App.Key == app.Key && Root(each).Number == each.Number)];
@@ -106,16 +109,16 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
     }
 
     /// <summary>窓の中を見るか、操作する。操作の後で断るときは、操作が済んだかを添える。</summary>
-    public JsonObject Use(string owner, string who, int number, string operation, JsonElement given) =>
-        Use(owner, who, number, operation, given, Environment.TickCount64 + Whole);
+    public JsonObject Use(string owner, string who, string id, int number, string operation, JsonElement given) =>
+        Use(owner, who, id, number, operation, given, Environment.TickCount64 + Whole);
 
-    JsonObject Use(string owner, string who, int number, string operation, JsonElement given, long due)
+    JsonObject Use(string owner, string who, string id, int number, string operation, JsonElement given, long due)
     {
         var (_, worker) = Own(owner, number);
-        return worker.InTurn(() => Use(worker, owner, who, number, operation, given, due));
+        return worker.InTurn(() => Use(worker, owner, who, id, number, operation, given, due));
     }
 
-    JsonObject Use(Doer worker, string owner, string who, int number, string operation, JsonElement given, long due)
+    JsonObject Use(Doer worker, string owner, string who, string id, int number, string operation, JsonElement given, long due)
     {
         void Hurry()
         {
@@ -125,7 +128,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         var acting = Elements.Acts.Contains(operation) || Elements.Touches.Contains(operation);
         var needs = acting ? Level.Operate : Level.Read;
         var (window, _) = Own(owner, number);  // 順番を待つ間に、変わったかもしれない。
-        permits.Need(window.App, needs, owner, who);
+        permits.Need(window.App, needs, owner, who, id);
         if (Elements.Touches.Contains(operation) && window.Screen != back)
             throw new Refused("own_screen");
         Hurry();
@@ -143,9 +146,9 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
                 {
                     var important = ((JsonElement)refused.More).Deserialize<Important>()!;
                     Own(owner, number);  // 調べる間に止められたか、閉じたなら、尋ねない。
-                    permits.Need(window.App, needs, owner, who);
+                    permits.Need(window.App, needs, owner, who, id);
                     Hurry();  // 許可を使い切ってから、時間が足りずにやめない。
-                    permits.Spend(new(owner, who, window.App, number, important));
+                    permits.Spend(new(owner, who, window.App, number, important, id));
                     approved = important.Print;  // 使い切った後で中身が変わっていれば、作業プロセスがまた断り、尋ね直す。
                 }
         }
@@ -159,7 +162,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         {
             // 待つ間に窓が替わったか、本人が許可を取り消したら、結果を渡さない。
             (window, _) = Own(owner, number);
-            permits.Need(window.App, needs, owner, who);
+            permits.Need(window.App, needs, owner, who, id);
         }
         catch (Refused refused)
         {
@@ -178,7 +181,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
     }
 
     /// <summary>1 つの窓で続けて行う。断られるか、効いたことを確かめられなければ、そこで止まり、済んだ分の応答を添えて断る。</summary>
-    public object Batch(string owner, string who, int number, JsonElement steps)
+    public object Batch(string owner, string who, string id, int number, JsonElement steps)
     {
         var due = Environment.TickCount64 + Whole;
         var results = new JsonArray();
@@ -188,7 +191,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
             try
             {
                 var action = given.GetProperty("action").GetString()!;
-                var answer = Use(owner, who, number, action, given, due);
+                var answer = Use(owner, who, id, number, action, given, due);
                 answer["action"] = action;
                 results.Add(answer);
                 // 効いていない操作の後を、効いたものとして進めない。scroll と wheel は、端まで来ていれば動かない。
@@ -219,8 +222,8 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         }
     }
 
-    /// <summary>終わった会話と、なくなった窓の担当を外す。</summary>
-    public void Keep(HashSet<string> owners)
+    /// <summary>今使っている会話（present）にないものと、なくなった窓の担当を外す。確認待ちは、終わった会話（known にないもの）の分だけを消す。</summary>
+    public void Keep(HashSet<string> present, HashSet<string> known)
     {
         bool held;
         lock (gate)
@@ -228,10 +231,10 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         if (held)
             Look();
         lock (gate)
-            foreach (var owner in seats.Keys.Where(each => !owners.Contains(each)).ToList())
+            foreach (var owner in seats.Keys.Where(each => !present.Contains(each)).ToList())
                 Leave(owner);
         lock (gate)
-            permits.Keep(owners, [.. windows.Select(each => each.Number)]);
+            permits.Keep(known, [.. windows.Select(each => each.Number)]);
     }
 
     void Leave(string owner)
@@ -281,6 +284,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         return new
         {
             window = number, app, back = onBack, permission, held, title = sight.Title, width = sight.Width, height = sight.Height, scale = sight.Scale, hidden = sight.Hidden,
+            x = sight.Display is null ? (int?)null : sight.X, y = sight.Display is null ? (int?)null : sight.Y, display = sight.Display,
             related = held != "self" ? null : Under(window).Select(each => Place(each, window)),
         };
     }

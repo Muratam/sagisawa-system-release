@@ -10,10 +10,11 @@ sealed class Tray : ApplicationContext
     readonly Permits permits;
     readonly Back back;
     readonly Desk desk;
+    readonly Streams streams;
     readonly Control ui = new();  // ほかのスレッドの処理を、画面のスレッドに移す。
     readonly NotifyIcon icon = new();
-    readonly ToolStripMenuItem state = new() { Enabled = false };
-    readonly ToolStripMenuItem connect, disconnect, stop, release, open, behind, see, end;
+    readonly ToolStripMenuItem state = new() { Enabled = false }, live = new() { Enabled = false };
+    readonly ToolStripMenuItem connect, disconnect, stop, release, open, behind, see, end, quiet;
     PermitForm? form;
 
     public Tray(Channel channel)
@@ -23,6 +24,7 @@ sealed class Tray : ApplicationContext
         _ = ui.Handle;
         back = new Back(channel.Address, () => channel.Choice == Choice.Connected, () => ui.Invoke(() => { }));
         desk = new Desk(permits, () => channel.Choice == Choice.Connected, back);
+        streams = new Streams(desk, permits, back, () => channel.Choice, channel.Report);
         connect = Item(Texts.Connect, Choice.Connected);
         disconnect = Item(Texts.Disconnect, Choice.Off);
         stop = Item(Texts.Stop, Choice.Stopped);
@@ -31,8 +33,9 @@ sealed class Tray : ApplicationContext
         behind = new ToolStripMenuItem("", null, (_, _) => Behind());
         see = new ToolStripMenuItem(Texts.BackToggle, null, (_, _) => { PInvoke.AllowSetForegroundWindow(uint.MaxValue); back.Tell(View.See); });
         end = new ToolStripMenuItem(Texts.BackQuit, null, (_, _) => { PInvoke.AllowSetForegroundWindow(uint.MaxValue); back.Tell(View.Quit); });
+        quiet = new ToolStripMenuItem(Texts.StopStreams, null, (_, _) => streams.Stop());
         icon.ContextMenuStrip = new ContextMenuStrip();
-        icon.ContextMenuStrip.Items.AddRange([state, new ToolStripSeparator(), open, new ToolStripSeparator(), behind, see, end, new ToolStripSeparator(), connect, disconnect, stop, release]);
+        icon.ContextMenuStrip.Items.AddRange([state, new ToolStripSeparator(), open, new ToolStripSeparator(), behind, see, end, new ToolStripSeparator(), live, quiet, new ToolStripSeparator(), connect, disconnect, stop, release]);
         icon.MouseClick += (_, press) => { if (press.Button == MouseButtons.Left) Open(); };
         permits.Changed += () => ui.BeginInvoke(() => { Show(); form?.Draw(); });
         back.Vanished += () => ui.BeginInvoke(() => Warn(Texts.BackUnopened(Texts.BackVanished)));
@@ -42,34 +45,40 @@ sealed class Tray : ApplicationContext
             if (Texts.BackTroubles.TryGetValue(back.State, out var trouble))
                 Warn(trouble);
         });
+        streams.Changed += () => ui.BeginInvoke(Show);
         Show();
         icon.Visible = true;
-        channel.Start(Operations(), alive: owners => { ui.Invoke(() => { }); desk.Keep(owners); }, ended: () => { back.Dispose(); ui.BeginInvoke(ExitThread); });
+        permits.Notify();  // 前の起動から続く依頼と、続かない依頼を、ランタイムに知らせる。
+        channel.Start(Operations(), new() { ["frame"] = order => streams.Frame(order.GetProperty("from").GetString()!, order.GetProperty("stream").GetString()!) }, streams.Accept, alive: (present, known) => { ui.Invoke(() => { }); desk.Keep(present, known); }, ended: () => { back.Dispose(); ui.BeginInvoke(ExitThread); });
     }
 
-    /// <summary>会話からの要求。owner はランタイムが確かめた会話、who は本人に見せるその名前。許可と状態を変えるものは置かない。</summary>
+    /// <summary>会話からの要求。owner はランタイムが確かめた会話、who は本人に見せるその名前、request は本人に尋ねるときの番号。許可と状態を変えるものは置かない。</summary>
     Dictionary<string, Func<JsonElement, object?>> Operations()
     {
         static string Owner(JsonElement order) => order.GetProperty("owner").GetString()!;
         static string Who(JsonElement order) => order.GetProperty("who").GetString()!;
+        static string Id(JsonElement order) => order.GetProperty("request").GetString()!;
         static JsonElement Given(JsonElement order) => order.GetProperty("given");
         static int Window(JsonElement order) => Given(order).GetProperty("window").GetInt32();
         var operations = new Dictionary<string, Func<JsonElement, object?>>
         {
             ["windows"] = order => desk.List(Owner(order)),
-            ["attach"] = order => desk.Attach(Owner(order), Who(order), Window(order), new Given(Given(order)).Flag("operate") ? Level.Operate : Level.Read, new Given(Given(order)).Number("timeout_ms", 0)),
+            ["attach"] = order => desk.Attach(Owner(order), Who(order), Id(order), Window(order), new Given(Given(order)).Flag("operate") ? Level.Operate : Level.Read, new Given(Given(order)).Number("timeout_ms", 0)),
             ["release"] = order => desk.Release(Owner(order), Window(order)),
-            ["start"] = order => desk.Start(Owner(order), Who(order), new Given(Given(order)).Text("path")!, new Given(Given(order)).Number("timeout_ms", 0)),
-            ["batch"] = order => desk.Batch(Owner(order), Who(order), Window(order), Given(order).GetProperty("steps")),
+            ["start"] = order => desk.Start(Owner(order), Who(order), Id(order), new Given(Given(order)).Text("path")!, new Given(Given(order)).Number("timeout_ms", 0)),
+            ["batch"] = order => desk.Batch(Owner(order), Who(order), Id(order), Window(order), Given(order).GetProperty("steps")),
         };
         foreach (var name in Elements.Acts.Concat(Elements.Touches).Concat(["screenshot", "snapshot", "read"]))
-            operations[name] = order => desk.Use(Owner(order), Who(order), Window(order), name, Given(order));
+            operations[name] = order => desk.Use(Owner(order), Who(order), Id(order), Window(order), name, Given(order));
         return operations;
     }
 
     ToolStripMenuItem Item(string text, Choice choice) => new(text, null, (_, _) =>
     {
         channel.Choose(choice, choice == Choice.Connected ? () => { } : desk.Halt);
+        streams.Refresh();
+        if (choice == Choice.Stopped)
+            permits.Abandon();
         if (choice == Choice.Connected)
             back.Resume();
         Show();
@@ -122,6 +131,9 @@ sealed class Tray : ApplicationContext
         behind.Text = Texts.Backs[back.State];
         behind.Enabled = back.State == Back.Stage.Closed;
         see.Visible = end.Visible = back.State is not (Back.Stage.Closed or Back.Stage.Signing or Back.Stage.Outdated);
+        var (count, seen) = streams.Now;
+        live.Text = Texts.Live(count, seen);
+        quiet.Enabled = count > 0;
         icon.Text = $"{Texts.Title}（{channel.Name}）: {state.Text}";
         icon.Icon = TrayIcon.Get(choice == Choice.Connected, waiting);
         connect.Enabled = choice == Choice.Off;

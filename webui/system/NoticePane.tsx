@@ -1,13 +1,14 @@
-/** 右の欄の知らせから開く一覧: 確認が要るもの（TurnPane）と、システムの異常・未処理（NoticePane）。全部のホストの分をまとめ、読んだ状態から出すだけで、通信も操作もしない */
+/** 右の欄の知らせから開く一覧: 確認が要るもの（TurnPane）と、システムの異常・未処理（NoticePane）。全部のホストの分をまとめ、読んだ状態から出す。ここでできる操作は、許可の確認の取り消しだけ */
 import { isValidElement, useCallback, useState } from "react";
 import { Icon } from "../shared/icons/Icon.tsx";
 import { chatWhen } from "./chats.ts";
 import { hhmm } from "../core/format.ts";
-import type { Call, Task } from "../core/api.ts";
+import type { Call, PermissionRequest, Task } from "../core/api.ts";
 import { JobRow, JobSlot } from "./Job.tsx";
 import { useMinute } from "./Lists.tsx";
-import { callName, callState, leadOf, leftWord, noticesOf, partnerOf, providerName, questionOf, questionTarget, shortName, taskTitle, turnsOf, waitsFor, type Alert, type Notices, type QuestionTarget } from "../core/model.ts";
-import { Face, Line, PartnerFace, isCut, jobSource, urlOf, useIcon, type Host, type Open, type System } from "./parts.tsx";
+import { callName, callState, featureName, leadOf, leftWord, needsWord, noticesOf, partnerOf, permissionPlace, providerName, questionOf, questionTarget, shortName, taskTitle, turnsOf, waitsFor, type Alert, type Notices, type QuestionTarget } from "../core/model.ts";
+import { requestId } from "../core/session.ts";
+import { Face, Line, PartnerFace, canAct, isCut, jobSource, urlOf, useIcon, whyNot, type Host, type Open, type System } from "./parts.tsx";
 import s from "./system.module.css";
 
 /** 一覧の画面の枠。unknown は今のことを確かめられないホストで、いる間は「なし」と言わない。empty は、出すものが無いか */
@@ -29,14 +30,15 @@ function Board({ title, hosts, unknown, empty, children }: { title: string; host
   );
 }
 
-/** 同じ種類の行と件数。1 件も無ければ出さない */
-function Group({ title, lines }: { title: string; lines: readonly React.ReactNode[] }) {
+/** 同じ種類の行と件数。1 件も無ければ出さない。note は見出しの下の案内 */
+function Group({ title, note = "", lines }: { title: string; note?: string; lines: readonly React.ReactNode[] }) {
   if (!lines.length) return null;
   return (
     <section aria-label={title}>
       <h3>
         {title}（{lines.length}）
       </h3>
+      {note ? <p className={s.note}>{note}</p> : null}
       <ul className={s.rows}>
         {lines.map((x, i) => (
           <li key={(isValidElement(x) && x.key) || i}>{x}</li>
@@ -46,7 +48,7 @@ function Group({ title, lines }: { title: string; lines: readonly React.ReactNod
   );
 }
 
-/** 確認が要るもの: 本人の対応待ち（turnsOf）だけを出す。タスクは質問の全文まで出し、押すと担当の統括の会話へ、チャットとパートナーはその会話へ移る。切れているホストの分は、前回の内容に「切断中」を付ける */
+/** 確認が要るもの: 本人の対応待ち（turnsOf）だけを出す。タスクは質問の全文まで出し、押すと担当の統括の会話へ、チャットとパートナーと操作の許可待ちはその会話へ移る。切れているホストの分は、前回の内容に「切断中」を付ける */
 export function TurnPane({ hosts, onOpen }: { hosts: readonly Host[]; onOpen: Open }) {
   const parts = hosts.map((host) => ({ host, ...turnsOf(host.sys.state) }));
   return (
@@ -63,22 +65,55 @@ export function TurnPane({ hosts, onOpen }: { hosts: readonly Host[]; onOpen: Op
         )}
       />
       <Group title="返事を待つ会話" lines={parts.flatMap(({ host, calls }) => calls.map((c) => <TurnCall key={`${host.sys.machine}/${c.id}`} host={host} call={c} onOpen={onOpen} />))} />
+      <Group title="操作の許可待ち" note="操作先の Chrome 拡張か、タスクトレイの「鷺沢 アプリ操作」で回答してください。「取り消す」でその依頼の通知だけを止めます。" lines={parts.flatMap(({ host, requests }) => requests.map((x) => <TurnRequest key={`${host.sys.machine}/${x.id}`} host={host} x={x} onOpen={onOpen} />))} />
     </Board>
   );
 }
 
 const CUT_WORD = "切断中";
 
-/** 本人を待っているチャットかパートナーの 1 行 */
+/** チャットかパートナーの顔。会話がまだ読めていなければ、チャットの絵 */
+function TurnFace({ sys, call }: { sys: System; call: Call | undefined }) {
+  const partner = call && partnerOf(call, sys.state.status);
+  const icon = useIcon(sys, partner);
+  if (!call) return <Icon name="chats" className={s.rowIcon} />;
+  return partner ? <PartnerFace icon={icon} className={s.rowIcon} /> : <Face provider={call.provider} className={s.rowIcon} />;
+}
+
+/** 本人の返事を待っているチャットかパートナーの 1 行 */
 function TurnCall({ host, call, onOpen }: { host: Host; call: Call; onOpen: Open }) {
   const { sys } = host;
   const now = useMinute();
-  const partner = partnerOf(call, sys.state.status);
-  const icon = useIcon(sys, partner);
-  const name = partner?.name ?? call.title ?? "";
+  const name = partnerOf(call, sys.state.status)?.name ?? call.title ?? "";
   const word = isCut(host) ? CUT_WORD : "";
   const when = chatWhen(call.updated_at, now);
-  return <Line face={partner ? <PartnerFace icon={icon} className={s.rowIcon} /> : <Face provider={call.provider} className={s.rowIcon} />} lamp="ask" id={shortName(call)} name={name} host={host} word={word} when={when} label={[callName(call), name, word, when].filter(Boolean).join("・")} href={urlOf(sys, call.id)} onClick={() => onOpen(sys, call.id)} />;
+  return <Line face={<TurnFace sys={sys} call={call} />} lamp="ask" id={shortName(call)} name={name} host={host} word={word} when={when} label={[callName(call), name, word, when].filter(Boolean).join("・")} href={urlOf(sys, call.id)} onClick={() => onOpen(sys, call.id)} />;
+}
+
+/** 操作の許可待ちの 1 行。押すと依頼元の会話へ移る。host は会話のあるホストで、操作先のホストは文の中に出す */
+function TurnRequest({ host, x, onOpen }: { host: Host; x: PermissionRequest; onOpen: Open }) {
+  const { sys } = host;
+  const { calls, acting, failed } = sys.state;
+  const now = useMinute();
+  // 狭い幅でも文が細くならないように、切断中は時刻の代わりに出す
+  const word = isCut(host) ? CUT_WORD : chatWhen(x.at, now);
+  const texts = [permissionPlace(x), `${needsWord(x)}の許可待ち`];
+  const id = requestId(x.id);
+  return (
+    <>
+      <div className={`${s.rowItem} ${s.requestItem}`}>
+        <Line face={<TurnFace sys={sys} call={calls.find((c) => c.id === x.conversation)} />} lamp="ask" id={x.conversation} name={featureName(x)} host={host} text={texts.join("\n")} word={word} label={[x.conversation, featureName(x), ...texts, word].filter(Boolean).join("・")} href={urlOf(sys, x.conversation)} onClick={() => onOpen(sys, x.conversation)} />
+        <button type="button" className={s.withdraw} aria-label={`${x.conversation} の許可待ちを取り消す`} title={whyNot(sys)} disabled={!canAct(sys) || acting !== null} onClick={() => void sys.cancel(x.id)}>
+          {acting === id ? "取り消し中…" : "取り消す"}
+        </button>
+      </div>
+      {failed[id] ? (
+        <p className={s.bad} role="alert">
+          {failed[id]}
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 /** onSpot は、発言を開くときに使う（会話を開く onOpen と同じく、所属先のホストへ移る） */

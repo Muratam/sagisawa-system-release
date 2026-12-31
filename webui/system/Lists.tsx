@@ -81,14 +81,14 @@ export function Calls({ rows, sel, empty, moved, onMove, onOpen, onFace }: { row
             <li className={s.rowItem} data-moved={moved?.includes(key) || undefined} data-shelf={!!onMove || undefined}>
               <Line
                 face={<Face provider={c.provider} className={s.rowIcon} />}
-                lamp={talkLamp(c, lamp)}
+                lamp={talkLamp(c, sys.state.status, lamp)}
                 id={shortName(c)}
                 name={title || (isWorker(c) ? c.id : "")}
                 host={host}
                 when={when}
                 dim={!title}
                 current={sel === sys && picked === c.id}
-                label={[callName(c), providerName(c.provider), c.running || lamp ? word : "", awaitsUser(c) ? "本人の対応待ち" : "", title, when].filter(Boolean).join("・")}
+                label={[callName(c), providerName(c.provider), c.running || lamp ? word : "", awaitsUser(c, sys.state.status) ? "本人の対応待ち" : "", title, when].filter(Boolean).join("・")}
                 href={urlOf(sys, c.id)}
                 onClick={() => onOpen(sys, c.id)}
               />

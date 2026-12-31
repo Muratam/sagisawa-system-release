@@ -12,30 +12,44 @@ sealed class LevelNames() : JsonStringEnumConverter<Level>(JsonNamingPolicy.Came
 /// <summary>本人が決めた 1 つのアプリの許可。</summary>
 sealed record Permit(string Name, string Origin, Level Level);
 
-/// <summary>保存する形。中身はここだけが知り、ランタイムは預かるだけ。Newcomer は決めていないアプリの扱いで、Ask か Read。</summary>
-sealed record Decisions(Level Newcomer, Dictionary<string, Permit> Apps);
+/// <summary>
+/// 保存する形。中身はここだけが知り、ランタイムは預かるだけ。Newcomer は決めていないアプリの扱いで、Ask か Read。
+/// Requests と Answers は、尋ねていることと届けていない答えで、保存するときだけ入る。
+/// </summary>
+sealed record Decisions(Level Newcomer, Dictionary<string, Permit> Apps, List<Request>? Requests = null, List<Answered>? Answers = null);
 
-/// <summary>本人に尋ねていること。Owner は会話、Who は本人に見せるその名前、Needs は必要な段階。</summary>
-sealed record Request(string Owner, string Who, App App, Level Needs);
+/// <summary>本人に尋ねていること。Owner は会話、Who は本人に見せるその名前、Needs は必要な段階。Id は、答えを会話に届けるための番号で、届けられなければ空。</summary>
+sealed record Request(string Owner, string Who, App App, Level Needs, string Id = "");
 
-/// <summary>1 つの操作について本人に尋ねていること。Answer は本人の答えで、まだなら null。Until を過ぎた答えは効かない。</summary>
-sealed record Confirm(string Owner, string Who, App App, int Window, Important Important, bool? Answer = null, long Until = long.MaxValue)
+/// <summary>1 つの操作について本人に尋ねていること。Id は Request と同じ。Answer は本人の答えで、まだなら null。Until を過ぎた答えは効かない。</summary>
+sealed record Confirm(string Owner, string Who, App App, int Window, Important Important, string Id = "", bool? Answer = null, long Until = long.MaxValue)
 {
     public bool Same(Confirm other) => (Owner, Window, Important.Print) == (other.Owner, other.Window, other.Important.Print);
 }
+
+/// <summary>番号のある依頼への本人の答え。会話が、要求への応答で結果を知るまで残す。App は Key。Once なら 1 つの操作への答え。</summary>
+sealed record Answered(string Id, string Owner, string App, Level Needs, bool Allowed, bool Once);
+
+/// <summary>配信のために読む許可を待っている、窓のソース 1 つ。Id はその番号。1 つのアプリの窓をいくつも頼めるので、Request とは別に持つ。App は Key。保存はしない。窓の番号が、起動し直すと変わるため。</summary>
+sealed record Stake(string Id, string Owner, string App);
+
+/// <summary>ランタイムに知らせる、番号のある依頼。Result は "allowed" か "denied" で、まだ答えがなければ null。</summary>
+sealed record Asked(string Request, string Owner, string? Result);
 
 /// <summary>
 /// アプリごとの許可と、取り消せない操作の 1 回だけの許可。変えるのは許可の画面（PermitForm.cs）だけで、会話からの要求では変わらない。
 /// アプリの許可は、使える会話のすべてに共通で、次回も残る。1 回だけの許可は保存しない。
 /// </summary>
-sealed class Permits(Decisions? saved, Action<Decisions> save)
+sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
 {
     const int Valid = 10 * 60 * 1000;  // 1 つの操作への答えが効く時間（ミリ秒）
 
     readonly object gate = new();
-    Decisions decisions = saved ?? new(Level.Ask, []);
-    List<Request> requests = [];
+    Decisions decisions = new(saved?.Newcomer ?? Level.Ask, saved?.Apps ?? []);
+    List<Request> requests = saved?.Requests ?? [];
     List<Confirm> confirms = [];
+    List<Stake> stakes = [];
+    readonly List<Answered> answers = [.. (saved?.Answers ?? []).Where(each => !each.Once)];  // 1 回だけの許可は、起動し直すと使えない。
 
     /// <summary>許可か、尋ねていることが変わった。変わらなければ起きない（起きるたびに画面を作り直すので、本人が読む途中で位置が戻る）。どのスレッドからも起きる。</summary>
     public event Action? Changed;
@@ -45,17 +59,40 @@ sealed class Permits(Decisions? saved, Action<Decisions> save)
 
     public IReadOnlyList<Confirm> Confirms { get { lock (gate) return confirms = [.. confirms.Where(each => each.Until > Environment.TickCount64)]; } }
 
+    /// <summary>読む許可のあるアプリ。合成役と裏の取得役（Ears.cs）が、窓の子のアプリの音を取ってよいかを決めるのに使う。</summary>
+    public Readable Readable { get { lock (gate) return new(decisions.Newcomer >= Level.Read, decisions.Apps.ToDictionary(each => each.Key, each => each.Value.Level >= Level.Read)); } }
+
     public Level Of(App app)
     {
         lock (gate)
             return app.Closed ? Level.Deny : decisions.Apps.TryGetValue(app.Key, out var found) ? found.Level : decisions.Newcomer;
     }
 
+    /// <summary>許可か、尋ねていることが変わった。ランタイムには、変わった順に、今の全部を渡す。</summary>
+    public void Notify()
+    {
+        lock (gate)
+            save(decisions with { Requests = requests, Answers = answers },
+                 [.. requests.Where(each => each.Id != "").Select(each => new Asked(each.Id, each.Owner, null)),
+                  .. stakes.Select(each => new Asked(each.Id, each.Owner, null)),
+                  .. confirms.Where(each => each.Id != "" && each.Answer is null).Select(each => new Asked(each.Id, each.Owner, null)),
+                  .. answers.Select(each => new Asked(each.Id, each.Owner, each.Allowed ? "allowed" : "denied"))]);
+        Changed?.Invoke();
+    }
+
+    /// <summary>1 つの操作について尋ねていることを、その答えも含めて消す。gate を取ってから呼ぶ。</summary>
+    void Drop(Func<Confirm, bool> gone)
+    {
+        var ids = confirms.Where(gone).Select(each => each.Id).ToHashSet();
+        confirms = [.. confirms.Where(each => !gone(each))];
+        answers.RemoveAll(each => ids.Contains(each.Id));
+    }
+
     /// <summary>needs までの許可がなく、本人が断ってもいない。</summary>
     bool Lacks(App app, Level needs) => Of(app) is not Level.Deny and var now && now < needs;
 
-    /// <summary>needs までの許可がなければ断る。本人が断っていなければ尋ね、wait ミリ秒まで答えを待つ。halted になれば、待つのをやめて断る。</summary>
-    public void Need(App app, Level needs, string owner, string who, int wait = 0, CancellationToken halted = default)
+    /// <summary>needs までの許可がなければ断る。本人が断っていなければ番号 id で尋ね、wait ミリ秒まで答えを待つ。halted になれば、待つのをやめて断る。</summary>
+    public void Need(App app, Level needs, string owner, string who, string id, int wait = 0, CancellationToken halted = default)
     {
         if (app.Closed)
             throw new Refused("closed", new { app = app.Name });
@@ -64,10 +101,14 @@ sealed class Permits(Decisions? saved, Action<Decisions> save)
         {
             bool asked;
             lock (gate)
-                if (!(asked = requests.Any(each => Mine(each) && each.Needs >= needs)))
-                    requests = [.. requests.Where(each => !Mine(each)), new(owner, who, app, needs)];
+            {
+                var old = requests.FirstOrDefault(Mine);
+                asked = old is not null && old.Needs >= needs && (old.Id != "" || id == "");
+                if (!asked)
+                    requests = [.. requests.Where(each => !Mine(each)), new(owner, who, app, old is not null && old.Needs > needs ? old.Needs : needs, old is not null && old.Id != "" ? old.Id : id)];
+            }
             if (!asked)
-                Changed?.Invoke();
+                Notify();
         }
         using var wake = halted.Register(() => { lock (gate) Monitor.PulseAll(gate); });
         var due = Environment.TickCount64 + wait;
@@ -76,38 +117,101 @@ sealed class Permits(Decisions? saved, Action<Decisions> save)
                 Monitor.Wait(gate, (int)left);
         if (halted.IsCancellationRequested)
             throw new Refused("stopped");
+        string? reason, request;
+        bool known;
         lock (gate)
-            if (Of(app) is var now && now < needs)
-                throw new Refused(now == Level.Deny ? "denied_app" : now == Level.Read && !requests.Any(Mine) ? "read_only" : "permission", new { app = app.Name, needs });
+        {
+            var (now, mine) = (Of(app), requests.FirstOrDefault(Mine));
+            reason = now >= needs ? null : now == Level.Deny ? "denied_app" : now == Level.Read && mine is null ? "read_only" : "permission";
+            request = reason == "permission" ? mine?.Id : null;
+            // 尋ねた会話は、この応答で本人の答えを知る。
+            known = reason != "permission" && answers.RemoveAll(each => !each.Once && each.Owner == owner && each.App == app.Key && (reason is not null || each.Needs <= needs)) > 0;
+        }
+        if (known)
+            Notify();
+        if (reason is not null)
+            throw new Refused(reason, new { app = app.Name, needs, request_id = request });
     }
+
+    /// <summary>窓を配信するために、読む許可を尋ねる。待たずに戻る。答えは番号 id で会話に届く。</summary>
+    public void Ask(App app, string owner, string who, string id)
+    {
+        lock (gate)
+        {
+            answers.RemoveAll(each => each.Id == id);  // 前に許可した答えを残すと、尋ね直していると伝わらない。
+            stakes = [.. stakes.Where(each => each.Id != id), new(id, owner, app.Key)];
+            if (!requests.Any(each => (each.Owner, each.App.Key) == (owner, app.Key)))
+                requests = [.. requests, new(owner, who, app, Level.Read)];
+        }
+        Notify();
+    }
+
+    /// <summary>Ask の番号で、今も答えを待っているか。頼んだ会話が終わると、答えのないまま待つのをやめる。</summary>
+    public bool Awaits(string id)
+    {
+        lock (gate)
+            return stakes.Any(each => each.Id == id);
+    }
+
+    /// <summary>Ask の番号では、もう尋ねない。ほかに待つ依頼がなければ、画面からも消す。もう答えてあれば、会話に届くまで残す。</summary>
+    public void Leave(string id)
+    {
+        lock (gate)
+        {
+            if (stakes.FirstOrDefault(each => each.Id == id) is not { } stake)
+                return;
+            stakes = [.. stakes.Where(each => each != stake)];
+            requests = [.. requests.Where(each => each.Id != "" || !Waits(stake, each) || stakes.Any(other => Waits(other, each)))];
+        }
+        Notify();
+    }
+
+    static bool Waits(Stake stake, Request request) => (stake.Owner, stake.App) == (request.Owner, request.App.Key);
+
+    /// <summary>尋ねるのをやめた分の番号を消す。gate を取ってから呼ぶ。</summary>
+    void Trim() => stakes = [.. stakes.Where(each => requests.Any(request => Waits(each, request)))];
 
     /// <summary>1 回だけの許可を使い切る。まだなければ、本人に尋ねて断る。結果が分からなくても、同じ許可で 2 回は行わない。</summary>
     public void Spend(Confirm wanted)
     {
         bool? answer;
-        bool asked;
+        var changed = true;
         lock (gate)
         {
             var found = Confirms.FirstOrDefault(wanted.Same);
             answer = found?.Answer;
-            asked = found is not null && answer != true;
             if (answer == true)
-                confirms = [.. confirms.Where(each => each != found)];
-            else if (found is null)  // 1 つの窓で尋ねるのは、最後の 1 つだけ。
-                confirms = [.. confirms.Where(each => (each.Owner, each.Window) != (wanted.Owner, wanted.Window)), wanted];
+                Drop(each => each == found);
+            else if (answer == false)
+                changed = answers.RemoveAll(each => each.Id == found!.Id) > 0;
+            else if (found is not null && (found.Id != "" || wanted.Id == ""))
+                (wanted, changed) = (found, false);
+            else
+            {
+                Drop(each => (each.Owner, each.Window) == (wanted.Owner, wanted.Window));  // 1 つの窓で尋ねるのは、最後の 1 つだけ。
+                answers.RemoveAll(each => each.Once && each.Owner == wanted.Owner && confirms.All(one => one.Id != each.Id));  // 期限が切れて使えない答えも届けない。
+                confirms = [.. confirms, wanted];
+            }
         }
-        if (!asked)
-            Changed?.Invoke();
+        if (changed)
+            Notify();
         if (answer != true)
-            throw new Refused(answer == false ? "declined" : "confirm", new { app = wanted.App.Name, action = new { operation = wanted.Important.Operation, name = wanted.Important.Name, title = wanted.Important.Title, final = wanted.Important.Final } });
+            throw new Refused(answer == false ? "declined" : "confirm", new { app = wanted.App.Name, request_id = answer is null ? wanted.Id : null, action = new { operation = wanted.Important.Operation, name = wanted.Important.Name, title = wanted.Important.Title, final = wanted.Important.Final } });
     }
 
     /// <summary>1 つの操作への本人の答え。尋ね直していれば、前の分への答えは効かない。</summary>
     public void Answer(Confirm asked, bool answer)
     {
         lock (gate)
+        {
             confirms = [.. Confirms.Select(each => each.Same(asked) ? each with { Answer = answer, Until = Environment.TickCount64 + Valid } : each)];
-        Changed?.Invoke();
+            if (confirms.FirstOrDefault(asked.Same) is { } found && found.Id != "")
+            {
+                answers.RemoveAll(each => each.Id == found.Id);
+                answers.Add(new(found.Id, found.Owner, found.App.Key, Level.Operate, answer, Once: true));
+            }
+        }
+        Notify();
     }
 
     /// <summary>1 つの操作について尋ねていることと、その答えを消す。owner があれば、その会話の分だけ。</summary>
@@ -116,15 +220,30 @@ sealed class Permits(Decisions? saved, Action<Decisions> save)
         lock (gate)
         {
             var before = confirms.Count;
-            confirms = [.. confirms.Where(each => owner is not null && each.Owner != owner)];
+            Drop(each => owner is null || each.Owner == owner);
             if (confirms.Count == before)
                 return;
         }
-        Changed?.Invoke();
+        Notify();
     }
 
-    /// <summary>本人の答え。permit が null なら、決めていない状態に戻す。このアプリについて尋ねていたことは、どれも済む。</summary>
-    public void Decide(string key, Permit? permit)
+    /// <summary>緊急停止。尋ねていることは画面に残すが、答えは会話に届けない。</summary>
+    public void Abandon()
+    {
+        lock (gate)
+        {
+            requests = [.. requests.Select(each => each with { Id = "" })];
+            stakes = [];
+            answers.Clear();
+        }
+        Notify();
+    }
+
+    /// <summary>
+    /// 本人の答え。permit が null なら、決めていない状態に戻す。このアプリについて尋ねていたことは、どれも済む。
+    /// asked は本人が答えた依頼で、その会話にだけ答えを届ける。設定を変えただけなら null。
+    /// </summary>
+    public void Decide(string key, Permit? permit, Request? asked = null)
     {
         Change(old =>
         {
@@ -133,22 +252,26 @@ sealed class Permits(Decisions? saved, Action<Decisions> save)
             if (permit is not null)
                 apps[key] = permit;
             return old with { Apps = apps };
-        }, key);
+        }, key, asked);
     }
 
     public void Welcome(Level newcomer) => Change(old => old with { Newcomer = newcomer });
 
-    void Change(Func<Decisions, Decisions> change, string? answered = null)
+    void Change(Func<Decisions, Decisions> change, string? answered = null, Request? asked = null)
     {
         lock (gate)
         {
             decisions = change(decisions);
+            if (asked is not null && requests.FirstOrDefault(each => (each.Owner, each.App.Key) == (asked.Owner, asked.App.Key)) is { } found && found.Id != "")
+                answers.Add(new(found.Id, found.Owner, found.App.Key, found.Needs, Of(found.App) >= found.Needs, Once: false));
+            if (asked is not null)
+                answers.AddRange(stakes.Where(each => Waits(each, asked)).Select(each => new Answered(each.Id, each.Owner, each.App, Level.Read, Of(asked.App) >= Level.Read, Once: false)));
             requests = [.. requests.Where(each => each.App.Key != answered && Lacks(each.App, each.Needs))];
-            confirms = [.. confirms.Where(each => Of(each.App) == Level.Operate)];
+            Trim();
+            Drop(each => Of(each.App) != Level.Operate);
             Monitor.PulseAll(gate);
-            save(decisions);
         }
-        Changed?.Invoke();
+        Notify();
     }
 
     /// <summary>終わった会話の分と、閉じた窓の分を消す。</summary>
@@ -156,13 +279,16 @@ sealed class Permits(Decisions? saved, Action<Decisions> save)
     {
         lock (gate)
         {
-            var before = requests.Count + confirms.Count;
+            var before = requests.Count + confirms.Count + answers.Count;
             requests = [.. requests.Where(each => owners.Contains(each.Owner))];
-            confirms = [.. confirms.Where(each => owners.Contains(each.Owner) && windows.Contains(each.Window) && each.Until > Environment.TickCount64)];
-            if (requests.Count + confirms.Count == before)
+            Trim();
+            Drop(each => !owners.Contains(each.Owner) || !windows.Contains(each.Window));
+            confirms = [.. confirms.Where(each => each.Until > Environment.TickCount64)];
+            answers.RemoveAll(each => !owners.Contains(each.Owner));
+            if (requests.Count + confirms.Count + answers.Count == before)
                 return;
             Monitor.PulseAll(gate);
         }
-        Changed?.Invoke();
+        Notify();
     }
 }

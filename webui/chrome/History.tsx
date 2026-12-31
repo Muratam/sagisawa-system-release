@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Badge, type Tone } from "../shared/components/Status.tsx";
 import { useStorage } from "./hooks.ts";
-import { lookup, text } from "./text.ts";
+import { clock, lookup, text } from "./text.ts";
 import s from "./popup.module.css";
 
 /** 本体の acts.js が書く控え */
@@ -10,7 +10,6 @@ type Act = { owner: string; act: number; at: number; who?: string; operation: st
 const SHOWN = 30;
 const TONES: Record<string, Tone> = { running: "run", asking: "warn", done: "ok", dialog: "warn", skipped: "warn", unknown: "bad" };
 const label = (operation: string) => lookup(`op_${operation}`) || operation;
-const clock = (time: number) => new Date(time).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
 
 function Row({ at, who, operation, steps, site, target, state, reason, step }: Act) {
   const result = state === "done" && (reason === "dialog" || reason === "skipped") ? reason : state;

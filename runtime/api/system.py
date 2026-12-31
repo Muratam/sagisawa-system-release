@@ -41,7 +41,7 @@ def overview(control: Control, after: int | None) -> object:
         "instance": control.instance, "event": event, "whole": changed is None,
         "restarting": control.restarting, "restarting_at": control.restarting_at, "supervisor": supervisor,
         "jobs": control.jobs.current(), "conversations": conversations,
-        **calls.partners.listing(), "user": control.user.listing(),
+        **calls.partners.listing(), "requests": control.requests.listing(), "user": control.user.listing(),
         "tasks": [{**task_detail(t), "active_at": events.trace(t.number).at} for t in tasks],
     }
 

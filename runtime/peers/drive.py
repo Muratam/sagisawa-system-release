@@ -5,6 +5,7 @@
 種類ごとの違いは chrome.py と computer_use.py に書く。
 """
 import json
+import re
 from base64 import b64decode, b64encode
 from math import inf
 from time import monotonic
@@ -39,8 +40,10 @@ class Drive(Relay):
         self._able.pop(peer, None)
         super().met(peer, connected)
 
-    def ask(self, peer: str, method: str, target: str, instance: str, body: bytes, driver: "Driver", due: float = inf, act: int = 0) -> tuple[int, bytes]:
-        """driver は、ランタイムが確かめた手元の会話。応答まで戻らないので、操作ループの外で呼ぶ。due は待つ期限（monotonic）、act は手元の履歴の番号。
+    def ask(self, peer: str, method: str, target: str, instance: str, body: bytes, driver: "Driver", due: float = inf, act: int = 0,
+            request: str = "") -> tuple[int, bytes]:
+        """driver は、ランタイムが確かめた手元の会話。応答まで戻らないので、操作ループの外で呼ぶ。due は待つ期限（monotonic）、act は手元の履歴の番号、
+        request は本人に尋ねるときの番号（runtime/requests.py の asking）。
 
         Failed の状態コードが 502 と 504 なら、相手が操作したか分からない。ほかなら、していない。
         """
@@ -49,7 +52,7 @@ class Drive(Relay):
         due = min(due, monotonic() + _ALL)
         self._check(peer, driver.role, due)
         call = self.begin(peer, method, due=due, target=target, instance=instance, body=b64encode(body).decode(),
-                          conversation=driver.conversation, link=driver.link, title=driver.title, act=str(act))
+                          conversation=driver.conversation, link=driver.link, title=driver.title, act=str(act), request=request)
         try:
             return self.wait(call)
         except Failed as error:
@@ -83,12 +86,14 @@ class Drive(Relay):
         method, target, instance, body, conversation, link, title = cast(list[str], values)
         if not target.startswith(f"/api/v1/{self.name}/"):
             return None
-        act = frame.get("act", "0")  # 送らない版がある。
+        act, request = frame.get("act", "0"), frame.get("request", "")  # 送らない版がある。
         try:
             data = b64decode(body, validate=True)
             number = int(act) if isinstance(act, str) else 0
         except ValueError:
             return None
+        if not isinstance(request, str) or not re.fullmatch("([0-9a-f]{32})?", request):
+            return None
         # 電文にホストや役割の名前があっても使わない。
-        driver = next((each for role in DRIVERS if (each := Driver(peer, conversation, role, link, title, number)).valid()), None)
+        driver = next((each for role in DRIVERS if (each := Driver(peer, conversation, role, link, title, number, request)).valid()), None)
         return (lambda control: visited(control, method, target, instance, driver, data)) if driver else None

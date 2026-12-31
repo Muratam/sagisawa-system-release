@@ -8,18 +8,23 @@ declare module "*/extension/consent.js" {
   export type ActAsk = Asked & {
     kind: "act";
     answer: null | "once" | "no";
-    important: { name: string; final?: boolean; title?: string; text?: string; omitted?: number; fields?: { name: string; value: string }[]; files?: { name: string; size: number }[] };
+    important: { name: string; lookup?: "tabs" | "browsing" | "visits"; final?: boolean; title?: string; text?: string; omitted?: number; fields?: { name: string; value: string }[]; files?: { name: string; size: number }[] };
   };
-  export type Ask = SiteAsk | ActAsk;
+  export type StreamAsk = Asked & { kind: "stream"; place: number; answer: null | "once" | "no" };
+  export type Ask = SiteAsk | ActAsk | StreamAsk;
+  export type Lookup = "tabs" | "history";
+  export type Choice = "deny" | "ask" | "always";
+  export function readLookups(): Promise<Record<Lookup, { choice: Choice; granted: boolean }>>;
   export function loadAsks(): Promise<Ask[]>;
   export function decide(id: string, answer: "once" | "no"): Promise<void>;
 }
 
 declare module "*/extension/permits.js" {
-  import type { Level } from "*/extension/consent.js";
+  import type { Choice, Level, Lookup } from "*/extension/consent.js";
   export function assign(site: string, level: Level | null): Promise<void>;
-  export function permit(site: string, level: Level): void;
+  export function permit(site: string, level: Level, id?: string): void;
   export function welcome(level: "ask" | "read" | "operate"): void;
+  export function chooseLookup(name: Lookup, choice: Choice): Promise<void>;
   export function lacking(site: string, level: Level): Promise<boolean>;
 }
 

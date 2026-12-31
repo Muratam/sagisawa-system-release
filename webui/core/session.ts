@@ -26,7 +26,7 @@
 import { createAttachments, type Attached } from "./attachments.ts";
 import type { Feed } from "./feed.ts";
 import type { Place } from "./place.ts";
-import { SystemError, archiveCall, asError, changeSettings, checkCatalog, chooseNext, getAdded, getBlob, getCapabilities, getCatalog, getDetail, getFiles, getHidden, getIcon, getJob, getMessages, getOutput, getProgress, getPrompt, getSettings, getStatus, refused, renewPartner, resumeCall, sendMessage, startCall, steerReply, type Call, type Capability, type Catalog, type Choice, type FileInfo, type Message, type Provider, type Status, type Task } from "./api.ts";
+import { SystemError, archiveCall, asError, cancelRequest, changeSettings, checkCatalog, chooseNext, getAdded, getBlob, getCapabilities, getCatalog, getDetail, getFiles, getHidden, getIcon, getJob, getMessages, getOutput, getProgress, getPrompt, getSettings, getStatus, refused, renewPartner, resumeCall, sendMessage, startCall, steerReply, type Call, type Capability, type Catalog, type Choice, type FileInfo, type Message, type Provider, type Status, type Task } from "./api.ts";
 import { type Later, FIRST_PICK, STARTABLE, usablePick, sendWay, addDraft, arrived, carryDraft, type Change, type Changes, changing, type Details, FIRST, gaveUp, type Heads, isCallId, isPartner, type Jobs, type Links, linksOf, mergeCalls, mergeMessages, mergeProgress, NEW, nextLead, peopleOf, placeFound, placeOf, type Progresses, readSaved, relink, replying, samePlace, savedOf, type Sending, settleChanges, type Spot, staleCatalog, staleJobs, steered, strayTo, takeBack, toRead, type Tries, withError, without } from "./model.ts";
 import { checkSize, downloadFile, uploadFile } from "./files.ts";
 
@@ -59,6 +59,8 @@ export const NOTICES = "notices";
 export const isBoard = (id: string | null): boolean => id === TURNS || id === NOTICES;
 /** チャットのアーカイブと解除の、操作の対象としての名前（会話の再開と分ける） */
 export const archiveId = (id: string) => `archive:${id}`;
+/** 許可の確認の取り消しの、操作の対象としての名前 */
+export const requestId = (id: string) => `request:${id}`;
 /** パートナーの新しい会話の、操作の対象としての名前 */
 export const partnerId = (id: string) => `partner:${id}`;
 /** モデルの候補の取り直しと、次の統括の AI の、操作の対象としての名前 */
@@ -445,7 +447,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
       return from && to && from !== to ? [{ from, to }] : [];
     });
     if (pastBy.size) await feed.all();
-    else await feed.fill([s.picked, ...visited, wanted?.id, sheet, tuning, opening?.id, ...(status.partners ?? []).map((p) => p.conversation), ...texts, ...Object.keys(s.missing), ...attachedNow().map((x) => x.to), ...origins]);
+    else await feed.fill([s.picked, ...visited, wanted?.id, sheet, tuning, opening?.id, ...(status.partners ?? []).map((p) => p.conversation), ...(status.requests ?? []).map((x) => x.conversation), ...texts, ...Object.keys(s.missing), ...attachedNow().map((x) => x.to), ...origins]);
     const got = feed.now();
     if (!alive() || got?.epoch !== epoch) return null;
     const { calls, tasks, jobs, past } = got;
@@ -1119,6 +1121,9 @@ const deliver = async (id: string, base: number, what: string, run: (at: string,
   /** チャットの一覧での印だけを変える。終了も削除もしない */
   const archive = (id: string, archived: boolean) => operate(archiveId(id), archived ? "履歴へ移動" : "チャットへ移動", "一覧で確認する", (at) => archiveCall(at, id, archived));
 
+  /** 許可の確認を待つのをやめる。許可の設定は変わらない */
+  const cancel = (request: string) => operate(requestId(request), "取り消し", "一覧で確認する", (at) => cancelRequest(at, request));
+
   /** 次の交代で新しく起動する統括の AI を選ぶ。動いている会話は変わらない */
   const setNext = (provider: string) => operate(NEXT, "次の統括の AI を変更", "統括のアイコンから「次の統括」を確認する", (at) => chooseNext(at, provider));
   /** AI 1 つのモデルの候補を取り直す */
@@ -1188,7 +1193,7 @@ const reread = async <T,>(run: (at: string) => Promise<T>): Promise<T> => {
     }
   };
 
-  const ops = { machine, tell, peek, sync: () => sync(), pick, home, goTo, chooseProvider, setDraft, send, setLater, begin, takeNew, giveNew, openSteps, reuse, restore, attach, detach, resume, tune, change, setNext, refetch, openMessage, archive, wantJobs, wantPast, readOutput, readIcon, renewTalk, readPrompt, readAdded, readDetail, readBlob, readHidden, readSize, readFile };
+  const ops = { machine, tell, peek, sync: () => sync(), pick, home, goTo, chooseProvider, setDraft, send, setLater, begin, takeNew, giveNew, openSteps, reuse, restore, attach, detach, resume, tune, change, setNext, refetch, openMessage, archive, cancel, wantJobs, wantPast, readOutput, readIcon, renewTalk, readPrompt, readAdded, readDetail, readBlob, readHidden, readSize, readFile };
   const listeners = new Set<() => void>();
   const shot = () => ({ ...ops, state: now, toast, attached: [...attachedNow(), ...heldNow()] as readonly Attached[] });
   let view = shot();

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, Set
 from concurrent.futures import Future
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
@@ -28,7 +28,7 @@ from ..places import Places
 from ..projects import HTTP_PROVIDERS, Setup, Source, hold, reason
 from ..sources import version
 from ..tasks import Report, Task, Tasks
-from .instructions import duty, listing, role_instructions
+from .instructions import duty, guides, listing, role_instructions
 from .recovery import UNRETURNED, UNSENT, UNTOLD, cut_jobs, recalled, refer, resumed, unreturned
 from .session import ANONYMOUS, Conversation, Rest
 
@@ -434,7 +434,7 @@ class Conversations:
 
     def _prompt(self, role: str, allowed: frozenset[str], number: str) -> str:
         prompt = role_instructions(role, allowed, self.places.root, self.peer_names, self.host)
-        return f"{prompt}\n\n{self._listing(self.refresh(), role, number)}"
+        return f"{prompt}\n\n{self._listing(self.refresh(), role, number, allowed)}"
 
     def _start(
         self, role: str, provider: str, cwd: Path, allowed: frozenset[str], task: str,
@@ -551,12 +551,13 @@ class Conversations:
         return self._connect(history.role, history.provider, self.places.prepare(history.role, history.number),
                              allowed, lambda: history, self.places.state(history.provider), connection, system)
 
-    def _listing(self, setup: Setup, role: str, number: str) -> str:
-        """登録プロジェクトと、割り当てた外付けコマンド。まとめて比べ、変わったときだけ知らせる。"""
-        return "\n\n".join(filter(None, (listing(setup, role), self.commands.listing(role, number))))
+    def _listing(self, setup: Setup, role: str, number: str, allowed: Collection[str]) -> str:
+        """登録プロジェクトと外付けコマンド、PC 操作の案内。まとめて比べ、変わったときだけ知らせる。"""
+        notes = guides(role, self.commands.computer_use(role, number), bool(self.peer_names)) if "shell" in allowed else ""
+        return "\n\n".join(filter(None, (listing(setup, role), self.commands.listing(role, number), notes)))
 
     def _lister(self, history: History) -> Callable[[], str]:
-        return lambda: self._listing(self.setup, history.role, history.number)
+        return lambda: self._listing(self.setup, history.role, history.number, history.connection.tools)
 
     def _vacate(self, history: History) -> Callable[[], None] | None:
         return partial(self.places.discard, history.role, history.number) if history.http else None

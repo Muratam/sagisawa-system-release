@@ -127,7 +127,7 @@ class Partners:
                 continue
             self._calls.commands.assign(definition.id, definition.commands, f"partners.{definition.id}.commands")
             if current := self.current(definition.id):
-                self._open(self._calls.history(current))
+                self._restore(self._calls.history(current))
             else:
                 self._prepare(partner)
         with self._calls._lock:
@@ -239,7 +239,19 @@ class Partners:
         partner.provider, partner.starting, partner.tries, partner.due = "", False, 0, 0
         self._open(history)
 
-    def _open(self, history: History) -> None:
+    def _restore(self, history: History) -> None:
+        """今の会話を続ける。途切れた仕事が残っていれば、ほかの発言より先に起動の通知を送る。"""
+        from .revival import Left
+
+        left = Left(self._calls, history)
+        wanted = left.due() and not left.held()
+        with self._calls._lock:
+            self._calls._enter(history)  # 次の起動が、どの起動の後に途切れたかを見分ける。
+        conversation = self._open(history)
+        if wanted:
+            left.notify(conversation)
+
+    def _open(self, history: History) -> "Conversation":
         """受付を始め、発言を待たずにつなぐ。"""
         calls = self._calls
         with calls._lock:
@@ -249,6 +261,7 @@ class Partners:
             conversation = calls._converse(None, history, "", calls.places.room(history.role, history.number))
             calls._active.append(conversation)
         conversation.rouse()
+        return conversation
 
     def resume(self, history: History, connection: Connection) -> None:
         """本人が止めた会話を、同じセッションで続ける。"""

@@ -58,7 +58,7 @@ sealed class PermitForm : Form
     GroupBox Ask(Request request)
     {
         var (who, app) = (request.Who, request.App);
-        Button Answer(string text, Level level) => Press(text, () => permits.Decide(app.Key, new(app.Name, app.Origin, level)));
+        Button Answer(string text, Level level) => Press(text, () => permits.Decide(app.Key, new(app.Name, app.Origin, level), request));
         return Box(Label(Texts.Ask(who, app.Name, request.Needs, peers)), Label(app.Origin),
                    Row(Answer(Texts.Deny, Level.Deny), Later(Answer(Texts.AllowRead, Level.Read), Answer(Texts.AllowOperate, Level.Operate))));
     }

@@ -26,6 +26,7 @@ GetClassName
 GetDpiForMonitor
 GetFinalPathNameByHandle
 GetGUIThreadInfo
+GetMonitorInfo
 GetWindow
 GetWindowDisplayAffinity
 GetWindowLong

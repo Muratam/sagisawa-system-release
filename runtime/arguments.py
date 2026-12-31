@@ -17,13 +17,14 @@ def _fits(value: object, rule: Mapping[str, Any]) -> bool:
         return any(value == each for each in rule["enum"])
     if isinstance(value, bool):
         return bool(rule["type"] == "boolean")
-    if isinstance(value, int):
-        return bool(rule["type"] == "integer" and rule.get("minimum", value) <= value <= rule.get("maximum", value))
+    if isinstance(value, (int, float)):
+        fits = rule["type"] == "number" or rule["type"] == "integer" and isinstance(value, int)
+        return bool(fits and rule.get("minimum", value) <= value <= rule.get("maximum", value))
     if isinstance(value, str):
         value.encode()  # 単独のサロゲートは断る。
         return rule["type"] == "string" and "\x00" not in value and ("pattern" not in rule or bool(value.strip()))
     if isinstance(value, list):
-        return rule["type"] == "array" and 0 < len(value) <= rule.get("maxItems", len(value)) and all(_fits(each, rule["items"]) for each in value)
+        return rule["type"] == "array" and rule.get("minItems", 1) <= len(value) <= rule.get("maxItems", len(value)) and all(_fits(each, rule["items"]) for each in value)
     if not isinstance(value, dict) or rule["type"] != "object":
         return False
     known = rule.get("properties", {})

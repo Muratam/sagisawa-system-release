@@ -14,7 +14,7 @@
 [初回の手順](../docs/operations.md#セットアップ)に沿って本人が `sagisysctl install` を実行する。直接起動していれば先に[停止する](../docs/operations.md#端末から直接動かす)。`code/.claude/worktrees/` 内の作業コピーや `env/` がリンクの環境では実行できない。
 
 1. 不足している[フォルダと設定ファイル](../docs/operations.md#設定)を作り、権限と設定を確かめる。`projects.toml` は作らない。
-2. `env/` に uv、gh、jq、rg、[画面](../webui/readme.md)のビルドに使う Node.js・npm、Windows では PowerShell 7 も入れる。Python 3.14 の仮想環境に端末のチャット用のパッケージを入れる。取得先は GitHub・nodejs.org・PyPI。[`computer_use build`](../docs/operations.md#computer_use) で一度でも組み立てたホストでは、Microsoft が配布する .NET SDK と操作プログラムも更新する。操作プログラムを組み立てる際に、NuGet から Microsoft の部品を取得する。常駐・管理コマンド・会話では専用の道具を PATH で優先し、[PowerShell](../docs/architecture.md#powershell-と終了コード) と Node.js は絶対パスで呼ぶ。本人の PATH や道具は変えない。
+2. `env/` に uv、gh、jq、rg、[画面](../webui/readme.md)のビルドに使う Node.js・npm、Windows では PowerShell 7 も入れる。Python 3.14 の仮想環境に端末のチャット用のパッケージを入れる。取得先は GitHub・nodejs.org・PyPI。[`computer_use build`](../docs/computer_use.md#導入と設定) で一度でも組み立てたホストでは、Microsoft が配布する .NET SDK と操作プログラムも更新する。操作プログラムを組み立てる際に、NuGet から Microsoft の部品と Concentus を取得する。[配信の部品](../docs/computer_use.md#配信の部品)は GitHub から取得し、そろわなくても、ほかの更新は続ける。常駐・管理コマンド・会話では専用の道具を PATH で優先し、[PowerShell](../docs/architecture.md#powershell-と終了コード) と Node.js は絶対パスで呼ぶ。本人の PATH や道具は変えない。
 3. [AI 用の GitHub 設定](#github)を整え、仮想環境の Python で常駐するよう登録する。初回と起動失敗後は起動を試みる。稼働中なら再起動せず、`stop` で止めてあれば停止したままにする。
 
 再実行すると中身も照合し、不足・破損・版の違いがあるものだけを入れ直す。変更がなければ「登録は最新です。何も変えていません」と表示する。
@@ -80,8 +80,8 @@ icacls C:\AI
 | `reload`・`restart` | [設定やコードを読み直す、または再起動を予約する](../docs/operations.md#ランタイムの更新) |
 | `install` | [登録と起動](#登録と起動)を行う。更新後は表示に従って再起動、または停止してから起動する |
 | `uninstall` | 実行中のコマンドがなければ停止し、登録を解除する。[画面](#画面)も止めて登録を消す。コード・設定・実行環境・データ・認証情報は残る |
-| [`chrome`](../runtime/prompts/chrome.md) | macOS と Windows で接続プログラムの登録・解除、拡張の画面のビルド、Chrome の接続診断を行う |
-| [`computer_use build`](../docs/operations.md#computer_use) | Windows で操作プログラムを組み立てる。会話からも実行できる。常駐の登録は変えず、次にランタイムを再起動したときに反映する |
+| [`chrome`](../docs/chrome.md) | macOS と Windows で接続プログラムの登録・解除、拡張の画面のビルド、Chrome の接続診断を行う |
+| [`computer_use build`](../docs/computer_use.md#導入と設定) | Windows で操作プログラムを組み立てる。会話からも実行できる。常駐の登録は変えず、次にランタイムを再起動したときに反映する |
 | [`web`](#画面) | macOS と Windows で localhost の画面を起動・停止・更新し、状態と URL を表示する |
 | [`cui`](../runtime/cui/readme.md) | 端末で表の統括と話す |
 | [`link`](../docs/peers.md#link-のコマンド) | 接続の確認、停止・再開、鍵の登録・交換を行う |

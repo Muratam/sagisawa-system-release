@@ -26,7 +26,7 @@ def _name(operation: str) -> str:
     return WINDOWS.get(operation, "windows")
 
 
-def _who(driver: Driver) -> str:
+def who(driver: Driver) -> str:
     """本人の画面に出す、依頼元の会話。
 
     別のホストの会話の題名は、相手が決めた文なので、画面の説明やホストの名前と紛れないように、短い 1 行にして括弧に入れる。
@@ -37,8 +37,8 @@ def _who(driver: Driver) -> str:
     return f"{driver.host}:{driver.conversation}" + (f"「{title[:_TITLE]}{'…' * (len(title) > _TITLE)}」" if title else "")
 
 
-def drive(control: Control, chat: History, operation: str, body: dict[str, object], send: Callable[[], Answer], *, host: str = "") -> Waiting:
-    """手元の会話からの操作。結果が届いたかを残し、画像を保存するのは、窓がどのホストにあっても、会話のあるここで行う。send は、応答を待つ処理。"""
+def drive(control: Control, chat: History, operation: str, body: dict[str, object], send: Callable[[str], Answer], *, host: str = "") -> Waiting:
+    """手元の会話からの操作。結果が届いたかを残し、画像を保存するのは、窓がどのホストにあっても、会話のあるここで行う。send は、本人に尋ねるときの番号を渡し、応答を待つ処理。"""
     name, doubts = _name(operation), control.computer_use.doubts
     room = control.conversations.places.room(chat.role, chat.number)
     mark = ""
@@ -50,8 +50,10 @@ def drive(control: Control, chat: History, operation: str, body: dict[str, objec
             code, result = refused.code, refused.body
         else:
             mark = begun
-            code, result = send()
-        chrome._keep(result, room / "computer_use")  # batch は、止まっても済んだ分の画像を返す。保存に失敗すれば、結果は届かない。
+            with control.requests.asking(chat) as request:
+                code, result = send(request)
+                result = control.requests.note(chat, "computer_use", host, name, result)
+        chrome.keep(result, room / "computer_use")  # batch は、止まっても済んだ分の画像を返す。保存に失敗すれば、結果は届かない。
         if result.get("state") != "unknown":
             doubts.settle(chat.id, mark)
         return code, encode(result)
@@ -91,9 +93,9 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
     driver = chrome.identify(control, sender) if isinstance(sender, History) else sender
     assert isinstance(driver, Driver)
 
-    def ask() -> Answer:
+    def ask(request: str) -> Answer:
         try:
-            return 200, control.computer_use.ask(Owner(driver.host, driver.conversation, driver.link), _who(driver), _name(operation), body)
+            return 200, control.computer_use.ask(Owner(driver.host, driver.conversation, driver.link), who(driver), _name(operation), body, request)
         except Refused as error:
             return error.code, error.body
 
@@ -101,7 +103,7 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
         return drive(control, sender, operation, body, ask)
 
     def answer() -> tuple[int, bytes]:
-        code, result = ask()
+        code, result = ask(driver.request)
         return code, encode(result)
 
     return Waiting(answer)  # 画像は応答に入れたまま返し、会話のあるホストが保存する。

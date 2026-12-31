@@ -5,6 +5,7 @@ import socket
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
 from socket import gethostname
@@ -106,7 +107,9 @@ class Control:
         from .computer_use import ComputerUse
         from .peers.desk import Desk
         from .quotas import Quotas
+        from .requests import Requests
         from .sources import Fixed, resident
+        from .streaming import Streaming
         from .user import User
 
         self.instance = uuid4().hex
@@ -116,11 +119,15 @@ class Control:
         self.conversations.commands = Commands(config)
         self.quotas = Quotas()
         self.user = User(config.place if config else None)
-        self.peers = Desk(mcp.conversations, config.link if config else None, config.link_failure if config else "")
         name = config.link.name if config and config.link else gethostname().partition(".")[0]
-        self.chrome = Chrome(name, jobs.events, lambda grouped: listing(self, grouped))
+        self.name = name  # このホストの名前
+        self.requests = Requests(jobs.events, mcp.conversations, name)
+        self.peers = Desk(mcp.conversations, self.requests, config.link if config else None, config.link_failure if config else "")
+        self.chrome = Chrome(name, jobs.events, lambda grouped: listing(self, grouped), partial(self.requests.report, "chrome"))
         accepted = frozenset(peer.name for peer in config.link.peers.values() if peer.computer_use) if config and config.link else frozenset[str]()
-        self.computer_use = ComputerUse(name, jobs.events, accepted, lambda peer, target, due: self.peers.read(peer, target, "", None, due))
+        self.computer_use = ComputerUse(name, jobs.events, accepted, lambda peer, target, due: self.peers.read(peer, target, "", None, due),
+                                        partial(self.requests.report, "computer_use"))
+        self.streaming = Streaming(name, self.chrome, self.computer_use, self.requests, self.peers.streaming)
         self._mcp = mcp
         self._config = config
         self._code = Fixed(*resident())
@@ -268,8 +275,8 @@ def _serve(server: socket.socket, api: "Server", control: Control, signals: _Sig
     from .operations import wake, watch
 
     if not signals.received:
+        control.conversations.partners.launch(control._config)  # 統括への起動の通知に、動いていない会話として載せないように、先に始める。
         control.conversations.launch()
-        control.conversations.partners.launch(control._config)
         if control.place:
             control.computer_use.start(control.place.computer_use, control.conversations.commands.computer_use_assigned, control.conversations.links)
     checked, told = monotonic(), dict[int, int]()
@@ -289,6 +296,7 @@ def _serve(server: socket.socket, api: "Server", control: Control, signals: _Sig
                 watch(control.conversations, told)
                 control.conversations.partners.step()
                 control.peers.step()
+                control.requests.step()
             if monotonic() - checked >= 10 and not control.restarting:
                 wake(control.conversations)
                 if control.conversations.start_failure:  # 使える AI がなかった。入れるかログインすれば始まる。
@@ -435,8 +443,9 @@ def run(config: Config, *, inherited: str = "", ready: Callable[["MCP"], None] |
                 control = Control(jobs, mcp, config)
                 with (listen(config.place.api, control) as api,
                       closing(mcp.conversations.catalog), closing(control.quotas), closing(control.peers),
-                      closing(control.chrome), closing(control.computer_use)):
+                      closing(control.chrome), closing(control.computer_use), closing(control.streaming)):
                     control.user.start()
+                    control.streaming.start()
                     control.peers.start()
                     control.chrome.start(config.place.chrome)
                     if ready is not None:

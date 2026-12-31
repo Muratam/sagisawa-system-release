@@ -7,7 +7,7 @@ using Windows.Win32.UI.Input.KeyboardAndMouse;
 namespace ComputerUse;
 
 /// <summary>
-/// 裏の画面の中の操作役。窓口（Back.cs）に頼まれて、窓を調べ、アプリを起動し、作業プロセス（Work.cs）を動かす。許可と担当は、窓口が確かめている。
+/// 裏の画面の中の操作役。窓口（Back.cs）に頼まれて、窓を調べ、アプリを起動し、作業プロセス（Work.cs）と配信の裏の取得役（Feeder.cs）を動かす。許可と担当は、窓口が確かめている。
 /// 窓口との接続が切れるか、窓口が固まったら、押したままのボタンとキーを離して終わる。起動したアプリは残る。
 /// </summary>
 static class Hand
@@ -35,6 +35,7 @@ static class Hand
             "beat" => Interlocked.Read(ref since) is var began && began != 0 && Environment.TickCount64 - began > Stuck,
             "look" => sights.Look(),
             "start" => Start(given.GetProperty("path").GetString()!),
+            "feed" => Feed(given.GetProperty("pipe").GetString()!),
             "ask" => Ask(worker ?? throw new Refused("stopped"), given),
             _ => throw new Refused("unknown"),
         };
@@ -140,6 +141,13 @@ static class Hand
     {
         if (workers.TryRemove(worker, out var found))
             found.Dispose();
+    }
+
+    /// <summary>配信の裏の取得役（Feeder.cs）を起動する。合成役とは、自分でつながる。</summary>
+    static object? Feed(string pipe)
+    {
+        using var started = Job.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["stream", "back", pipe]))!);
+        return null;
     }
 
     static object? Start(string path)

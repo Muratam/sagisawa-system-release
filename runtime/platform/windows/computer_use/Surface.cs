@@ -22,6 +22,16 @@ static class Surface
         return Rectangle.FromLTRB(found.left, found.top, found.right, found.bottom);
     }
 
+    /// <summary>窓のあるディスプレイの、タスクバーも含む全体の範囲。原点は Frame と同じ。なければ null。</summary>
+    public static unsafe Display? Display(HWND window)
+    {
+        var found = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+        if (!PInvoke.GetMonitorInfo(PInvoke.MonitorFromWindow(window, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL), ref found))
+            return null;
+        var area = found.rcMonitor;
+        return new(area.left, area.top, area.right - area.left, area.bottom - area.top);
+    }
+
     /// <summary>窓のある画面の表示倍率（1.25 など）。</summary>
     public static double Scale(HWND window) =>
         PInvoke.GetDpiForMonitor(PInvoke.MonitorFromWindow(window, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST), MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, out var dpi, out _).Succeeded
@@ -48,10 +58,13 @@ static class Surface
     {
         if (Hidden(window) is { } reason)
             throw new Refused(reason);
-        if (PInvoke.GetWindowDisplayAffinity(window, out var affinity) && affinity != 0)
+        if (Guarded(window))
             throw new Refused("protected");
         Alive(window);
     }
+
+    /// <summary>アプリが撮影を禁じた窓か。</summary>
+    public static bool Guarded(HWND window) => PInvoke.GetWindowDisplayAffinity(window, out var affinity) && affinity != 0;
 
     /// <summary>相手が固まっていれば断る。何もしないメッセージを送り、返事を短く待つ。</summary>
     public static unsafe void Alive(HWND window)

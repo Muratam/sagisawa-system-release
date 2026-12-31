@@ -16,3 +16,5 @@ export function parts<T extends ReactNode>(name: Name, values: readonly T[]): (s
 
 /** 拡張が決める名前の文言。まだない名前なら空。 */
 export const lookup = (name: string) => (Object.hasOwn(messages, name) ? text(name as Name) : "");
+
+export const clock = (time: number | string) => new Date(time).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });

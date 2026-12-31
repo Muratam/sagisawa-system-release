@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Level } from "../../runtime/chrome/extension/consent.js";
 import { assign, lacking, permit, welcome } from "../../runtime/chrome/extension/permits.js";
 import { Button } from "../shared/components/Button.tsx";
 import { Select } from "../shared/components/Select.tsx";
-import { useStorage } from "./hooks.ts";
+import { usePermissions, useStorage } from "./hooks.ts";
 import { text } from "./text.ts";
 import s from "./popup.module.css";
 
@@ -25,11 +25,7 @@ export function Sites() {
   const [found, setFound] = useState<Awaited<ReturnType<typeof look>> | null>(null);
   const [read] = useState(() => async () => setFound(await look()));
   useStorage("sites newcomer", read);
-  useEffect(() => {
-    const { onAdded, onRemoved } = chrome.permissions;
-    for (const event of [onAdded, onRemoved]) event.addListener(read);
-    return () => [onAdded, onRemoved].forEach((event) => event.removeListener(read));
-  }, [read]);
+  usePermissions(read);
   if (!found) return null;
   return (
     <>

@@ -47,6 +47,7 @@ class Driver(Guest):
     link: str
     title: str
     act: int = 0  # 別のホストの会話の、履歴の番号
+    request: str = ""  # 別のホストの会話の、本人に尋ねるときの番号。空なら、答えを届けられない版
 
     def valid(self) -> bool:
         return super().valid() and re.fullmatch("[0-9a-f]{32}", self.link) is not None

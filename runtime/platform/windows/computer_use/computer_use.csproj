@@ -1,42 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- computer_use の操作プログラム。sagisysctl computer_use build が、env/ の SDK で組み立てる。 -->
   <PropertyGroup>
-    <!-- 撮影に使う Windows SDK の参照（Microsoft.Windows.SDK.NET.Ref）の版。ロックファイルの対象外なので、ハッシュは下の CheckWindowsSdk で確かめる。 -->
-    <WindowsSdkPackageVersion>10.0.26100.57</WindowsSdkPackageVersion>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.22621.0</SupportedOSPlatformVersion>
     <OutputType>WinExe</OutputType>
     <AssemblyName>computer_use</AssemblyName>
     <RootNamespace>ComputerUse</RootNamespace>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- 組み立てに使った env/dotnet/ の版で動かす。環境変数に頼ると、裏の画面で起動したアプリにも伝わる。dotnet publish のときだけ効く。 -->
     <AppHostDotNetSearch>AppRelative</AppHostDotNetSearch>
     <AppHostRelativeDotNet>../../dotnet/$(NETCoreSdkVersion)</AppHostRelativeDotNet>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
-    <!-- 同じソースからは、場所やコミットが違っても同じものを作る。 -->
-    <DebugType>none</DebugType>
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <!-- 本人の NuGet の設定を読まない。PackageReference の部品とその依存の版とハッシュは、packages.lock.json で固定する。 -->
-    <RestoreConfigFile>$(MSBuildProjectDirectory)/NuGet.config</RestoreConfigFile>
-    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <RestoreLockedMode Condition="Exists('$(MSBuildProjectDirectory)/packages.lock.json')">true</RestoreLockedMode>
   </PropertyGroup>
   <ItemGroup>
-    <!-- NativeMethods.txt に書いた Windows の API の宣言を、組み立てのときに作る。 -->
-    <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.382" PrivateAssets="all" />
+    <ProjectReference Include="media/media.csproj" />
+    <Compile Remove="media/**" />
   </ItemGroup>
   <ItemGroup>
     <!-- トレイの絵は、Chrome の拡張のものを取り込む。版の計算（runtime/computer_use/program.py）にも入れてある。 -->
     <EmbeddedResource Include="../../../chrome/extension/icon*.png" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
-  <Target Name="CheckWindowsSdk" BeforeTargets="CoreCompile">
-    <!-- ハッシュは、nuget.org が示す .nupkg の packageHash。版を上げるときに一緒に替える。 -->
-    <VerifyFileHash File="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.windows.sdk.net.ref/$(WindowsSdkPackageVersion)/microsoft.windows.sdk.net.ref.$(WindowsSdkPackageVersion).nupkg"
-                    Algorithm="SHA512" HashEncoding="base64" Hash="BG2X8tqoPJu7Lde8hlg/3bF9QwOW3VsxI7MGPEQM5+i4YG0WgNeesIeia2VTRkVEnoC9SdxpFGJtdGQHHIBwcA==" />
-  </Target>
 </Project>

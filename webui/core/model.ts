@@ -1,5 +1,5 @@
 /** 鷺沢システムの判定（DOM と通信に触らない） */
-import type { Call, Capability, Catalog, Choice, Choices, FileInfo, Job, JobDetail, JobState, Message, Output, Partner, Progress, Provider, Settings, Status, Step, Supervisor, SystemError, Task } from "./api.ts";
+import type { Call, Capability, Catalog, Choice, Choices, FileInfo, Job, JobDetail, JobState, Message, Output, Partner, Permission, PermissionRequest, Progress, Provider, Settings, Status, Step, Supervisor, SystemError, Task } from "./api.ts";
 import { contextPct, hhmm, type ContextUse } from "./format.ts";
 import type { Place } from "./place.ts";
 import { fromBase64 } from "./files.ts";
@@ -235,6 +235,14 @@ const LOST = "返答を受け取れなかった";
 const FAILS: Readonly<Record<string, string>> = { interrupted: "返答を中断した", wake: "会話の復帰に失敗" };
 const failOf = (why: string): string => FAILS[why] ?? LOST;
 
+const FEATURES: Readonly<Record<string, string>> = { chrome: "Chrome", computer_use: "アプリ操作" };
+export const featureName = (x: Pick<Permission, "feature">): string => FEATURES[x.feature] ?? x.feature;
+const NEEDS: Readonly<Record<string, string>> = { read: "読み取り", operate: "操作", act: "重要操作", upload: "ファイルのアップロード", stream: "タブの映像と音声の配信", tabs: "全タブ一覧の読み取り", history: "閲覧履歴の読み取り" };
+/** 必要な許可（「重要操作（送信ボタンを押す）」など） */
+export const needsWord = ({ needs, action }: Pick<Permission, "needs" | "action">): string => (NEEDS[needs] ?? needs) + (action ? `（${action}）` : "");
+/** 操作先のホストと、サイトかアプリ */
+export const permissionPlace = ({ host, target }: Pick<Permission, "host" | "target">): string => `${host} ／ ${target}`;
+
 /** 通知の行に出す題を metadata だけから作る。kind がないか未知の値なら "" を返し、行には「通知」とだけ出す */
 export function noticeTitle({ metadata: d }: Pick<Message, "metadata">, calls: readonly Pick<Call, "id" | "number" | "role">[]): string {
   const who = (id: string) => {
@@ -256,6 +264,8 @@ export function noticeTitle({ metadata: d }: Pick<Message, "metadata">, calls: r
       return `${d.task} を${d.action === "start" ? "開始" : "再開"}できます`;
     case "boot":
       return "起動";
+    case "permission":
+      return `${d.result === "allowed" ? "許可" : "拒否"}｜${featureName(d)}・${needsWord(d)}｜${permissionPlace(d)}`;
     case "unrevived":
       return `${d.conversation ? `${who(d.conversation)} の` : ""}起動後の続き${d.reason ? `: ${failOf(d.reason)}` : ""}`;
     case "brief":
@@ -278,7 +288,7 @@ export function noticeFailed({ metadata: d }: Pick<Message, "metadata">): boolea
 /** 題だけで中身が分かる通知か。見出しの行に本文の 1 行目を出さない */
 export function noticePlain(m: Pick<Message, "metadata">): boolean {
   const kind = m.metadata?.kind;
-  return noticeFailed(m) || (!!kind && ["job", "long_job", "available", "boot", "handover"].includes(kind));
+  return noticeFailed(m) || (!!kind && ["job", "long_job", "available", "boot", "permission", "handover"].includes(kind));
 }
 /** 統括からの発言に、本人の確認や操作を求める印が付いているか */
 export const asksUser = ({ metadata: d }: Pick<Message, "metadata">): boolean => !!d && d.kind === undefined && !!d.needs_user;
@@ -457,12 +467,12 @@ export const shortName = (c: Pick<Call, "id" | "number" | "role">): string => (i
 /** 会話のパートナー。設定から外れていれば undefined */
 export const partnerOf = (c: Pick<Call, "role" | "number">, status: Status | null): Partner | undefined => (isPartner(c) ? status?.partners?.find((p) => p.id === c.number) : undefined);
 /** パートナーの様子。word は、いつもどおり使える間は "" */
-export function partnerState(p: Partner, c: Call | undefined): { word: string; lamp: Lamp } {
+export function partnerState(p: Partner, c: Call | undefined, status: Status | null): { word: string; lamp: Lamp } {
   if (p.starting) return { word: "準備中", lamp: "run" };
   if (c?.activity === "waking") return { word: "接続中", lamp: "run" };
   if (p.failure) return { word: "つながらない", lamp: "bad" };
   if (!c) return { word: "準備中", lamp: null };
-  return { word: c.running ? "" : "停止中", lamp: talkLamp(c, callState(c).lamp) };
+  return { word: c.running ? "" : "停止中", lamp: talkLamp(c, status, callState(c).lamp) };
 }
 
 /** アーカイブと解除ができるチャット（名無しも）か。writable は終了した会話ではいつも偽で、内部の会話かは分からないので、稼働中だけ見る（終了した内部の会話はランタイムが断る） */
@@ -557,10 +567,12 @@ export function callState(c: Call, jobs = 0): { word: string; lamp: Lamp } {
   return jobs ? { word: `待機中: 裏の作業 ${jobs}`, lamp: "hold" } : { word: "待機中", lamp: null };
 }
 
-/** 本人の確認や操作を待っているチャットかパートナーか。ランタイムの値だけで決め、開いた・読んだでは変えない */
-export const awaitsUser = (c: Call): boolean => (isTalk(c) || isPartner(c)) && !!c.needs_user;
+/** 本人の返事を待っているチャットかパートナーか */
+const awaitsReply = (c: Call): boolean => (isTalk(c) || isPartner(c)) && !!c.needs_user;
+/** 本人の返事か、操作の許可を待っている会話か。ランタイムの値だけで決め、開いた・読んだでは変えない */
+export const awaitsUser = (c: Call, status: Status | null): boolean => awaitsReply(c) || !!status?.requests?.some((x) => x.conversation === c.id);
 /** 一覧と履歴の行のランプ: 失敗、本人の対応待ち、作業中の順に優先する */
-export const talkLamp = (c: Call, lamp: Lamp): Lamp => (lamp !== "bad" && awaitsUser(c) ? "ask" : lamp);
+export const talkLamp = (c: Call, status: Status | null, lamp: Lamp): Lamp => (lamp !== "bad" && awaitsUser(c, status) ? "ask" : lamp);
 
 /** 知らせる異常。key は同じ異常を二度知らせないための番号だけの印、text はつまみに出す短い文（会話や報告の本文は入れない）、kind と id は何の異常か（front と handover は表の統括、call は会話、task はタスクの番号） */
 export type Alert = { key: string; text: string; kind: "front" | "handover" | "call" | "task"; id: string };
@@ -581,31 +593,32 @@ export function alertsOf({ status, calls, tasks }: Pick<Shown, "status" | "calls
 /** タブの外（タブの印・題名）で知らせてよい異常。最後の読み込みに失敗している・403 で隠している・まだ読めていないときは、今のことか分からないので null */
 export const knownAlerts = (s: Pick<Shown, "status" | "calls" | "tasks" | "error" | "hidden">): Alert[] | null => (s.error || s.hidden || !s.status ? null : alertsOf(s));
 /**
- * 本人の対応待ち（「確認が要るもの」）: 本人宛ての質問があるタスクと、本人を待っているチャットと今のパートナー。どれも新しい順。
+ * 本人の対応待ち（「確認が要るもの」）: 本人宛ての質問があるタスクと、本人の返事を待っているチャットと今のパートナー、操作の許可待ち。どれも新しい順。返事と許可の両方を待つ会話は、両方に入る。
  * 件数・一覧・つまみ・タブの印・題名は、全部これで決める。切れているホストのものは前回の内容のまま残す（まだ読めていなければ空なので、status が null なら「無い」とは言わない）
  */
-export type Turns = { tasks: readonly Task[]; calls: readonly Call[]; count: number };
+export type Turns = { tasks: readonly Task[]; calls: readonly Call[]; requests: readonly PermissionRequest[]; count: number };
 export function turnsOf({ status, calls: all, tasks: list }: Pick<Shown, "status" | "calls" | "tasks">): Turns {
   const tasks = list.filter((t) => questionTarget(t) === "user").reverse();
   // パートナーの前の会話は、履歴を開くと一覧に入る
-  const calls = all.filter((c) => awaitsUser(c) && !c.archived && (!isPartner(c) || partnerOf(c, status)?.conversation === c.id)).reverse();
-  return { tasks, calls, count: tasks.length + calls.length };
+  const calls = all.filter((c) => awaitsReply(c) && !c.archived && (!isPartner(c) || partnerOf(c, status)?.conversation === c.id)).reverse();
+  const requests = [...(status?.requests ?? [])].reverse();
+  return { tasks, calls, requests, count: tasks.length + calls.length + requests.length };
 }
 /** 知らせの印。bad は異常（赤）、ask は本人の対応待ち（黄色） */
 export type Mark = "bad" | "ask" | null;
 /**
  * タブ（tab。alertchange）と、つまみ（work・ask）の印。どれも、異常を本人の対応待ち（turnsOf）より優先する。
- * work の本人の対応待ちはタスク、ask はチャットとパートナーの分。ask の異常は、つながらない・返答の失敗のパートナーで、チャットの失敗は出さない。切れているホストのパートナーの分は、今のことか分からないので出さない
+ * work の本人の対応待ちはタスク、ask はチャットとパートナーの分（操作の許可を待つのも、この 2 つだけ）。ask の異常は、つながらない・返答の失敗のパートナーで、チャットの失敗は出さない。切れているホストのパートナーの分は、今のことか分からないので出さない
  */
 export function marksOf(systems: readonly { state: Parameters<typeof knownAlerts>[0] }[]): { tab: Mark; work: Mark; ask: Mark } {
   const states = systems.map((x) => x.state);
   const turns = states.map(turnsOf);
   const mark = (bad: boolean, ask: boolean): Mark => (bad ? "bad" : ask ? "ask" : null);
-  const broken = states.some((x) => !x.error && (x.status?.partners_failure || x.status?.partners?.some((p) => partnerState(p, x.calls.find((c) => c.id === p.conversation)).lamp === "bad")));
+  const broken = states.some((x) => !x.error && (x.status?.partners_failure || x.status?.partners?.some((p) => partnerState(p, x.calls.find((c) => c.id === p.conversation), x.status).lamp === "bad")));
   return {
     tab: mark(states.some((x) => knownAlerts(x)?.length), turns.some((x) => x.count)),
     work: mark(states.some((x) => alertsOf(x).length), turns.some((x) => x.tasks.length)),
-    ask: mark(broken, turns.some((x) => x.calls.length)),
+    ask: mark(broken, turns.some((x) => x.calls.length || x.requests.length)),
   };
 }
 
@@ -616,8 +629,8 @@ export function marksOf(systems: readonly { state: Parameters<typeof knownAlerts
 export function alertMark(s: Parameters<typeof knownAlerts>[0]): string | null {
   const alerts = knownAlerts(s);
   if (!alerts) return null;
-  const { tasks, calls } = turnsOf(s);
-  return [...alerts.map((a) => `${s.status?.instance ?? ""}/${a.key}`), ...tasks.map((t) => `turn:${t.number}`), ...calls.map((c) => `turn:${callKey(c)}`)].join(" ");
+  const { tasks, calls, requests } = turnsOf(s);
+  return [...alerts.map((a) => `${s.status?.instance ?? ""}/${a.key}`), ...tasks.map((t) => `turn:${t.number}`), ...calls.map((c) => `turn:${callKey(c)}`), ...requests.map((x) => `turn:${x.id}`)].join(" ");
 }
 /** 前に確かめたときに無かったものがあるか。初めて読んだとき（prev が null）は、前からあるものなので偽 */
 export const hasNewAlert = (prev: string | null, now: string): boolean => prev !== null && now.split(" ").some((k) => !!k && !prev.split(" ").includes(k));

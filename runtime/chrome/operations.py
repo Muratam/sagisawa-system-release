@@ -1,6 +1,9 @@
-"""ページの操作と、その引数。API の定義（runtime/api/spec.py）も、受け取った引数の確認も、ここから作る。実際の動きは extension/pages.js にある。"""
+"""ページの操作と一覧の取得と、その引数。API の定義（runtime/api/spec.py）も、受け取った引数の確認も、ここから作る。実際の動きは extension/pages.js にある。"""
+import re
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
+from urllib.parse import unquote_to_bytes
 
 from runtime.arguments import Fields, check_fields, check_steps, schema_of, steps_of
 
@@ -46,8 +49,8 @@ _LOGS: Fields = {
 }
 
 
-# 操作ごとの、必須の引数と省略できる引数
-OPERATIONS = dict[str, tuple[Fields, Fields]]({
+# API の経路での分類ごとの、操作と、その必須の引数と省略できる引数。拡張に送る名前・batch の action・履歴には、分類を付けない。
+_CATEGORIES = dict[str, dict[str, tuple[Fields, Fields]]]({"page": {
     "navigate": ({"url": _TEXT}, _TIME),
     "back": ({}, _TIME),
     "forward": ({}, _TIME),
@@ -59,6 +62,11 @@ OPERATIONS = dict[str, tuple[Fields, Fields]]({
     "extract": ({"selector": {**_TEXT, "description": "各行に一致する CSS セレクター"},
                  "fields": {"type": "object", "additionalProperties": {"type": "string"},
                             "description": "項目名をキーに、行内の CSS セレクターを指定する。空なら行自体。末尾に @href・@src・@alt・@title・@datetime・@aria-label を付けると属性値を返す（例 a@href）"}}, {**_FRAME, **_range(500, "行の数")}),
+    "wait": ({}, {**_WITHIN, **_TIME, "until": {"enum": ["visible", "hidden", "enabled", "url", "load", "still", "allowed"],
+                                              "description": "省略時は visible。visible・hidden・enabled には要素を指定する。still は読み込み後に DOM が 0.5 秒変わらない状態、allowed は本人の回答と必要な Chrome の権限を待つ"},
+                  "url": {**_TEXT, "description": "until が url のとき、移動先の URL に含まれる文字列（url か from が必要）"},
+                  "from": {**_TEXT, "description": "until が url のとき、この URL から変わるのを待つ"}}),
+}, "devtools": {
     "console": ({}, {**_LOGS, "level": {"enum": ["debug", "log", "info", "warning", "error"], "description": "指定したレベルのログだけを返す。console.error の出力は error で読む"}}),
     "errors": ({}, {**_LOGS, "kind": {"enum": ["exception", "load", "security", "other"],
                                       "description": "エラーの種類で絞る。exception は未処理の JavaScript 例外、load は読み込みの失敗、security は CSP などによる遮断、other はその他"}}),
@@ -71,6 +79,7 @@ OPERATIONS = dict[str, tuple[Fields, Fields]]({
                       "mobile": {**_FLAG, "description": "true ならスマートフォンと同様にページの viewport 設定を反映し、タッチ端末として扱う。User-Agent は変わらない"},
                       "reset": {**_FLAG, "description": "true で元の表示に戻す。変更中は Chrome の全ウインドウに帯が出るので、変更から解除までを 1 回の batch にまとめる。未許可のサイトへの移動後は 403 でも解除される"}}),
     "performance": ({}, {"reload": {"enum": ["cached", "fresh"], "description": "背面のタブで描画時間を測るには、fresh（キャッシュを使わない）か cached（キャッシュを使う）で読み込み直す。測定中は帯が出る。省略時は帯を出さず、今のページの記録を読むだけ"}}),
+}, "input": {
     "click": ({}, {**_WITHIN, **_POINT, **_TIME, **_REAL}),
     "double_click": ({}, {**_WITHIN, **_POINT, **_TIME, **_REAL}),
     "right_click": ({}, {**_WITHIN, **_POINT, **_TIME}),
@@ -86,18 +95,20 @@ OPERATIONS = dict[str, tuple[Fields, Fields]]({
                     "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "回答するダイアログの id。accept を指定するときは必須"},
                     "text": {"type": "string", "description": "prompt で accept が真のときに入力する文。省略すると初期値を使う。ジョブに記録されるので秘密は渡さない"}}),
     "scroll": ({}, {**_WITHIN, "to": {"enum": ["down", "up", "top", "bottom"]}}),
-    "wait": ({}, {**_WITHIN, **_TIME, "until": {"enum": ["visible", "hidden", "enabled", "url", "load", "still", "allowed"],
-                                              "description": "省略時は visible。visible・hidden・enabled には要素を指定する。still は読み込み後に DOM が 0.5 秒変わらない状態、allowed は本人の回答と必要な Chrome の権限を待つ"},
-                  "url": {**_TEXT, "description": "until が url のとき、移動先の URL に含まれる文字列（url か from が必要）"},
-                  "from": {**_TEXT, "description": "until が url のとき、この URL から変わるのを待つ"}}),
+}, "capture": {
     "screenshot": ({}, {**TARGET, "full": {**_FLAG, "description": "ページ全体"},
                         "offset": {"type": "integer", "minimum": 0, "description": "撮影開始位置（上端からの px 数）。続きは前の応答の next を指定する"}}),
     "pdf": ({}, {}),
+}, "files": {
     "upload": ({"path": {"anyOf": [_TEXT, {"type": "array", "items": _TEXT, "maxItems": 10}],
                          "description": "この会話の作業場所にあるファイルのパス。相対パスの基準は作業場所。複数なら配列で指定する。最大 10 件、合計 50 MiB まで。毎回、拡張機能で本人の確認が必要"}},
                {**_WITHIN, **_TIME}),
     "download": ({}, {**_WITHIN, **_TIME, "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "初回はクリックする要素を指定する。続きを待つときは要素の代わりに前の応答の id を指定し、押し直さない"}}),
-})
+}})
+OPERATIONS = {name: given for operations in _CATEGORIES.values() for name, given in operations.items()}
+# 操作ごとの、/chrome/ の後の経路
+PATHS = {**{name: f"{category}/{name}" for category, operations in _CATEGORIES.items() for name in operations},
+         "handover": "tabs/handover", "batch": "actions/batch"}
 # タブを渡す操作。1 つのタブではなく、いくつかをまとめて扱うので、batch では使えない。
 _HANDOVER: Fields = {
     "tabs": {"type": "array", "items": _TAB["tab"], "minItems": 1, "maxItems": 100, "description": "この会話で使えるタブの番号。使えない番号が 1 つでもあれば、どのタブも渡さない"},
@@ -106,6 +117,60 @@ _HANDOVER: Fields = {
 # ファイルの中身を運ぶ操作と、そのために api/chrome.py が拡張に送る手順。batch では使えない。
 CARRIED = {"upload": ("attach", "piece"), "download": ("download", "take", "leave")}
 _STEPPED = [name for name in OPERATIONS if name not in CARRIED]
+
+
+_CURSOR: Fields = {"cursor": {"type": "string", "pattern": "^[0-9]{1,9}-[0-9]{1,15}$", "description": "続きは、前の応答の next を同じ条件に加えて指定する"}}
+
+
+def _page(unit: str) -> Fields:
+    return {"limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100, "description": f"一度に返す{unit}の最大件数"}, **_CURSOR}
+
+
+_WHEN = "ISO 8601 の日時か日付。日付だけならその日の 0 時、時差を省くと操作先のホストの時刻"
+# GET で読む操作と、その必須のクエリと省略できるクエリ
+QUERIES = dict[str, tuple[Fields, Fields]]({
+    "tabs": ({}, {"scope": {"enum": ["owned", "all"], "default": "owned", "description": "owned はこの会話の担当タブ。all は接続中のプロファイルの通常ウインドウにある全タブ（シークレットを除く）。all には本人の許可が必要"}}),
+    "browsing": ({}, {"query": {**_TEXT, "description": "伏せ字にした題名と URL から、空白で区切った語をすべて含むページを探す。大文字と小文字は区別せず、URL は % 符号化を解いた形でも探す"},
+                      "domain": {"type": "string", "pattern": r"^[^\s/:?#@]+$", "description": "ドメイン。サブドメインを含む（例 example.com）"},
+                      "since": {**_TEXT, "description": f"この時刻以降に訪問したページ。{_WHEN}"},
+                      "until": {**_TEXT, "description": f"この時刻より前に訪問したページ。{_WHEN}"}, **_page("ページ")}),
+    "visits": ({"id": {"type": "string", "pattern": "^[0-9]{1,19}$", "description": "GET /chrome/history が返す pages の各項目の id。URL は指定できない"}}, _page("訪問")),
+})
+# 本人が拡張の画面で許可を選ぶ操作と、その許可の単位（tabs は scope が all のとき）
+LOOKUPS = {"tabs": "tabs", "browsing": "history", "visits": "history"}
+
+
+def _moment(name: str, text: str) -> int:
+    """UNIX 時刻（ミリ秒）"""
+    try:
+        return int(datetime.fromisoformat(text).timestamp() * 1000)
+    except (ValueError, OverflowError, OSError):
+        raise ValueError(f"{name} は 2027-01-31 や 2027-01-31T09:00+09:00 のように指定してください") from None
+
+
+def parse_query(operation: str, query: str) -> dict[str, object]:
+    """QUERIES の操作のクエリを、拡張に渡す引数にする。違えば、どこが違うかを ValueError で伝える。
+
+    HTTP の要求の行は 1 バイトを 1 文字にして届くので、元のバイトに戻してから UTF-8 として読む。+ は空白にしない。
+    """
+    required, optional = QUERIES[operation]
+    known = {**required, **optional}
+    found = dict[str, Any]({name: rule["default"] for name, rule in known.items() if "default" in rule})
+    given = [part.partition("=")[::2] for part in query.split("&")] if query else []
+    for name, value in given:
+        text = unquote_to_bytes(value.encode("latin-1")).decode()
+        found[name] = int(text) if known.get(name, {}).get("type") == "integer" and re.fullmatch("[0-9]{1,9}", text) else text
+    if len(given) > len({name for name, _ in given}):
+        raise ValueError("同じ項目を 2 回指定しています")
+    check_fields(found, required, optional, "")
+    for name, value in found.items():
+        if isinstance(value, str) and not re.search(known[name].get("pattern", ""), value):
+            raise ValueError(f"{name} の値を確認してください")
+        if name in ("since", "until"):
+            found[name] = _moment(name, value)
+    if operation == "tabs" and found["scope"] == "owned":
+        del found["scope"]  # 前からある操作のまま送り、scope を知らない拡張でも使えるようにする。
+    return found
 
 
 def fields(operation: str) -> tuple[Fields, Fields]:

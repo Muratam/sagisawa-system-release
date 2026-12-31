@@ -24,16 +24,25 @@ export function useStorage(names: string, run: () => void): void {
   }, [names, run]);
 }
 
+/** Chrome の権限が増えるか減るたびに run を呼ぶ。run は変わらないものを渡す。 */
+export function usePermissions(run: () => void): void {
+  useEffect(() => {
+    const { onAdded, onRemoved } = chrome.permissions;
+    for (const event of [onAdded, onRemoved]) event.addListener(run);
+    return () => [onAdded, onRemoved].forEach((event) => event.removeListener(run));
+  }, [run]);
+}
+
 /**
  * 本人に尋ねていること。changes は、確認のボタンの位置か意味が変わり得る変化の回数。
- * 番号と並びが同じでも、「読む」が「操作」に変わるとボタンが入れ替わり、上の接続の欄が伸び縮みすると全体がずれるので、中身と接続の状態の変化もすべて数える。
+ * 番号と並びが同じでも、「読む」が「操作」に変わるとボタンが入れ替わり、上の接続や配信中の欄が伸び縮みすると下がずれるので、中身と接続と配信の状態の変化もすべて数える。
  */
 export function useAsks() {
   const [found, setFound] = useState<{ asks: readonly Ask[]; changes: number }>({ asks: [], changes: 0 });
   const [read] = useState(() => async () => {
-    const asks = (await loadAsks()).filter(({ answer }) => answer !== "no");
+    const asks = (await loadAsks()).filter(({ kind, answer }) => answer !== "no" && (kind !== "stream" || !answer));
     setFound((before) => ({ asks, changes: before.changes + 1 }));
   });
-  useStorage("asks mode state stopped", read);
+  useStorage("asks casts mode state stopped", read);
   return found;
 }

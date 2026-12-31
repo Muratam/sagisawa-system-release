@@ -6,7 +6,7 @@
 import "./address.js";
 import { siteOf } from "./consent.js";
 import { own, whoIs } from "./tabs.js";
-import { inTurn } from "./turns.js";
+import { inTurn, isoOf } from "./turns.js";
 
 const KEEP = 300;
 const LONG = 60; // 対象の名前の長さ
@@ -14,7 +14,7 @@ const LONG = 60; // 対象の名前の長さ
 // 断った理由ごとの状況。ほかの理由では、操作していない（stopped）。
 const STATES = {
   confirm: "asking", permission: "asking", held: "asking",
-  declined: "refused", denied_site: "refused", secret: "refused",
+  declined: "refused", denied_site: "refused", secret: "refused", disallowed: "refused", ungranted: "refused",
   uncertain: "unknown", pending: "unknown", failed: "unknown", unstarted: "unknown", mixed: "unknown", paused: "unknown",
 };
 // download の断りに id があれば、押し終えてダウンロードが始まっている。
@@ -64,5 +64,5 @@ export async function noted({ owner, act, operation, arguments: given }, work) {
 export async function history(owner) {
   const { acts } = await chrome.storage.session.get({ acts: [] });
   const mine = acts.filter((each) => each.owner === owner);
-  return { acts: mine.map(({ act, state, site, target, reason, step, end }) => ({ act, state, site, target, reason, step, finished_at: end && new Date(end).toISOString().replace("Z", "+00:00") })) };
+  return { acts: mine.map(({ act, state, site, target, reason, step, end }) => ({ act, state, site, target, reason, step, finished_at: end && isoOf(end) })) };
 }

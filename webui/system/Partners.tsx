@@ -55,9 +55,10 @@ function PartnerRow({ host, sel, p, onOpen, onFace }: ListProps & { host: Host; 
   const call = sys.state.calls.find((c) => c.id === p.conversation);
   const face = <PartnerFace icon={icon} className={s.face} />;
   const down = isCut(host);
-  const state = partnerState(p, call);
+  const state = partnerState(p, call, sys.state.status);
   // 本人の対応待ちは、切れている間も前回の内容で残す
-  const lamp = !down ? state.lamp : call && awaitsUser(call) ? "ask" : null;
+  const asks = !!call && awaitsUser(call, sys.state.status);
+  const lamp = !down ? state.lamp : asks ? "ask" : null;
   const note = state.word;
   const { model, effort, ctx } = headInfo(call && sys.state.heads[call.id]);
   return (
@@ -71,7 +72,7 @@ function PartnerRow({ host, sel, p, onOpen, onFace }: ListProps & { host: Host; 
           face={face}
           lamp={lamp}
           note={note}
-          label={[`${tag ? `${tag} の ` : ""}${p.name}（${providerName(call.provider)}）`, down ? "切断中" : note || callState(call).word, awaitsUser(call) ? "本人の対応待ち" : "", model, effort, ctx?.title].filter(Boolean).join("・")}
+          label={[`${tag ? `${tag} の ` : ""}${p.name}（${providerName(call.provider)}）`, down ? "切断中" : note || callState(call).word, asks ? "本人の対応待ち" : "", model, effort, ctx?.title].filter(Boolean).join("・")}
           sheet="設定"
           onOpen={onOpen}
           onFace={onFace}
