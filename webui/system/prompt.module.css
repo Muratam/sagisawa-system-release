@@ -1,0 +1,241 @@
+/* 起動時の指示文の整形した表示（Prompt.tsx）。色・面・線・文字はトークンだけ */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.bar > div {
+  display: flex;
+}
+.bar button {
+  min-height: 32px;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.bar > div button:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.bar > div button:last-child {
+  margin-left: -1px;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.bar button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+/* ---- 折りたたみ ---- */
+.fold {
+  border-top: 1px solid var(--line);
+}
+.fold > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 0;
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  list-style: none;
+  cursor: pointer;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary::before {
+  content: "▸";
+  flex: none;
+  width: 1em;
+  color: var(--ink-faint);
+}
+.fold[open] > summary::before {
+  content: "▾";
+}
+.top > summary {
+  font-size: 0.98rem;
+}
+.inner {
+  padding: 0 0 10px 20px;
+}
+.count {
+  margin-left: 8px;
+  color: var(--ink-soft);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.fold > summary .count {
+  margin-left: 0;
+}
+
+/* ---- 文 ---- */
+.doc {
+  color: var(--ink-sub);
+  font-size: 0.86rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.inner .doc h4,
+.doc.doc h4 {
+  margin: 1em 0 0.3em;
+  color: var(--ink);
+  font-size: 0.86rem;
+}
+.doc pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 囲みの種類も、書いてあるので出す */
+.doc pre[data-lang]::before {
+  content: attr(data-lang);
+  display: block;
+  color: var(--ink-soft);
+}
+.raw {
+  margin: 0 0 8px;
+  color: var(--ink-sub);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lead {
+  margin: 0 0 8px;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 担当と作業場所 ---- */
+.duty {
+  margin: 8px 0 14px;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}
+.duty > div {
+  display: grid;
+  grid-template-columns: 14em minmax(0, 1fr);
+  gap: 0 12px;
+  font-size: 0.82rem;
+  line-height: 1.7;
+}
+.duty dt {
+  color: var(--ink-soft);
+}
+.duty dd {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* ---- 表 ---- */
+.table code,
+.tool code {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+.table th,
+.table td {
+  padding: 6px 8px 6px 0;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+.table thead th {
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  font-weight: 400;
+  border-top: 0;
+}
+.table tbody th {
+  color: var(--ink);
+  font-weight: 600;
+}
+.table thead th:first-child {
+  width: 32%;
+}
+.table code {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+.item {
+  display: flex;
+  gap: 8px;
+}
+.item > span {
+  flex: none;
+  color: var(--ink-soft);
+}
+.item > code {
+  min-width: 0;
+}
+.args thead th:last-child {
+  width: 4em;
+}
+.rest {
+  display: block;
+  color: var(--ink-soft);
+}
+
+/* ---- ツール ---- */
+.tool {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr);
+  gap: 0 12px;
+  flex: 1;
+  min-width: 0;
+}
+.tool > code {
+  font-family: var(--font-mono);
+}
+.tool > span {
+  color: var(--ink-sub);
+  font-weight: 400;
+}
+.tool > span,
+.about {
+  white-space: pre-wrap;
+}
+.json {
+  margin-top: 8px;
+}
+.json > summary {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+@container (max-width: 640px) {
+  .inner {
+    padding-left: 8px;
+  }
+  .duty > div,
+  .tool {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .duty > div + div {
+    margin-top: 6px;
+  }
+}

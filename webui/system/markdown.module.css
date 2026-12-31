@@ -1,0 +1,93 @@
+/*
+ * 会話の本文（Markdown.tsx）。色・面・線・文字はトークンだけ。本文を入れる要素に .body を付ける
+ */
+.body strong,
+.body h4,
+.body th {
+  color: var(--ink);
+}
+.body p {
+  margin: 0 0 0.6em;
+  white-space: pre-wrap;
+}
+.body > :last-child {
+  margin-bottom: 0;
+}
+.body h4 {
+  margin: 0.8em 0 0.3em;
+  font-size: 0.98rem;
+}
+.body ul,
+.body ol {
+  margin: 0 0 0.6em;
+  padding-left: 1.4em;
+}
+.body ul {
+  list-style: disc;
+}
+.body li {
+  margin: 0.15em 0;
+  white-space: pre-wrap;
+}
+.body li > ul {
+  list-style: circle;
+}
+.body li > ul,
+.body li > ol {
+  margin: 0.1em 0 0.2em;
+}
+.body li::marker {
+  color: var(--ink-faint);
+}
+.body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tableWrap {
+  overflow-x: auto;
+  margin: 0 0 0.8em;
+}
+.tableWrap table {
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.tableWrap th,
+.tableWrap td {
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--line-strong);
+}
+.tableWrap th {
+  font-weight: 600;
+  background: var(--surface-2);
+}
+.codebox {
+  position: relative;
+}
+.code {
+  margin: 0.5em 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.codebox .copy {
+  font: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 3px 8px;
+  color: var(--ink-soft);
+  background: var(--surface-2);
+  font-size: 0.74rem;
+}

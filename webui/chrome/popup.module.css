@@ -1,0 +1,138 @@
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+}
+.note {
+  color: var(--ink-sub);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.connection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-2);
+  padding: var(--gap-3);
+}
+.name {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+.host {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-2);
+  padding: 0 var(--gap-3) var(--gap-3);
+}
+.asks h3 {
+  color: var(--ink-sub);
+  font-weight: 400;
+}
+.asks b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.heading {
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--text-sm);
+}
+.count {
+  margin-left: 6px;
+  font-family: var(--font-mono);
+}
+.final {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--bad);
+  font-weight: 650;
+}
+.detail {
+  max-height: 140px;
+  margin: 6px 0;
+  padding: 6px 8px;
+  overflow: auto;
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+.field {
+  color: var(--ink-soft);
+}
+
+.tabs {
+  border-top: 1px solid var(--line);
+}
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-2);
+  padding: var(--gap-3);
+}
+.picked {
+  max-height: 88px;
+  overflow: auto;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.receiver,
+.receiver > :last-child {
+  flex: 1;
+}
+
+.sites li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.site {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.missing {
+  display: block;
+  color: var(--warn);
+  font-size: var(--text-xs);
+}
+
+.acts {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.acts li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.act {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-2);
+  color: var(--ink-sub);
+}
+.act time {
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.act span:last-child {
+  min-width: 0;
+}

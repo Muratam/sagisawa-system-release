@@ -1,0 +1,30 @@
+.card {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+.card[data-tone="warn"] {
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface);
+  border-color: var(--warn);
+}
+.card[data-tone="bad"] {
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--surface);
+  border-color: var(--bad);
+}
+.title {
+  margin: 0 0 6px;
+  font-size: inherit;
+  font-weight: 650;
+}
+.title:last-child {
+  margin-bottom: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-2);
+  margin-top: var(--gap-3);
+}

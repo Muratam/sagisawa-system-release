@@ -1,0 +1,1649 @@
+/*
+ * 本体の画面（System.tsx）。置いた箱いっぱいに描き、左右の余白も持つ。
+ * 幅は、画面でなく .root の幅で見る（@container。名前はファイルごとに変わるので付けない）。右に欄（300px）を並べるのは .body が 1000px 以上のときで、System.tsx の useWide が決める
+ */
+.root {
+  position: relative;
+  height: 100%;
+  display: flex;
+  /* 絶対配置の中身（読み上げ用の文など）で、置いた側のページが送れるようにならないように */
+  overflow: clip;
+  container-type: inline-size;
+}
+.root[hidden] {
+  display: none;
+}
+.body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 20px;
+  padding: 0 16px;
+}
+@container (min-width: 692px) {
+  .body {
+    padding: 0 28px;
+  }
+}
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 会話の表示。狭い幅のつまみと重ねる欄はこの中に置き、下の入力欄には重ねない */
+.viewArea {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dockSlot {
+  flex: none;
+}
+/* ボタンの地。形の違うものは下で .root を付けて上書きする */
+:where(.root button:not([role="tab"])) {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+:where(.root button:not([role="tab"])):hover {
+  border-color: var(--ink-faint);
+}
+.root button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.root .primaryWide {
+  padding: 6px 10px;
+  width: 100%;
+  margin-top: 14px;
+  color: var(--bg);
+  background: var(--ink);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+.root .link {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.note {
+  margin: 8px 2px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+}
+.bad {
+  margin: 8px 2px;
+  color: var(--bad);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+.blank {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  text-align: center;
+}
+.empty {
+  padding: 40px 0;
+  color: var(--ink-faint);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+/* ---- 知らせの帯 ---- */
+.banner {
+  flex: none;
+  max-width: 860px;
+  margin: 16px 0 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.banner + .banner {
+  margin-top: 4px;
+}
+.bannerBad {
+  border-color: var(--bad);
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--surface);
+}
+.banner p {
+  margin: 0 0 10px;
+}
+.banner p:last-child {
+  margin-bottom: 0;
+}
+.bannerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bannerRow .link {
+  padding: 6px 4px;
+  font-size: 0.84rem;
+}
+.bannerRow + p,
+.bannerRow + .bannerRow {
+  margin-top: 10px;
+}
+.tune {
+  margin-top: 12px;
+  max-width: 600px;
+  max-height: 40dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tune .sheetLabel {
+  margin: 10px 0 4px;
+}
+/* 入力欄の上: 使えなくなって外した添付 */
+.missing,
+.unsent {
+  margin: 0;
+  padding: 6px 0 0;
+  color: var(--ink-sub);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+/* 最初の発言の前に転送している添付 */
+.loads {
+  margin: 6px 2px;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+}
+.loads li {
+  display: flex;
+  gap: 10px;
+}
+.loads bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.loads span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.lost {
+  margin: 8px 0;
+}
+.lostText {
+  max-height: 20dvh;
+  overflow-y: auto;
+  padding: 8px 10px;
+  color: var(--ink-sub);
+  background: var(--bg-side);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+}
+.toast {
+  flex: none;
+  max-width: 860px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+}
+
+/* ---- 右の欄とつまみ ---- */
+/* 会話と欄の間の縦の線。欄はこの線のすぐ右から（.body の gap の分を戻す） */
+.rail {
+  position: relative;
+  flex: none;
+  width: 1px;
+  margin-right: -20px;
+  background: var(--line);
+}
+.knobs {
+  position: absolute;
+  top: 10px;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.root .knob {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 32px;
+  padding: 0;
+  color: var(--ink-soft);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-right: 0;
+  border-radius: 6px 0 0 6px;
+}
+/* 押せる範囲を広げる */
+.knob::before {
+  content: "";
+  position: absolute;
+  inset: -3px -12px;
+}
+.root .knob:hover,
+.root .knob:focus-visible {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.root .knob[data-on] {
+  color: var(--accent);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-2);
+  border-color: var(--accent);
+}
+.knobIcon {
+  width: 15px;
+  height: 15px;
+}
+.knobAlert {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+/* 重ねる欄では、欄の左端につまみの右端をそろえる。閉じていても見えて押せる */
+.knobs[data-over] {
+  top: 8px;
+  right: 100%;
+  gap: 8px;
+  pointer-events: auto;
+  visibility: visible;
+}
+.root .knobs[data-over] .knob {
+  width: 28px;
+  height: 40px;
+  pointer-events: auto;
+  touch-action: manipulation;
+  visibility: visible;
+}
+.knobs[data-over] .knob::before {
+  inset: -4px -8px -4px -10px;
+}
+.knobs[data-over] .knobIcon {
+  width: 18px;
+  height: 18px;
+}
+.drawer {
+  --edge: 8px;
+  position: absolute;
+  top: var(--edge);
+  right: -8px;
+  bottom: var(--edge);
+  z-index: 3;
+  width: min(380px, calc(100% - 8px));
+}
+.drawer[data-open="false"] {
+  transform: translateX(calc(100% + var(--edge)));
+  pointer-events: none;
+  visibility: hidden;
+}
+/* 広い幅では、右の余白が広い */
+@container (min-width: 692px) {
+  .drawer {
+    --edge: 12px;
+    right: -16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawer {
+    transition:
+      transform 0.18s ease-out,
+      visibility 0.18s;
+  }
+}
+.side {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  min-height: 0;
+  overflow: clip;
+}
+.side[data-over] {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+.sideBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 0 12px 6px;
+}
+.sideBody[hidden] {
+  display: none;
+}
+.side[data-over] .sideBody {
+  padding: 6px 8px 12px;
+}
+.sideEmpty {
+  padding: 10px 6px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+}
+.sect + .sect {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---- 欄の行（統括・タスク・ワーカー・コマンド） ---- */
+.taskList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* 統括とタスク、チャットと名無しの間の線。見た目は .sect の間の線にそろえる */
+.taskSplit {
+  margin: 10px 0 8px;
+  border-top: 1px solid var(--line);
+}
+.taskRow {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+}
+.taskOpen {
+  cursor: pointer;
+}
+.taskOpen:hover {
+  background: var(--surface-2);
+}
+.taskOpen:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.taskFace {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  width: 18px;
+  min-height: 18px;
+  margin: -6px 0;
+}
+.face {
+  display: block;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  font-size: 0.62rem;
+}
+.faceEmpty {
+  border: 1.5px solid var(--line-strong);
+}
+.faceMark {
+  display: grid;
+  place-items: center;
+  color: var(--ink-soft);
+  background: var(--surface-2);
+}
+.agentIcon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-soft);
+}
+/* アイコンの右下のランプ */
+.workerLamp,
+.rowLamp {
+  position: absolute;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+.workerLamp {
+  left: 11px;
+  top: calc(50% + 3px);
+  width: 8px;
+  height: 8px;
+}
+.rowLamp {
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+}
+.side[data-over] :is(.workerLamp, .rowLamp) {
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.root [data-lamp],
+.lampInline {
+  background: var(--accent);
+}
+.root [data-lamp="bad"] {
+  background: var(--bad);
+}
+.root [data-lamp="ask"] {
+  background: var(--warn);
+}
+.lampInline {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-lamp="run"].workerLamp,
+  [data-lamp="run"].rowLamp,
+  .lampInline {
+    animation: blink 1s ease-in-out infinite;
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+.workerLine {
+  min-height: 32px;
+  padding: 3px 6px 3px 32px;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+.workerLine .taskFace {
+  margin: -3px 0;
+}
+.workerLine .taskName {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+.workerLoose {
+  padding-left: 6px;
+}
+.taskSteps {
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+.taskId {
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+.taskName {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taskMain {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.taskMain .taskName {
+  flex: 0 1 auto;
+}
+.taskMain .taskSteps {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.taskWhy {
+  flex: 0 0 auto;
+  max-width: 50%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taskSteps + .taskWhy {
+  max-width: 36%;
+  margin-left: 0;
+}
+.taskWhy[data-warn] {
+  color: var(--warn);
+}
+[data-kind="running"] .taskId {
+  color: var(--ink);
+}
+.taskRow[data-kind="user"] {
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+[data-kind="user"] .taskId {
+  color: var(--warn);
+  font-weight: 600;
+}
+[data-kind="review"] .taskName {
+  color: var(--ink-soft);
+}
+[data-kind="waiting"] .taskId,
+[data-kind="waiting"] .taskName {
+  color: var(--ink-faint);
+}
+[data-stalled] .taskId {
+  color: var(--bad);
+}
+/* 切れているホストの前回の内容 */
+.taskRow[data-down] > * {
+  opacity: 0.55;
+}
+/* 統括の行 */
+.agentRow {
+  grid-template-columns: 18px minmax(0, 1fr);
+}
+.taskRow[aria-current="true"] {
+  background-color: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.root .faceBtn {
+  position: relative;
+  display: block;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+}
+/* 指で押せる範囲。見た目の大きさは変えない */
+.faceBtn::before {
+  content: "";
+  position: absolute;
+  inset: -7px -6px;
+}
+.faceBtn:hover .face,
+.faceBtn:focus-visible .face {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+/* パートナーの一覧。顔が分かるように、統括の行より大きくする */
+.partners .taskRow {
+  grid-template-columns: 28px minmax(0, 1fr);
+  min-height: 40px;
+}
+.partners :is(.taskFace, .face) {
+  width: 28px;
+}
+.partners .face {
+  height: 28px;
+}
+.partners .workerLamp {
+  left: 20px;
+  top: calc(50% + 6px);
+}
+.partnerMark {
+  width: 70%;
+  height: 70%;
+}
+.partnerWhy {
+  padding: 0 6px 8px 42px;
+  color: var(--bad);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.pastTalks summary {
+  padding: 6px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+.partnerWhy .renew {
+  display: block;
+  margin-top: 6px;
+}
+.sheet .renew {
+  width: 100%;
+  margin-top: 14px;
+}
+.agentName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agentShort {
+  flex: none;
+}
+.agentMove {
+  flex: none;
+  color: var(--accent);
+  font-size: 0.74rem;
+}
+.agentInfo {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+}
+.agentModel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agentEffort {
+  flex: none;
+  white-space: nowrap;
+}
+.agentCtx {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 3px;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.agentBar {
+  display: block;
+  width: 30px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.agentBarFill {
+  display: block;
+  height: 100%;
+  background: var(--ink-soft);
+}
+.agentCtx[data-tone="warn"] {
+  color: var(--warn);
+}
+.agentCtx[data-tone="warn"] .agentBarFill {
+  background: var(--warn);
+}
+.agentCtx[data-tone="bad"] {
+  color: var(--bad);
+  font-weight: 600;
+}
+.agentCtx[data-tone="bad"] .agentBarFill {
+  background: var(--bad);
+}
+/* なぞった行の詳細 */
+.taskTip {
+  position: fixed;
+  inset: auto;
+  z-index: 60;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 16px));
+  min-width: min(220px, calc(100vw - 16px));
+  margin: 0;
+  overflow: hidden;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.taskTip:not(:popover-open) {
+  display: none;
+}
+.taskTip p {
+  margin: 0;
+}
+.tipTitle {
+  font-weight: 600;
+}
+.taskTipList {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 6px 0 0;
+}
+.taskTipList > div {
+  display: contents;
+}
+.taskTipList dt {
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.taskTipList dd {
+  margin: 0;
+  color: var(--ink-soft);
+}
+/* 一番下の知らせの行。黄色は本人の対応待ち、赤は異常 */
+.board .taskName {
+  color: var(--ink-soft);
+}
+.boardCount {
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+.board[data-tone="ask"] {
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+.board[data-tone="ask"] .taskName {
+  color: var(--ink);
+  font-weight: 600;
+}
+.board[data-tone="ask"] :is(.agentIcon, .boardCount) {
+  color: var(--warn);
+}
+.board[data-tone="bad"] .boardCount {
+  color: var(--bad);
+}
+/* ---- チャットと履歴の一覧 ---- */
+.list {
+  padding: 2px 6px 8px 0;
+}
+/* チャットの下に続くパートナー。間の線は .taskSplit にそろえる */
+.list + .list {
+  margin: 2px 6px 0 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.listNote {
+  margin: 8px 2px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+}
+.pastTabs [role="tablist"] {
+  margin: 0 6px 8px 0;
+}
+.pastTabs [role="tab"] {
+  padding: 5px 10px 6px;
+  font-size: 0.82rem;
+}
+.pastTabs [role="tab"][aria-selected="true"]::after {
+  left: 6px;
+  right: 6px;
+}
+.root .newBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  font-size: 0.9rem;
+}
+.root .newBtn[aria-current="page"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.newIcon {
+  width: 16px;
+  height: 16px;
+}
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.root .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+}
+.root .row:hover {
+  background: var(--surface);
+}
+.root .row[aria-current="page"] {
+  background: var(--accent-soft);
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.rowFace {
+  position: relative;
+  flex: none;
+  display: grid;
+}
+.rowIcon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+svg.rowIcon {
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: 0;
+}
+.rowId {
+  flex: none;
+  max-width: 9em;
+  overflow: hidden;
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowId:empty {
+  display: none;
+}
+.rowTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-sub);
+  font-size: 0.84rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowTitle[data-dim] {
+  color: var(--ink-faint);
+}
+.rowNote {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  text-overflow: ellipsis;
+}
+/* 長い文でも、番号と題が文の先頭に並ぶように */
+.row:has(.rowText) {
+  align-items: flex-start;
+}
+/* 質問と報告の文。行の中で全部読めるように折り返す */
+.rowText {
+  display: block;
+  margin: 2px 0 4px;
+  color: var(--ink);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.rowWhen {
+  flex: none;
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+.rowItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+/* 行のリンクの外に、アイコンの上へ重ねるボタン */
+.root .rowFaceBtn {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  transform: translateY(-50%);
+  background: none;
+  border: 0;
+  border-radius: 50%;
+}
+.root .rowFaceBtn:hover,
+.root .rowFaceBtn:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.root .shelve {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--ink-faint);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+}
+.root .shelve:hover {
+  color: var(--ink);
+  background: var(--line);
+}
+.shelfIcon {
+  width: 16px;
+  height: 16px;
+}
+/* なぞれる端末では、時刻の場所に重ねて出す。触る端末ではいつも出す */
+@media (hover: hover) {
+  .root .shelve {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--surface);
+    opacity: 0;
+  }
+  .root .shelve:disabled {
+    opacity: 0;
+  }
+  .root .rowItem:hover .shelve:disabled {
+    opacity: 0.45;
+  }
+  .root .rowItem:hover .shelve:enabled,
+  .root .rowItem[data-moved] .shelve,
+  .root .shelve:focus-visible {
+    opacity: 1;
+  }
+  .rowItem[data-shelf]:hover .rowWhen,
+  .rowItem[data-moved] .rowWhen,
+  .rowItem:has(.shelve:focus-visible) .rowWhen {
+    visibility: hidden;
+  }
+  .root .rowItem:hover .row:not([aria-current]) {
+    background: var(--surface);
+  }
+}
+.moreRow {
+  padding: 8px 0 0;
+}
+.root .moreBtn {
+  width: 100%;
+  padding: 6px 10px;
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: 0.8rem;
+}
+
+/* ---- 会話の面 ---- */
+.sheet {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 12px 14px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  font-size: 0.88rem;
+  transform-origin: top left;
+}
+.sheet[data-dir="up"] {
+  transform-origin: bottom left;
+}
+.sheet:not(:popover-open) {
+  opacity: 0;
+  transform: scale(0.96);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet {
+    transition:
+      opacity 0.12s ease-in,
+      transform 0.12s ease-in,
+      display 0.12s allow-discrete,
+      overlay 0.12s allow-discrete;
+  }
+  .sheet:popover-open {
+    transition-duration: 0.18s;
+    transition-timing-function: ease-out;
+  }
+  @starting-style {
+    .sheet:popover-open {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+}
+.sheet :where(button) {
+  padding: 6px 10px;
+  background: var(--surface-2);
+}
+.sheetHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.root .sheetX {
+  padding: 2px 8px;
+  background: transparent;
+  border-color: transparent;
+}
+.sheetWho {
+  margin: 6px 0 0;
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+}
+.sheetNow {
+  margin: 6px 0 4px;
+  color: var(--ink-soft);
+}
+.sheetNow b {
+  color: var(--ink);
+}
+.sheetLabel {
+  margin: 10px 0 4px;
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+}
+.sheetNext {
+  margin-top: 10px;
+}
+.sheetNote {
+  margin-top: 8px;
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+.sheetNote[data-warn] {
+  color: var(--warn);
+}
+.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.root .seg button {
+  flex: 1 1 max-content;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 4px;
+  text-align: center;
+}
+.root .seg button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* ---- 確認が要るもの、システムの異常・未処理 ---- */
+.task {
+  max-width: 860px;
+  padding: 14px 0 24px;
+  overflow-wrap: anywhere;
+}
+.taskHead {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.task h3 {
+  margin: 22px 0 6px;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.opsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* コマンドの出力などの枠 */
+.output {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  color: var(--ink-sub);
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- コマンドの行と、開いた中身（Job.tsx） ---- */
+.jobList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.side .rows > li:has(> details) {
+  padding: 0 6px;
+}
+/* 開いた行が、下の会話を押し出しきらないように */
+.bannerJobs {
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+.job {
+  font-family: var(--font-sans);
+  white-space: normal;
+}
+.job .note,
+.job .bad {
+  margin: 4px 0 8px;
+}
+.job h4 {
+  margin: 8px 0 4px;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+/* 長い入力でも出力まで続けて見えるように、それぞれの枠の中で送る */
+.job .output {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.job .input {
+  max-height: 30vh;
+  color: var(--ink);
+}
+
+/* ---- 会話 ---- */
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 読む位置は useBottom が保つ */
+  overflow-anchor: none;
+  /* 左右の余白の上でも送れるように */
+  margin: 0 -16px;
+  padding: 0 16px;
+}
+@container (min-width: 692px) {
+  .scroller {
+    margin: 0 -28px;
+    padding: 0 28px;
+  }
+}
+/* 重ねる欄のつまみに、右の端が隠れないように */
+.viewArea[data-narrow] .scroller {
+  padding-right: 32px;
+}
+.viewArea[data-narrow] :is(.banner, .backBar) {
+  margin-right: 32px;
+}
+.log {
+  max-width: 860px;
+  padding: 12px 0 20px;
+  overflow-wrap: anywhere;
+}
+.log[data-front] {
+  padding-bottom: 56px;
+}
+.msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 14px 0;
+}
+.msg[hidden] {
+  display: none;
+}
+.user {
+  max-width: min(100%, calc(82% + 38px));
+}
+.avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-top: 3px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.when {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  margin-bottom: 2px;
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+.speaker {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.when:has(> .asks) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+/* 名前だけを省略し、後ろの「待ち」「の番」は残す */
+.named {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.named > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.asks {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(100%, 15em);
+  padding: 0 6px;
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.time {
+  flex: none;
+  white-space: nowrap;
+}
+.bubble {
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  color: var(--ink-sub);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius) var(--radius) var(--radius) 2px;
+}
+.userText {
+  background: var(--surface-2);
+  white-space: pre-wrap;
+}
+.userText[data-waiting] {
+  color: var(--ink-soft);
+  border-style: dashed;
+  border-color: var(--ink-faint);
+}
+.answer {
+  background: var(--surface);
+  line-height: 1.8;
+  text-wrap: pretty;
+}
+/*
+ * 生成途中の文に新しく出た文字の濃さ（smooth.ts の fader が、出てからの時間で段を選ぶ）。
+ * ::highlight の中で currentColor を混ぜると Chrome では黒になるので、markdown.module.css の文字色を --fresh で渡す。
+ * 文字を持つ要素だけに当てる
+ */
+.fresh {
+  --fresh: var(--ink-sub);
+}
+.fresh strong,
+.fresh h4,
+.fresh th {
+  --fresh: var(--ink);
+}
+.fresh a {
+  --fresh: var(--accent);
+}
+.fresh :is(p, h4, li, th, td, pre, strong, code, a)::highlight(sagisawa-draft-1) {
+  color: color-mix(in srgb, var(--fresh) 10%, transparent);
+}
+.fresh :is(p, h4, li, th, td, pre, strong, code, a)::highlight(sagisawa-draft-2) {
+  color: color-mix(in srgb, var(--fresh) 25%, transparent);
+}
+.fresh :is(p, h4, li, th, td, pre, strong, code, a)::highlight(sagisawa-draft-3) {
+  color: color-mix(in srgb, var(--fresh) 40%, transparent);
+}
+.fresh :is(p, h4, li, th, td, pre, strong, code, a)::highlight(sagisawa-draft-4) {
+  color: color-mix(in srgb, var(--fresh) 55%, transparent);
+}
+.fresh :is(p, h4, li, th, td, pre, strong, code, a)::highlight(sagisawa-draft-5) {
+  color: color-mix(in srgb, var(--fresh) 70%, transparent);
+}
+.fresh :is(p, h4, li, th, td, pre, strong, code, a)::highlight(sagisawa-draft-6) {
+  color: color-mix(in srgb, var(--fresh) 85%, transparent);
+}
+/* 会話どうしのやり取りと通知の本文。周りの経過の行になじませ、返答より目立たせない */
+.quote {
+  max-height: 60vh;
+  overflow-y: auto;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  line-height: 1.7;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.root .quote :is(strong, h4, th) {
+  color: inherit;
+}
+.root .quote :is(h4, table) {
+  font-size: inherit;
+}
+.root .quote > :first-child {
+  margin-top: 0;
+}
+/* スクロールの枠は左にはみ出した番号も切るので、3 桁まで入る幅を空ける */
+.root .quote ol {
+  padding-left: 2.6em;
+}
+.root .quote pre {
+  font-size: 0.76rem;
+}
+.failedRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 2px 0;
+  padding: 3px 0;
+  color: var(--bad);
+  font-size: 0.82rem;
+}
+.unknownRow {
+  color: var(--warn);
+}
+/* 自分で中断したものは、失敗の色にしない */
+.cutRow {
+  color: var(--ink-soft);
+}
+/* 返答中の行 */
+.running {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--accent);
+  font-size: 0.82rem;
+}
+/* まだ読んでいない途中の経過 */
+.root .gate {
+  display: block;
+  margin: 2px 0;
+  padding: 3px 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+  background: none;
+  border: 0;
+}
+.said:focus {
+  outline: none;
+}
+.said[data-spot] .userText,
+.said[data-spot] > [data-notice] {
+  border-color: var(--accent);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* 確認が要るもの、システムの異常・未処理と、そこから開いた会話の上の、戻る行 */
+.backBar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  max-width: 860px;
+  padding: 8px 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---- ファイル ---- */
+.imgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0;
+}
+.root .thumb {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.thumb img {
+  display: block;
+  max-width: min(100%, 480px);
+  max-height: 360px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: zoom-in;
+}
+.files {
+  width: 100%;
+  max-width: 560px;
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.files .thumb img {
+  max-width: min(100%, 320px);
+  max-height: 220px;
+}
+.file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.84rem;
+}
+.imgs + .file,
+.files > .file:first-child,
+.imgs .file {
+  border-top: 0;
+}
+.fileIcon {
+  flex: none;
+  padding: 0 6px;
+  color: var(--ink-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+.fileName {
+  flex: 1 1 10em;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+.fileSize {
+  flex: none;
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+}
+.fileActs {
+  flex: none;
+  display: flex;
+  gap: 10px;
+}
+.fileGone .fileName {
+  color: var(--ink-faint);
+  text-decoration: line-through;
+}
+.fileGone .fileSize {
+  color: var(--warn);
+}
+.fileBad {
+  flex-basis: 100%;
+  color: var(--bad);
+}
+.zoom {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  background: rgb(5 8 12 / 0.88);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  cursor: zoom-out;
+}
+.zoom[open] {
+  display: grid;
+    grid-template: 100% / 100%;
+  place-items: center;
+}
+.zoom img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+.root .zoomClose {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 6px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+/* ---- 入力欄 ---- */
+.dock {
+  position: relative;
+  flex: none;
+  width: 100%;
+  max-width: 860px;
+  padding: 10px 0 max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+/* 送り方。上の線に重ねて、入力欄の上に段を増やさない */
+.root .later {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 0 8px;
+  transform: translateY(-50%);
+  color: var(--ink-faint);
+  background: var(--bg);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+/* 指で押せる範囲。見た目の大きさは変えない */
+.failedRow > button,
+.backBar > button {
+  position: relative;
+}
+.failedRow > button::before,
+.backBar > button::before {
+  content: "";
+  position: absolute;
+  inset: -9px -6px;
+}
+.later::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 -6px;
+}
+.root .later[aria-pressed="true"] {
+  color: var(--accent);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
+  border-color: var(--accent);
+}
+
+/* ---- 新しい会話 ---- */
+.newForm {
+  max-width: 600px;
+  padding: 8px 0 20px;
+}
+.engines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.root .engineBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 16px 5px 5px;
+  border-radius: 999px;
+}
+.root .engineBtn[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.engineFace {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.refetch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}

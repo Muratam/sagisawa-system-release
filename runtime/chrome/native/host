@@ -1,0 +1,4 @@
+#!/bin/sh
+# Native Messaging Host の入口。Chrome は引数を選べず、PATH も本人の端末と違うので、この環境の Python をここで決める。
+here=$(dirname "$(readlink -f "$0")")
+exec "${here%/*/*/*/*}/env/venv/bin/python" -E -s -X utf8 -B "$here/host.py"

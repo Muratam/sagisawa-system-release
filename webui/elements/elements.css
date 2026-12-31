@@ -1,0 +1,10 @@
+/* 置いた側の CSS で上書きできる既定の置き方 */
+:host(sagisawa-system) {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+:host(:state(inactive)) {
+  display: none;
+}

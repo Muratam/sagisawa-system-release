@@ -1,0 +1,236 @@
+"""操作プログラム（runtime/platform/windows/computer_use/）の起動と、通信。
+
+起動のたびにソケットで待ち受け、起動したプログラムだけとつなぐ。終わるか固まれば、起動し直す。
+電文は 1 行の JSON。
+つないだとき: プログラムへ {"name": このホストの名前, "choice": 本人が最後に選んだ状態, "permits": 本人が決めたアプリの許可か null, "limit": プログラムから送れる 1 通の上限, "peers": 操作を受け付ける別のホスト}
+要求: プログラムへ {"id", "operation", "arguments"}。応答は {"id", "result"} か {"id", "error", "more", "state"}。state は、断った操作の状況（Refused.cs の Outcome）
+本人がトレイで選んだとき: プログラムから {"choice": "off"・"connected"・"stopped"}。ほかに状態を変える方法はない。止めたときも、途中の要求にはプログラムが、どこまで済んだかを答える。
+本人が許可の画面で決めたとき: プログラムから {"permits"}。中身は読まずに保存し、次の起動で渡す。
+"""
+import json
+import socket
+import subprocess
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future
+from contextlib import closing, suppress
+from pathlib import Path
+from select import select
+from threading import Event, Lock, Thread
+from time import monotonic
+from typing import Any
+
+from runtime import platform
+
+from .texts import AGAIN, BROKEN, EXITED, SILENT, UNREACHED
+
+_CHOICES = "off", "connected", "stopped"
+_MAX = 32 * 1024 * 1024  # プログラムから届く 1 通の上限。画像を base64 で運べる大きさにする。
+_SEND = 5  # 書き込みを待つ秒数
+_START = 30  # 起動してからつながるまでを待つ秒数
+_EVERY, _ALIVE = 5, 10  # 固まっていないかを尋ねる間隔と、返事を待つ秒数
+_PAUSES = 1, 5, 30, 120  # 続けて異常終了したときに、起動し直すまで待つ秒数。最後の値を繰り返す。
+_STEADY = 300  # これだけ動き続けたら、待つ秒数を最初に戻す。
+
+
+class Cut(Exception):
+    """応答がない。sent が偽なら送っていない。真なら、送った後に切れたため、結果は不明。"""
+
+    def __init__(self, state: str, *, sent: bool) -> None:
+        super().__init__(state)
+        self.state = state
+        self.sent = sent
+
+
+def _lines(connection: socket.socket) -> Iterator[bytes]:
+    data = bytearray()
+    while True:
+        try:
+            part = connection.recv(65536)
+        except TimeoutError:
+            continue  # 時間を限るのは書き込みだけ。
+        if not part:
+            return
+        *ends, left = part.split(b"\n")
+        for end in ends:
+            yield bytes(data + end)
+            data.clear()
+        data += left
+        if len(data) > _MAX:
+            raise ValueError
+
+
+class Connection:
+    def __init__(self, name: str, peers: list[str], saved: Mapping[str, Any], save: Callable[[str, object], None]) -> None:
+        """peers は、操作を受け付ける別のホスト。saved は、前に save に渡した項目と値。"""
+        self._peers = peers
+        self._name, self._choice, self._permits, self._save = name, str(saved.get("choice", "off")), saved.get("permits"), save
+        self._owners: Callable[[], list[str]] = list
+        self._lock, self._sending = Lock(), Lock()
+        self._closing, self._ended = Event(), Event()  # ランタイムが終わる。今のプログラムとの接続が終わった。
+        self._stage = "starting"  # 使える状態になる前か、異常。空なら choice が状態になる。
+        self._process: subprocess.Popen[bytes] | None = None
+        self._socket: socket.socket | None = None
+        self._thread: Thread | None = None
+        self._count = 0
+        self._waiting = dict[int, Future[dict[str, Any]]]()
+
+    def start(self, address: Path, program: Path, owners: Callable[[], list[str]]) -> None:
+        """ランタイムの排他ロックを取った後に呼ぶ。待たずに戻る。owners は動いている会話で、プログラムは終わった会話の担当を外す。"""
+        self._owners = owners
+        self._thread = Thread(target=self._run, args=(address, program), daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._closing.set()
+        self._ended.set()
+        if self._thread is not None:
+            self._thread.join()
+
+    @property
+    def state(self) -> str:
+        with self._lock:
+            return self._stage or self._choice
+
+    def ask(self, operation: str, arguments: Mapping[str, object], seconds: float, *, always: bool = False) -> dict[str, Any]:
+        """応答を待つ。always なら、本人が接続していなくても送る。
+
+        応答がなければ Cut。時間内に届かなければ TimeoutError で、結果は不明。後から動かないように、プログラムを終わらせる。
+        """
+        reply = Future[dict[str, Any]]()
+        with self._lock:
+            connection, process = self._socket, self._process
+            if connection is None or process is None or not always and (self._stage or self._choice) != "connected":
+                raise Cut(self._stage or self._choice, sent=False)
+            self._count += 1
+            number = self._count
+            self._waiting[number] = reply
+        try:
+            self._send(connection, {"id": number, "operation": operation, "arguments": arguments})
+            return reply.result(seconds)
+        except TimeoutError:
+            platform.kill(process.pid)
+            raise
+        finally:
+            with self._lock:
+                self._waiting.pop(number, None)
+
+    def _send(self, connection: socket.socket, message: Mapping[str, object]) -> None:
+        with self._sending:
+            try:
+                connection.sendall(json.dumps(message).encode() + b"\n")
+            except OSError:
+                platform.hang_up(connection)  # 途中まで書いた電文の続きは送れない。切れたことは、読む側が伝える。
+
+    # --- プログラムを動かすスレッド ---
+
+    def _run(self, address: Path, program: Path) -> None:
+        failures = 0
+        while not self._closing.is_set():
+            began = monotonic()
+            with self._lock:
+                self._stage = "starting"
+            try:
+                why = self._serve(address, program)
+            except OSError as error:
+                why = BROKEN.format(error=error)
+            if self._closing.is_set():
+                return
+            if monotonic() - began > _STEADY:
+                failures = 0
+            pause = _PAUSES[min(failures, len(_PAUSES) - 1)]
+            failures += 1
+            with self._lock:
+                self._stage = "failed"
+            print(AGAIN.format(why=why, pause=pause), file=sys.stderr, flush=True)
+            self._closing.wait(pause)
+
+    def _serve(self, address: Path, program: Path) -> str:
+        """1 回の起動から終わりまで。終わった理由を返す。"""
+        platform.clear(address)
+        with closing(platform.listen(address)) as server:
+            platform.protect(address)
+            process = platform.spawn([str(program), "tray", str(address)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=2)  # 異常終了の理由は、ランタイムのログに出る。
+            connection = None
+            try:
+                connection = self._accept(server, process)
+            finally:
+                platform.clear(address)
+                if connection is None:
+                    platform.stop_group(process)
+        if connection is None:
+            return UNREACHED
+        connection.settimeout(_SEND)
+        self._ended.clear()
+        with self._lock:
+            self._socket, self._process = connection, process
+            first = {"name": self._name, "choice": self._choice, "permits": self._permits, "limit": _MAX, "peers": self._peers}
+        reader = Thread(target=self._read, args=(connection,), daemon=True)
+        reader.start()
+        try:
+            self._send(connection, first)
+            wait = 0
+            while not self._closing.is_set() and not self._ended.wait(wait):
+                with suppress(Cut):  # 切れたなら _ended で抜ける。
+                    self.ask("ping", {"owners": self._owners()}, _ALIVE, always=True)
+                    with self._lock:
+                        if self._socket is not None:
+                            self._stage = ""
+                wait = _EVERY
+        except TimeoutError:
+            return SILENT
+        finally:
+            platform.stop_group(process, lambda: platform.hang_up(connection))
+            reader.join()
+            connection.close()
+        return EXITED.format(code=process.returncode)
+
+    def _accept(self, server: socket.socket, process: subprocess.Popen[bytes]) -> socket.socket | None:
+        """起動したプログラムからの接続。ほかからの接続は断る。"""
+        due = monotonic() + _START
+        while not self._closing.is_set() and process.poll() is None and monotonic() < due:
+            if not select([server], [], [], 0.1)[0]:
+                continue
+            with suppress(OSError):  # 接続元を確かめられず断った。
+                connection = server.accept()[0]
+                try:
+                    if platform.owner(platform.peer(connection), {0: process}) == 0:
+                        return connection
+                except PermissionError:
+                    pass
+                connection.close()
+        return None
+
+    # --- 読むスレッド ---
+
+    def _read(self, connection: socket.socket) -> None:
+        with suppress(OSError, ValueError, LookupError, TypeError):
+            for line in _lines(connection):
+                message = json.loads(line)
+                if "choice" in message:
+                    self._choose(message["choice"])
+                    continue
+                if "permits" in message:
+                    self._permits = message["permits"]
+                    self._save("permits", self._permits)
+                    continue
+                with self._lock:
+                    reply = self._waiting.pop(message["id"], None)
+                if reply is not None:
+                    reply.set_result(message)
+        platform.hang_up(connection)  # 読めない電文が届いたときも、続けずに切る。
+        with self._lock:
+            self._socket = None
+            self._stage = self._stage or "starting"
+            for reply in self._waiting.values():
+                reply.set_exception(Cut(self._stage, sent=True))
+            self._waiting.clear()
+        self._ended.set()
+
+    def _choose(self, choice: str) -> None:
+        if choice not in _CHOICES:
+            raise ValueError
+        with self._lock:
+            self._choice = choice
+            self._save("choice", choice)

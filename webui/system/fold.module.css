@@ -1,0 +1,190 @@
+/* 畳んだ行（Fold.tsx） */
+/* 行の後ろに添える札: 名前より小さく控えめに */
+.sessionTag {
+  flex: none;
+  padding: 0 6px;
+  color: var(--ink-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+/* ツール・コマンド・知らせの行: 同じ形の畳んだ 1 行「▸ アイコン 名前」。名前もアイコンも薄い色 */
+.fold {
+  margin: 2px 0;
+}
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 0;
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary::before {
+  content: "▸";
+  flex: none;
+}
+.fold[open] > summary::before {
+  content: "▾";
+}
+.foldIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.foldName {
+  flex: none;
+  font-family: var(--font-mono);
+}
+/* 「shell」の行の説明: 名前の後に普通の文字で（色は名前と同じ）。閉じているときは 1 行で …（なぞると全文）、開いたら折り返して全文。下の本文の等幅のコマンドの上に来る */
+.foldDesc {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fold[open] > summary > .foldDesc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 本文の 1 行目: 余った幅に 1 行で出す。先に縮むのはこちらで、宛先と題は残す。色は宛先より薄くする。開いても行の見た目を変えないので、題も折り返さない */
+.foldPeek {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fold[open] > summary[data-peek] > .foldDesc {
+  white-space: nowrap;
+}
+.fold:not(.foldErr) > summary[data-peek] :is(.foldName, .foldDesc) {
+  color: var(--ink-soft);
+}
+/* 説明の無い行は名前が縮み、後ろの時間を切らさない。開いたら折り返して全文 */
+.fold > summary:not(.foldTop) > .foldName {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fold[open] > summary:not(.foldTop) > .foldName {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 経過とかかった時間: 説明の後ろに、縮めない。数字の幅をそろえて、1 秒ごとに増えても揺れない */
+.foldElapsed {
+  flex: none;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+/* 説明が折り返しても ▸・アイコン・名前は 1 行目にそろえる（行の高さ 20px に 14px のアイコン） */
+.fold > summary.foldTop {
+  align-items: flex-start;
+}
+.foldTop > .foldIcon,
+.foldTop > .foldIconBox {
+  margin-top: 3px;
+}
+/* 裏の作業の終わりの印（動いている間は .foldLamp）: アイコンの右下に重ねる。地の色の縁で、アイコンの線と分ける。右にはみ出す分は名前との間（gap 6px）に収め、名前の位置は変えない */
+.foldIconBox {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.bgMark {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  display: inline-flex;
+  width: 11px;
+  height: 11px;
+  padding: 0.5px;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--ink-sub);
+}
+.bgMark svg {
+  width: 100%;
+  height: 100%;
+  stroke-width: 3;
+}
+/* 外から止めた: 四角 */
+.bgMark i {
+  margin: auto;
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+}
+.bgMark_done {
+  color: var(--ok);
+}
+.bgMark_fail {
+  color: var(--bad);
+}
+/*
+ * 結果を待っているツールの行のランプ: 名前の後の「…」の代わりに、アイコン（14px）の右下に小さな丸。
+ * --accent で 1 秒周期の明滅（動きを減らす設定では点いたまま）。
+ * 地の色の輪でアイコンの線と分ける。右にはみ出す分は名前との間（gap 6px）に収める。なぞると何を実行中か（title）
+ */
+.foldLamp {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .foldLamp {
+    animation: pulse 1s ease-in-out infinite;
+  }
+}
+.foldErr > summary {
+  color: var(--bad);
+}
+.foldBody {
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 4px 0 10px 16px;
+  padding: 8px 10px;
+  color: var(--ink-sub);
+  border-left: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.foldBody[data-extra] {
+  max-height: none;
+}
+.label {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink-faint);
+}
+.label:first-child {
+  margin-top: 0;
+}
+.partText {
+  display: block;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}

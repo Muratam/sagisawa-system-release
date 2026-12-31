@@ -1,0 +1,186 @@
+/* 作業中の欄の一番上の使用量（Usage.tsx）。列は左から、アイコン・帯・割合・残り時間。色と文字は base.css の変数だけ */
+.usage {
+  display: grid;
+  grid-template-columns: auto minmax(24px, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 7px;
+  padding: 6px 6px 8px;
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+}
+.row {
+  display: contents;
+}
+/* 使った割合の帯と、今の目安の縦線 */
+.gauge {
+  position: relative;
+  height: 10px;
+  background: var(--surface-3);
+  border-radius: 2px;
+}
+.fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  border-radius: 2px 0 0 2px;
+}
+.ideal {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 0;
+  border-left: 2px solid var(--ok);
+  transform: translateX(-1px);
+}
+
+/* ---- サーバー: 等しい幅の 3 枠 ---- */
+.host {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hostItem {
+  --tone: var(--accent);
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 4px;
+  min-width: 0;
+  padding: 3px 6px 6px;
+  overflow: hidden;
+}
+.hostItem[data-tone="warn"] {
+  --tone: var(--warn);
+}
+.hostItem[data-tone="bad"] {
+  --tone: var(--bad);
+}
+.hostName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hostPct {
+  color: var(--ink);
+  font-family: var(--font-mono);
+}
+.hostItem[data-tone] .hostPct {
+  color: var(--tone);
+}
+.hostItem[data-tone="bad"] .hostPct {
+  font-weight: 600;
+}
+.hostBar {
+  grid-column: 1 / -1;
+}
+.hostBar .fill {
+  background: var(--tone);
+}
+.hostOld {
+  flex: none;
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+/* ---- 利用枠 ---- */
+.usage .bar {
+  height: 6px;
+}
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+/* 長い名前は切り、帯の幅を残す（全文は title） */
+.label {
+  max-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.66rem;
+}
+.pct {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  text-align: right;
+}
+.left {
+  font-family: var(--font-mono);
+  word-break: keep-all;
+}
+@container (max-width: 360px) {
+  .leftWord {
+    display: none;
+  }
+}
+.none {
+  grid-column: 2 / -1;
+  color: var(--ink-faint);
+}
+/* リセット済みの帯は、前の期間の値 */
+.usage [data-passed] .fill {
+  opacity: 0.45;
+}
+
+/* Antigravity: アイコンと 2 本の帯をまとめて押せるようにし、列はほかの行とそろえる */
+.usage .pair {
+  position: relative;
+  display: grid;
+  grid-column: 1 / 3;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.bars {
+  display: grid;
+  grid-template-rows: 3px 6px;
+  gap: 3px;
+}
+.bars .gauge {
+  height: auto;
+}
+.bars .fill {
+  min-width: 3px;
+}
+.bars > .gauge:first-child {
+  background: color-mix(in srgb, var(--c3) 32%, var(--surface-3));
+}
+.bars > :first-child .fill {
+  background: var(--c3);
+}
+.bars .ideal {
+  top: -1px;
+  bottom: -1px;
+}
+.detail {
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  left: 0;
+  width: max-content;
+  max-width: calc(100% + 5rem);
+  padding: 4px 8px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  text-wrap: balance;
+}
+
+/* ---- 前の値の時刻 ---- */
+.foot {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.66rem;
+  line-height: 1.3;
+  text-align: right;
+}

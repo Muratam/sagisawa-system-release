@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="dark">
+    <title>鷺沢システム</title>
+    <!-- ビルドした画面が動かなくても見えるように、色はここに書く。値は webui/shared/styles/base.css にそろえる。 -->
+    <style>
+      html:root, :root body { height: auto; background: #0e1419; }
+      body { min-width: 360px; margin: 0; color: #e3eaef; font: 14px/1.6 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+      /* 拡大していて画面が 360px より狭くても、緊急停止は横に送らずに見える。 */
+      header { position: sticky; top: 0; left: 0; z-index: 1; box-sizing: border-box; width: 100vw; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #0a0f13; border-bottom: 1px solid #222e39; }
+      h1 { flex: 1; min-width: 0; margin: 0; font-size: 14px; font-weight: 650; }
+      img { flex: none; width: 24px; height: 24px; }
+      #stop { flex: none; min-height: 34px; padding: 4px 16px; color: #fff; background: #c5221f; border: 1px solid #c5221f; border-radius: 5px; font: inherit; font-weight: 650; cursor: pointer; }
+      #stop:hover { background: #d93a36; }
+      #stop:focus-visible { outline: 2px solid #47c8e6; outline-offset: 2px; }
+      #stop[data-halted] { color: #f26d6d; background: none; }
+      #broken { padding: 12px; overflow-wrap: anywhere; }
+      #broken p { margin: 0 0 6px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="icon48.png" alt="">
+      <h1>鷺沢システム</h1>
+      <button id="stop" type="button">緊急停止</button>
+    </header>
+    <div id="screen"></div>
+    <div id="broken" hidden>
+      <p>状態: <span id="state"></span></p>
+      <p>画面を表示できません。緊急停止は使えます。</p>
+      <p>本人の端末で sagisysctl chrome install を実行し、chrome://extensions で「鷺沢システム」を再読み込みしてください。</p>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

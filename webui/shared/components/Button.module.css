@@ -1,0 +1,66 @@
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background var(--fast),
+    border-color var(--fast);
+}
+.button:hover:enabled {
+  border-color: var(--ink-faint);
+}
+.button:active:enabled {
+  background: var(--surface-2);
+}
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.button[data-kind="primary"] {
+  color: var(--bg);
+  background: var(--ink);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+.button[data-kind="danger"] {
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-color: var(--bad);
+  font-weight: 600;
+}
+.button[data-kind="quiet"] {
+  color: var(--ink-soft);
+  background: none;
+  border-color: transparent;
+}
+.button[data-kind="quiet"]:hover:enabled {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.button[data-small] {
+  min-height: 26px;
+  padding: 1px 8px;
+  font-size: var(--text-sm);
+}
+/* 指で押せる範囲。見た目の大きさは変えない */
+.button[data-small]::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+.icon {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+}

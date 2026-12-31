@@ -1,0 +1,17 @@
+[Unit]
+Description=Sagisawa System
+
+[Service]
+WorkingDirectory={folder}
+ExecStart=:{python} -B {entry}
+StandardOutput=append:{log}
+StandardError=inherit
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+KillSignal=SIGINT
+SuccessExitStatus=130
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,2 @@
+# cmd.exe は LF だけの .cmd を読み違えることがある。CRLF のままのバイトで持ち、git に変えさせない
+*.cmd -text whitespace=cr-at-eol

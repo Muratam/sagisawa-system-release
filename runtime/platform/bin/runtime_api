@@ -1,0 +1,19 @@
+#!/bin/bash
+# Linux と macOS の会話から runtime_api [GET|POST|PUT] /パス で呼ぶ。POST・PUT は標準入力の JSON を送る。
+# 成功時だけ標準出力に応答を出す。拒否されたら標準エラーに理由を出し、22 で終了する。
+method=GET
+case ${1-} in GET | POST | PUT) method=$1; shift ;; esac
+if [[ $# != 1 || $1 != /* ]]; then
+  echo 'runtime_api [GET|POST|PUT] /PATH  省略時は GET。POST・PUT の本文は標準入力から JSON で渡します。? や & を含むパスは引用符で囲んでください。' >&2
+  exit 2
+fi
+body=()
+[[ $method = GET ]] || body=(-H 'Content-Type: application/json' -H 'Expect:' --data-binary @-)
+if answer=$(curl -q -sS -g --path-as-is --noproxy '*' --max-time 60 --fail-with-body --unix-socket "$SAGISAWA_SYSTEM_API" \
+  -X "$method" "${body[@]}" "http://sf/api/v1$1"); then
+  printf '%s\n' "$answer"
+else
+  code=$?
+  printf '%s\n' "$answer" >&2
+  exit "$code"
+fi

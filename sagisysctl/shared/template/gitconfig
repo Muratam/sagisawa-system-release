@@ -1,0 +1,10 @@
+[user]
+	name = {author}
+	email = {email}
+[init]
+	defaultBranch = main
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[core]
+	askPass =

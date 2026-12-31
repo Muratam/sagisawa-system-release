@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_name__",
+  "description": "__MSG_description__",
+  "default_locale": "ja",
+  "version": "0.6.0",
+  "minimum_chrome_version": "126",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnp0/fpsMF8m9w6CIQWgSKsWyBnpJsbNSve/CTJds/S1nQzvPZm2uRiFkZ+R54v+UPfQqkmSiKR9A1ov1TR0Z+DJJgnlg/k0alFPYrIouo0oCpJY3lVnaJZHiTA6cG0/7SAmahNVC2Yjt6zBTZPzMyfkJqukcpdYvDNFTbkrhdqILVxQHbJV/979p1i/PErK15iLTvZv/v59or/Df4KCSXYT/iXnkqwRYn2CFx4HcFUXqBbji06k2cWr9/1echjKtP2o2OsqU5tdA3W8T08grZnXWTdYgPS8mxVfjoGhcrsDjmMbD/I81GIw9WVWwuQFC/i0U+er2YfeuAbkwltbElQIDAQAB",
+  "permissions": ["alarms", "debugger", "downloads", "nativeMessaging", "scripting", "storage", "tabGroups", "tabs", "webNavigation"],
+  "host_permissions": ["file:///*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_popup": "popup.html", "default_icon": {"16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png"}
+}

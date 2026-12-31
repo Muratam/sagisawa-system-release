@@ -1,0 +1,17 @@
+[tool.mypy]
+strict = true
+# cui のパッケージは、環境の env の仮想環境のものを見る。後の方は .claude/worktrees の中のコードのためのもの。
+mypy_path = [
+    "$MYPY_CONFIG_FILE_DIR/../env/venv/lib/python3.14/site-packages",
+    "$MYPY_CONFIG_FILE_DIR/../../../../env/venv/lib/python3.14/site-packages",
+]
+
+# cui だけが使う。env がなければ、型を確かめずに通す。
+[[tool.mypy.overrides]]
+module = ["prompt_toolkit.*", "rich.*", "markdown_it.*", "pygments.*", "mdurl.*", "wcwidth.*"]
+follow_imports = "silent"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "runtime.cui.*"
+disallow_subclassing_any = false

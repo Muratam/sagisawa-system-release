@@ -1,0 +1,14 @@
+# プロジェクトの登録。保存すれば、再起動なしで反映される。空のままでも動く。
+# 全登録を AI が取得できるので、秘密を書かない。
+
+# path は、すでにあるフォルダの絶対パスか、./・../ で始まる、このファイルのフォルダからの相対パス。guide は path からの相対パスか絶対パス。
+# [projects.example]
+# path = "/home/user/example"
+# description = "見本のアプリ"
+# guide = "README.md"
+
+# 統括の初期指示文と変更通知にだけ載せる場合も同じ項目を指定する。登録名は両表を通じて一意にする。
+# [subprojects.other]
+# path = "/home/user/other"
+# description = "別のアプリ"
+# guide = "README.md"

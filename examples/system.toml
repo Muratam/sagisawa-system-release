@@ -1,0 +1,51 @@
+# 鷺沢システムの設定。環境の config/system.toml に置く。どの項目も省ける。ここにない項目を書くと誤りになる。
+# 相対パスは、環境の config/ を基準にする。config/ が別の場所へのリンクでも、基準は環境の側のまま。
+# API キーや共有鍵などの秘密の値は書かない。
+
+# プロジェクトの登録のファイル。省くと、登録は 0 件。
+projects = "projects.toml"
+
+# パートナーの設定のファイル。省くと、パートナーは 0 人。変更の反映には再起動が必要。
+# partners = "partners.toml"
+
+# 同時に進める作業の上限。書かなければ制限しない。意味は docs/api.md の「タスクの実行上限」。
+# [limits]
+# workers = 4
+
+# 会話の shell から名前で呼べる外付けコマンド。登録しただけでは、どの会話にも提供しない。変更の反映には再起動が必要。
+# 名前は英小文字で始まる英小文字・数字・_・- の 32 字まで。runtime_api など、ランタイムが用意する名前は使えない。
+# path は実行できるファイル（Windows では .exe・.cmd・.bat・.ps1）。ファイル名は登録名と違ってもよい。description は AI に渡す説明。
+# guide は AI が必要なときに読む案内で、省ける。登録や割り当ての誤りは sagisysctl status で確認する。
+# [commands.book_find]
+# path = "commands/books/search"
+# description = "書名や著者名で蔵書を検索する。"
+# guide = "commands/books/readme.md"
+
+# すべてのチャットに提供する外付けコマンド。パートナーには partners に指定したファイルで個体ごとに割り当てる。ほかの役割には提供しない。
+# [chat]
+# commands = []  # チャットにも割り当てる場合は ["book_find"]
+# すべてのチャットに Windows アプリの操作を割り当てるには、上の commands に "computer_use" を加える。既定は無効。登録は不要。本人が許可したアプリでウインドウを撮影し、部品を読み取ったり操作したりできる。マウスとキーの入力は、本人が開いた裏の画面の中だけで行う。
+
+# 別のホストの鷺沢システムとの通信。省けば何もしない。つなぐと、互いの会話の履歴やコマンドの出力を AI が読め、本人が互いを操作できる。鍵を読めた者は、本人として操作し得る。
+# 鍵は環境の secrets/link/ に置く。key はその中のファイル名で、省くと sagisawa.key。つなぐ手順は docs/peers.md。
+# [link]
+# name = "this-host"
+# listen = "127.0.0.1:18790"  # 相手を待つ側だけ
+# [link.peers]
+# waiting = {}
+# other-host = { url = "wss://example.com/system-link", key = "other-host.key" }
+# 相手の会話から、この Windows のアプリを操作させるときだけ、その相手に computer_use = true を加える。既定は無効。すでに許可したアプリも、そのまま相手の会話から使えるようになる。docs/operations.md の「別のホストから操作する」を参照。
+
+# localhost の画面の Web サーバー。省くとポートは 3110。変更の反映には Web サーバーの再起動が必要で、ランタイムの再起動は要らない。
+# [web]
+# port = 3110
+
+# 閲覧で公開するフォルダ。手元と接続先の本人・全会話が読める。登録前に docs/files.md の除外条件を確認する。
+# 環境のフォルダは、書かなくても sagisawa-system として公開され、その secrets/ と env/ はいつも除かれる。
+# [files]
+# manuals = "/srv/manuals"
+# Windows では manuals = 'D:\manuals'
+
+# [files] に登録があれば必須。実在する場所を指定する。追加で除く場所がなければ exclude = [] と書く。
+# [files_policy]
+# exclude = ["manuals:/private", "manuals:/draft.md", "sagisawa-system:/data/tmp"]

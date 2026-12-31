@@ -1,0 +1,104 @@
+/* mermaid の図（Mermaid.tsx）。文字の間に置くので、余白はコードの囲み（markdown.module.css の .code）に合わせる */
+.figure {
+  margin: 0.5em 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  line-height: 1.5;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+}
+.bar > [role="group"] {
+  display: flex;
+  margin-right: auto;
+}
+.bar button {
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 0.74rem;
+  color: var(--ink-soft);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.bar button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.bar > [role="group"] button:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.bar > [role="group"] button:last-child {
+  margin-left: -1px;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.view {
+  padding: 4px 10px 10px;
+  cursor: zoom-in;
+}
+/* 幅は、元の大きさか、画面の高さの 1.2 倍に収まる幅（Mermaid.tsx）。吹き出しからははみ出さない */
+.view img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.code {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+.dialog {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dialog .bar {
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.dialog .bar button {
+  min-width: 44px;
+  min-height: 40px;
+  font-size: 0.86rem;
+}
+.dialog .bar .close {
+  margin-left: auto;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.stage:active {
+  cursor: grabbing;
+}
+.stage img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+}
