@@ -1,5 +1,7 @@
 # シェル MCP
 
+AI に渡すツールの説明は [description.md](description.md) と [instructions.md](instructions.md) に書く。実行例と出力の読み方は [guide.md](guide.md) にまとめる（[書き方](../../docs/architecture.md#ai-に渡す文書)）。引数と権限は [\_\_init\_\_.py](__init__.py) にある。
+
 ## 接続
 
 ランタイム内で `runtime.run` の `ready` に渡す関数の例。あらかじめ `server, peer = socket.socketpair()` で接続を作り、相手側は `peer` を使う。
@@ -22,8 +24,8 @@ def ready(mcp: MCP) -> None:
 
 ## ツール
 
-- `shell(command, description, cwd, background)` は OS のシェル（Linux は Bash、Windows は PowerShell 7）で実行する。`background=true` ならすぐ番号を返す。`false` なら終了を待って番号と出力を返す。
-  - 会話のコマンドの PATH には [`runtime_api`](#runtime_api) がある。[実行中の一覧と停止](../../docs/api.md#コマンドの履歴)にも使う。
+- `shell(command, description, cwd, background)` は OS のシェル（Linux・macOS は Bash、Windows は PowerShell 7）で実行する。`background=true` ならすぐ番号を返す。`false` なら終了を待って番号と出力を返す。
+  - 会話のコマンドの PATH には [`runtime_api`](../../runtime/prompts/readme.md) がある。[実行中の一覧と停止](../../docs/api.md#コマンドの履歴)にも使う。
   - Windows では、任意の引数 `stdin`（標準入力に UTF-8 で渡す文）が加わる。1 行でも複数行でも、同じスクリプトとして動く。[終了コードの決まりとほかの違い](../../docs/architecture.md#windows-での動き)。
 - `output(number, offset=0)` は標準出力と標準エラーを最大 64 KiB 読む。続きは `next_offset`（バイト位置）から読む。
 - `open_image(path)` は画像ファイルを開き、AI に見せる。
@@ -34,34 +36,6 @@ def ready(mcp: MCP) -> None:
 `shell` と `output` は UTF-8 の文字の途中で区切られた場合、その文字の先頭を `next_offset` にする。`more` が真ならすぐに続きを読める。実行中（`returncode` が null）で未確定のバイトだけが残るときは `more` が偽になるので、時間を置いて同じ位置から読む。終了時に途切れた末尾を含め、不正なバイト列は「�」に置換する。Windows では、UTF-8 でない行を OS の文字コードで読み、CRLF を LF にする。`next_offset` はどちらも元のバイト位置。
 
 成功時の `content[0].text` は JSON。実行時のエラーは `isError` が真で本文はエラーの説明。メソッド・名前・引数の誤りは ValueError。
-
-## runtime_api
-
-`runtime_api [GET|POST|PUT] /パス` で[ローカル API](../../docs/api.md) を呼ぶ。`/api/v1` は書かない。クエリを含むパスは引用符で囲む。GET は省略でき、標準入力を読まない。
-
-```sh
-runtime_api /tasks
-runtime_api '/tasks?completed=false' | jq '.[].short'
-runtime_api '/tasks?host=desktop-pc'
-```
-
-出力が大きいと、CLI が一部を省いて AI に渡すことがある。`jq` で項目を絞るか、応答をファイルに保存して必要な箇所を読む。
-
-POST・PUT の本文は標準入力に JSON で渡す。本文が不要なら `runtime_api POST /tasks/T1/start` のように呼べる。Bash の `while read` の中では残りの行を読ませないよう、本文のない POST・PUT に `</dev/null` を付ける。
-
-```bash
-runtime_api PUT /title <<< '{"title":"週末の旅行"}'
-```
-
-PowerShell では `shell` の `stdin` に JSON を指定するか、パイプで渡す。
-
-```powershell
-'{"title":"週末の旅行"}' | runtime_api PUT /title
-```
-
-成功時は応答の JSON だけを標準出力に出す。失敗時は標準出力を空にし、理由を標準エラーに出す。終了コードは成功なら 0、API の拒否なら 22、引数の誤りなら 2、その他の失敗も 0 以外。Bash でパイプの途中の失敗を終了コードに反映するには `set -o pipefail` を使う。
-
-制限時間は Linux では curl の実行全体で 60 秒、Windows では通信が途絶えてから 60 秒。時間切れでコマンドが失敗しても書き込みは済んでいることがある。送り直す前に実際の状態を確かめる。
 
 ## 実装の交換
 

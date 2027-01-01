@@ -41,7 +41,7 @@ export function Talk({ sys, call, active, onPick }: { sys: System; call: Call; a
 /** パートナーの今の会話がつながらなければ、そのパートナー */
 const lostOf = (call: Call, state: System["state"]) => {
   const partner = partnerOf(call, state.status);
-  return partner?.failure && partner.conversation === call.id ? partner : null;
+  return partner?.failure && partner.conversation_id === call.id ? partner : null;
 };
 
 /** 会話が止まっている・つながらないときの帯（使えるなら何も出さない） */
@@ -84,11 +84,11 @@ function Log({ sys, call, onPick }: { sys: System; call: Call; onPick: (id: stri
   const attached = sys.attached.filter((x) => x.to === id);
   const loose = looseFiles(files);
   // ワーカーへの依頼は統括から届く。送り元の記録が無ければ、ワーカーの会話では担当の統括とみなす
-  const lead = call.task?.supervisor;
+  const lead = call.task?.supervisor_id;
   const from = (m: Message): Call | Who | "supervisor" | null => {
-    const c = calls.find((x) => x.id === m.sender);
+    const c = calls.find((x) => x.id === m.sender_id);
     // 一覧に無い会話から届いた文を、本人の発言にしない
-    if (m.sender && !c) return { name: m.sender, provider: null };
+    if (m.sender_id && !c) return { name: m.sender_id, provider: null };
     return c ?? (isWorker(call) && m.source === "user" ? (calls.find((x) => x.id === lead) ?? "supervisor") : null);
   };
   return (
@@ -119,7 +119,7 @@ function Log({ sys, call, onPick }: { sys: System; call: Call; onPick: (id: stri
                       m={m}
                       name={"role" in who ? (partnerOf(who, state.status)?.name ?? roleName(who.role)) : who.name}
                       face={who.provider}
-                      report={"role" in who ? (isWorker(who) ? who.number : "") : m.sender ? who.name : ""}
+                      report={"role" in who ? (who.task_id ?? "") : m.sender_id ? who.name : ""}
                       title={noticeTitle(m, calls)}
                       to={replyTo(m, calls, isPartner(call))}
                       spot={spot?.message === m.id}
@@ -272,7 +272,7 @@ const Row = memo(
     // ほかの会話への返答は、生成途中から畳む（確定しても同じ行のままで、開閉が変わらない）。本人への答えや頼みごとが隠れないように、追加指示が入った返答と needs_user の印が付いた返答は畳まない。
     // 終わった返答に追加指示が入ったかは、経過を読むまで分からない。見える前に読むので、それまでは畳んでおく
     const asks = replyAsksUser(m, p);
-    const fold = !!to && !asks && (p ? !p.steps.some((x) => x.kind === "steer" && x.state !== "failed") : m.status === "pending" || !m.steps || !!onOpen);
+    const fold = !!to && !asks && (p ? !p.steps.some((x) => x.kind === "steer" && x.state !== "failed") : m.status === "pending" || !m.step_count || !!onOpen);
     const text = m.status === "completed" ? (m.answer ?? "") : m.status === "pending" && fold ? (p?.draft ?? "") : "";
     return (
       <div className={s.said} data-message={m.id} data-spot={spot || undefined} tabIndex={spot ? -1 : undefined}>
@@ -283,7 +283,7 @@ const Row = memo(
             <Others files={given} load={load} />
           </UserBubble>
         )}
-        {m.added ? <Added key={place} id={id} message={m.id} read={readAdded} stay={stay} hold={hold} /> : null}
+        {m.has_added ? <Added key={place} id={id} message={m.id} read={readAdded} stay={stay} hold={hold} /> : null}
         <Steps m={m} p={p} provider={provider} jobs={jobs} onOpen={onOpen} draft={!fold} onReuse={onReuse} />
         <Card files={made} load={load} />
         {m.status === "unknown" ? <p className={`${s.failedRow} ${s.unknownRow}`}>結果不明</p> : null}

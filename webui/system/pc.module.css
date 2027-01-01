@@ -1,0 +1,558 @@
+/* 右の欄の「PC 操作」（Pc.tsx）と、そのダイアログ（PcDialog.tsx）、左に出す設定（PcSettings.tsx） */
+.pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 2px 6px 8px 0;
+  overflow-wrap: anywhere;
+}
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.pane > * + * {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 6px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.count,
+.total {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+.count {
+  min-width: 1.7em;
+  padding: 0 6px;
+  color: var(--bg);
+  background: var(--warn);
+  border-radius: 999px;
+  line-height: 1.6;
+  text-align: center;
+}
+.note {
+  padding: 0 6px;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+.stale,
+.warn {
+  color: var(--warn);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+.stale {
+  padding: 0 6px;
+}
+.mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.failed {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+  padding: 6px 8px;
+  color: var(--bad);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+.failed[data-unsure] {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: var(--warn);
+}
+.failed .more {
+  display: block;
+  margin-top: 2px;
+}
+.failed .close {
+  display: grid;
+  margin: -4px -6px;
+  padding: 6px;
+  color: inherit;
+  background: none;
+  border: 0;
+}
+
+/* ---- 確認待ち ---- */
+.ask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+}
+.ask[data-final] {
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--surface);
+  border-color: var(--bad);
+}
+.askHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.askText {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.askName {
+  font-weight: 600;
+}
+.sub {
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.end {
+  margin-left: auto;
+}
+
+.none {
+  font-weight: 400;
+}
+
+/* ---- 連携中 ---- */
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 6px;
+  border-radius: var(--radius-sm);
+}
+.entry:not([data-on]):has(> .open:hover) {
+  background: var(--surface-2);
+}
+.entry[data-on] {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.entry > button {
+  flex: none;
+}
+.entry > .open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 0 5px 6px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+}
+/* ホストの印を縦にそろえる */
+.open > span:first-of-type {
+  min-width: 6.5em;
+}
+/* 狭い幅で長いホストの名前は縮め、ボタンに重ねない */
+.open > span:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.unknown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 6px;
+}
+.unknown > :is(.note, .stale) {
+  padding: 0;
+}
+.lamp {
+  width: 9px;
+  height: 9px;
+}
+/* 一覧では文字を添えないので、途中（半分だけ塗る）と接続中を形でも分ける */
+.lamp[data-tone="run"] {
+  background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.84rem;
+}
+
+/* ---- 一覧の行 ---- */
+.list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.group .row {
+  flex-wrap: nowrap;
+  gap: 5px;
+  padding: 6px;
+  border-top: 0;
+}
+.group .row > :is(.sub, button) {
+  flex: none;
+}
+/* 配信の名前 */
+.stream {
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+/* 日付が付くときは時刻の上に重ね、題名の幅を残す */
+.seen {
+  width: min-content;
+  overflow-wrap: normal;
+  line-height: 1.3;
+  text-align: right;
+}
+.clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.origin {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  white-space: pre-wrap;
+}
+/* 設定の行。選ぶ欄の幅と位置を縦にそろえる。「権限」（permit）は、消すボタンのない行でも名前をそろえる */
+.permit,
+.assign {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 72px 30px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-width: 0;
+}
+.assign {
+  grid-template-columns: 88px minmax(0, 1fr); /* 「C1234」「未割当」が入る */
+  column-gap: 12px;
+}
+[data-wide="true"] .assign {
+  grid-template-columns: 142px minmax(0, 1fr); /* ホスト名を付けた「sagisawa:C283」の番号まで入る */
+}
+:is(.permit, .assign) > .askText {
+  grid-column: -2;
+}
+:is(.permit, .assign) > label > :last-child {
+  flex: 1;
+}
+
+/* ---- ダイアログ ---- */
+.dialog {
+  width: min(640px, calc(100vw - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 20px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-size: 0.88rem;
+}
+.dialog::backdrop {
+  background: rgb(5 8 12 / 0.6);
+}
+.frame {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 22px);
+}
+.dialogHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.dialogHead h2 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 650;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.body:focus {
+  outline: none;
+}
+.body > :is(.note, .stale),
+.settings :is(.note, .stale) {
+  padding: 0;
+}
+.lead {
+  color: var(--ink-sub);
+}
+.lead b {
+  color: var(--ink);
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.facts > div {
+  display: contents;
+}
+.facts dt {
+  color: var(--ink-soft);
+}
+.facts dd {
+  margin: 0;
+}
+.final,
+.lack {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-weight: 600;
+}
+.final :is(svg),
+.lack :is(svg) {
+  margin-top: 0.2em;
+}
+.final {
+  color: var(--bad);
+}
+.lack {
+  color: var(--warn);
+}
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.content h3 {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.content dl,
+.content dd {
+  margin: 0;
+}
+.content dl {
+  display: grid;
+  gap: 8px;
+}
+.content dt {
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+}
+.content dd,
+.long {
+  white-space: pre-wrap;
+}
+.content dd[data-empty] {
+  color: var(--ink-faint);
+}
+.file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ---- 設定 ---- */
+.settings {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 860px;
+  padding: 14px 0 24px;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+}
+.state[data-tone="warn"] {
+  color: var(--warn);
+}
+.state[data-tone="bad"] {
+  color: var(--bad);
+}
+.state > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settingsHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 43px;
+  border-bottom: 1px solid var(--line);
+}
+.settingsHead > [role="tablist"] {
+  flex: none;
+  border-bottom: 0;
+}
+.target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.target > button {
+  flex: none;
+}
+/* 入りきらない長いホストの名前は縮める */
+.target > span {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.backName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.subHead {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.tabs {
+  display: contents;
+}
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tools > button {
+  flex: none;
+}
+.search {
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 10px;
+  color: var(--ink);
+  background: var(--bg-side);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-size: 16px; /* これより小さいと、iOS が入力のときに拡大する */
+}
+/* ヘッダを 1 段に収める。隠す文字は、読み上げには残す */
+@container (max-width: 560px) {
+  .roomy {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .settingsHead {
+    gap: 6px;
+  }
+  .target {
+    gap: 6px;
+  }
+  .settingsHead [role="tab"] {
+    padding-inline: 8px;
+  }
+  .settingsHead [role="tab"]::after {
+    inset-inline: 6px;
+  }
+  .target > button {
+    padding-inline: 8px;
+  }
+}
+@container (max-width: 330px) {
+  .target .state > span {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+  .settingsHead,
+  .target {
+    gap: 4px;
+  }
+  .settingsHead [role="tab"] {
+    padding-inline: 5px;
+  }
+  .settingsHead [role="tab"]::after {
+    inset-inline: 4px;
+  }
+  .target > button {
+    padding-inline: 6px;
+  }
+}

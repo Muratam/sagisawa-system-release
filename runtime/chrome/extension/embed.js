@@ -1,7 +1,7 @@
 // ページの中で、埋め込みの枠（iframe）を外側の文書から見る部分（Content Script）。page.js の後に入れ、同じ場所で動く。frames.js が呼ぶ。
 //
 // 枠の要素と中の文書は、window の中の何番目の枠か（index）で対応させる。shadow DOM の中の枠は番号に入らないので、-1 になる。
-const indexOf = (view) => Array.from({ length: window.length }, (_, i) => i).find((i) => window[i] === view) ?? -1;
+const indexOf = (view, outer = window) => Array.from({ length: outer.length }, (_, i) => i).find((i) => outer[i] === view) ?? -1;
 
 function embedded(index) {
   const found = [];
@@ -14,6 +14,14 @@ function embedded(index) {
   visit(document);
   if (found.length > 1) throw new Refused("unframed");
   return found[0];
+}
+
+// 枠（el）の中の点を、この文書での点に直す関数
+function outerPoint(el) {
+  const { x, y, width } = el.getBoundingClientRect();
+  const { paddingLeft, paddingTop } = getComputedStyle(el);
+  const scale = width / el.offsetWidth;
+  return (point) => ({ x: x + (el.clientLeft + parseFloat(paddingLeft) + point.x) * scale, y: y + (el.clientTop + parseFloat(paddingTop) + point.y) * scale });
 }
 
 // 枠の中の操作が何のためかを表す、外側の文。ダイアログの中ならその文、なければ枠のすぐ前の見出し。
@@ -50,10 +58,8 @@ Object.assign(operations, {
         return { wait: "focus" };
       }
     } else {
-      const { x, y, width } = el.getBoundingClientRect();
-      const { paddingLeft, paddingTop } = getComputedStyle(el);
-      const scale = width / el.offsetWidth;
-      point = { x: x + (el.clientLeft + parseFloat(paddingLeft) + box.x) * scale, y: y + (el.clientTop + parseFloat(paddingTop) + box.y) * scale };
+      const { x, y } = el.getBoundingClientRect();
+      point = outerPoint(el)(box);
       const away = outside(point);
       const top = at(point);
       if (away || top !== el) {

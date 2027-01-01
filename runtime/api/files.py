@@ -16,7 +16,7 @@ def handle(
     files = calls.files
     try:
         if operation == "attachments":
-            return files.listing(calls.history(identifier).id)
+            return {"items": files.listing(calls.history(identifier).id)}
         if operation == "download":
             offset = parse_offset(query)
             data, more = files.read(identifier, offset)
@@ -51,7 +51,7 @@ def handle_browsing(control: Control, operation: str, query: str, sender: Sender
             return 200, encode(browse.answer(operation.removeprefix("browse").lower(), query, control.place,
                                              visiting=isinstance(sender, Guest) and bool(sender.host)))
         except browse.Refused as error:
-            return error.code, encode({"error": str(error), **({"closed": error.closed} if error.closed else {})})
+            return error.code, encode({"error": str(error), **({"closed_reason": error.closed} if error.closed else {})})
         except Exception:  # 文に場所や内容が入り得るので、載せない。
             return 500, encode({"error": "Internal Server Error"})
 

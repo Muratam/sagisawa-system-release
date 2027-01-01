@@ -42,6 +42,7 @@ sealed partial class Elements
                 if (Look(part.Element.BuildUpdatedCache(request)) is var now && now.Print != part.Print)  // 調べる間に、別の物に変わったかもしれない。
                     throw new Refused("changed", new { target = Give(window, now, frame) });
                 begin();
+                Show(operation, window, now, frame);
                 error = Send(run);
                 if (error == Invalid && operation == "fill" && Unchanged(part))
                     throw new Refused("rejected");

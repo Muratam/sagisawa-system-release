@@ -9,9 +9,10 @@ namespace ComputerUse;
 
 /// <summary>
 /// 作業プロセス（Work.cs）を、会話ごとに 1 つ動かす。期限を過ぎたら、そのプロセスだけを終わらせる。
-/// トレイ・許可の画面・ほかの会話の作業は、相手のアプリが固まっても続く。arguments は、作業プロセスの役割（Program.cs）。
+/// トレイ・本人の画面からの管理・ほかの会話の作業は、相手のアプリが固まっても続く。arguments は、作業プロセスの役割（Program.cs）。
+/// marked には、作業の途中で届いた操作の位置と種類（Mark）を渡す。すぐに戻ること。
 /// </summary>
-sealed class Worker(string arguments) : Doer
+sealed class Worker(string arguments, Action<JsonElement> marked) : Doer
 {
     readonly Lock guard = new();  // process と、止められたかを守る。
     Process? process;
@@ -22,22 +23,26 @@ sealed class Worker(string arguments) : Doer
         var running = Running();
         using var due = new System.Threading.Timer(_ => Kill(running), null, Within(given), Timeout.Infinite);
         var clock = Stopwatch.StartNew();
-        string? line = null;
+        JsonElement? answer = null;
         var begun = false;
         try
         {
             running.StandardInput.WriteLine(JsonSerializer.Serialize(new { operation, target, given, approved }));
-            line = running.StandardOutput.ReadLine();
-            if (begun = line == Work.Begun)
-                line = running.StandardOutput.ReadLine();
+            while (answer is null && running.StandardOutput.ReadLine() is { } line)
+                if (line == Work.Begun)
+                    begun = true;
+                else if (JsonDocument.Parse(line).RootElement is var said && said.TryGetProperty("mark", out var mark))
+                    marked(mark);
+                else
+                    answer = said;
         }
         catch (IOException) { }  // 終わらせた。
-        if (line is null)
+        if (answer is not { } found)
         {
             Stop();
             throw new Refused(Closed ? "stopped" : clock.ElapsedMilliseconds >= Within(given) ? "stuck" : "failed", outcome: begun ? Outcome.Unknown : Outcome.Stopped);
         }
-        return Reply.Open(JsonDocument.Parse(line).RootElement);
+        return Reply.Open(found);
     }
 
     Process Running()

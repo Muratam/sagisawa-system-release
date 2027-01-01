@@ -4,7 +4,7 @@ static class Program
 {
     /// <summary>
     /// 最初の引数で役割を選ぶ。
-    /// tray はランタイム（runtime/computer_use/connection.py）が起動する窓口で、トレイ・許可・窓の担当を受け持つ。
+    /// tray はランタイム（runtime/computer_use/connection.py）が起動する窓口で、トレイ・許可・窓の担当と、本人の画面からの管理（Manage.cs）を受け持つ。
     /// work は窓口（Worker.cs）が起動する作業プロセスで、相手のアプリに触れる。固まれば、窓口がこれだけを終わらせる。
     /// back は裏の画面の表示の窓（View.cs）、hand はその中の操作役（Hand.cs）で、どちらも窓口（Back.cs）が起動する。
     /// stream は配信の合成役（Stage.cs）で、窓口（Streams.cs）が配信のある間だけ起動する。stream back は裏の画面の取得役（Feeder.cs）で、操作役が起動する。

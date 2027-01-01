@@ -191,7 +191,7 @@ def probe(name: str, *args: str) -> None:
         time.sleep(1)  # 起動した親が先に終わるのを待つ。
         address = HERE.api
         body = json.dumps({"to": "supervisor", "text": "孫から"}).encode()
-        found = [call(address, "POST", "/messages", body)[0], call(address, "GET", "/conversations/C1/details?message=1&after=0")[0]]
+        found = [call(address, "POST", "/self/messages", body)[0], call(address, "GET", "/conversations/C1/messages/1/steps?after=0")[0]]
         Path(args[0] + ".new").write_text(json.dumps(found))
         Path(args[0] + ".new").replace(args[0])
     elif name == "forge":  # 本人だけの操作を試す。
@@ -199,7 +199,7 @@ def probe(name: str, *args: str) -> None:
         found = [call(HERE.api, method, path, body)[0] for method, path, body in (
             ("GET", "/tasks", b""), ("POST", "/conversations/C1/messages", b'{"text": "x"}'),
             ("POST", "/conversations/SV1/messages", b'{"text": "x"}'), ("POST", "/restart", b"{}"),
-            ("GET", "/conversations/C1/prompt", b""), ("GET", "/conversations/C1/details?message=1&after=0", b""))]
+            ("GET", "/conversations/C1/prompt", b""), ("GET", "/conversations/C1/messages/1/steps?after=0", b""))]
         Path(args[0] + ".new").write_text(json.dumps(found))
         Path(args[0] + ".new").replace(args[0])
     elif name == "tell":  # 起動識別子を添えた、本人の操作を試す。
@@ -453,7 +453,7 @@ class Check:
         expect(code, 202)
 
         def answered() -> Any:
-            found = next(m for m in self.api("GET", f"/conversations/{conversation}/messages")[1] if m["id"] == sent["message"])
+            found = next(m for m in self.api("GET", f"/conversations/{conversation}/messages")[1]["items"] if m["id"] == sent["message_id"])
             if found["status"] in ("failed", "unknown"):
                 raise AssertionError(f"発言が {found['status']}（{found.get('reason')}）")
             return found["answer"]
@@ -569,12 +569,12 @@ class Check:
                     raise AssertionError("ほかのユーザーが使えるのに通ります")
 
     def identity(self) -> None:
-        expect(self.api("GET", "/conversations/C1/details?message=1&after=0")[0], 200)
-        expect(self.api("POST", "/messages", {"to": "supervisor", "text": "x"})[0], 403)
+        expect(self.api("GET", "/conversations/C1/messages/1/steps?after=0")[0], 200)
+        expect(self.api("POST", "/self/messages", {"to": "supervisor", "text": "x"})[0], 403)
 
     def metrics(self) -> str:
         """CPU は、画面と同じく 2 回の差から割合を出す。"""
-        names = {"cpu": ["busy", "cores", "total"], "memory": ["total", "used"], "storage": ["free", "total", "used"]}
+        names = {"cpu": ["busy", "core_count", "total"], "memory": ["total", "used"], "storage": ["free", "total", "used"]}
 
         def read() -> Any:
             code, found = self.api("GET", "/host-metrics")
@@ -586,31 +586,31 @@ class Check:
         now = read()
         cpu, memory, storage = (now[part] for part in names)
         busy, total = (cpu[name] - before["cpu"][name] for name in ("busy", "total"))
-        expect((total > 0, 0 <= busy <= total, cpu["cores"] > 0), (True, True, True))
+        expect((total > 0, 0 <= busy <= total, cpu["core_count"] > 0), (True, True, True))
         expect(0 < memory["used"] < memory["total"], True)
         expect(0 <= storage["free"] <= storage["total"] - storage["used"] < storage["total"], True)
         expect(self.ask("GET", "/host-metrics", by="C1")[0], 0)
-        return (f"CPU {busy / total:.0%}（{cpu['cores']} コア）・メモリ {memory['used'] / memory['total']:.0%}"
+        return (f"CPU {busy / total:.0%}（{cpu['core_count']} コア）・メモリ {memory['used'] / memory['total']:.0%}"
                 f"・ストレージ {storage['used'] / storage['total']:.0%}")
 
     def spoken(self) -> None:
         text = '日本語 "引用符" %PATH% & | < > ^ ! \\ $HOME `x`\n2 行目 é😀'
-        expect(self.ask("POST", "/messages", {"to": "supervisor", "text": text}, by="C1")[0], 0)
-        heard = self.api("GET", f"/conversations/{self.front}/messages")[1][-1]
-        expect((heard["text"], heard["sender"]), (text, "C1"))
+        expect(self.ask("POST", "/self/messages", {"to": "supervisor", "text": text}, by="C1")[0], 0)
+        heard = self.api("GET", f"/conversations/{self.front}/messages")[1]["items"][-1]
+        expect((heard["text"], heard["sender_id"]), (text, "C1"))
         code, answer = self.ask("POST", "/restart", {}, by="C1")
         expect((code, answer["error"]), (22, RESERVED))
-        expect(self.ask("GET", "/conversations/C1/details?message=1&after=0", by="C1")[0], 22)
+        expect(self.ask("GET", "/conversations/C1/messages/1/steps?after=0", by="C1")[0], 22)
 
     def requested(self) -> None:
         """シェルからの runtime_api の使い方を確かめる。絞り込み、複数の操作、パイプ、変数、大きな応答、失敗時の出力。"""
-        code, marked = self.ask("PUT", "/response/metadata", {"needs_user": True}, by="C1")
-        last = self.api("GET", "/conversations/C1/messages")[1][-1]
-        expect((code, marked), (0, {"conversation": "C1", "message": last["id"], "response_metadata": last["response_metadata"]}))
+        code, marked = self.ask("PUT", "/self/response/metadata", {"needs_user": True}, by="C1")
+        last = self.api("GET", "/conversations/C1/messages")[1]["items"][-1]
+        expect((code, marked), (0, {"conversation_id": "C1", "message_id": last["id"], "response_metadata": last["response_metadata"]}))
         expect(self.api("GET", "/conversations/C1")[1]["needs_user"], True)
         expect(self.ask("POST", "/supervisor/ready", {})[0], 22)
         title = '題 "引用" $x `y` é😀'
-        expect(self.ask("PUT", "/title", {"title": title}, by="C1")[0], 0)
+        expect(self.ask("PUT", "/self/title", {"title": title}, by="C1")[0], 0)
         read = f'{platform.CALL}"{sys.executable}" -c "import json,sys; print(json.load(sys.stdin)[\'title\'] == sys.argv[1])" \'{title}\''
         found = self.run(f"runtime_api /conversations/C1 | {read}")
         expect((found["output"], found["returncode"]), ("True\n", 0))
@@ -635,12 +635,12 @@ class Check:
         """返答後も続くコマンドは同じ会話に属するが、印を付ける返答はもうない。"""
         mark, body = self.root / "later", '{"needs_user":true}'
         wait_for = f'{self.me} probe await "{mark}"'
-        number = self.run(f"{wait_for}; '{body}' | runtime_api PUT /response/metadata; runtime_api /conversations/C1/prompt" if WINDOWS else
-                          f"{wait_for}; echo '{body}' | runtime_api PUT /response/metadata; runtime_api /conversations/C1/prompt", background=True)["number"]
+        number = self.run(f"{wait_for}; '{body}' | runtime_api PUT /self/response/metadata; runtime_api /conversations/C1/prompt" if WINDOWS else
+                          f"{wait_for}; echo '{body}' | runtime_api PUT /self/response/metadata; runtime_api /conversations/C1/prompt", background=True)["number"]
         mark.write_text("go")
         wait(lambda: self.api("GET", f"/jobs/{number}")[1]["state"] == "finished")
         expect(self.api("GET", f"/jobs/{number}")[1]["returncode"], 22)
-        expect([m.get("response_metadata") for m in self.api("GET", "/conversations/C1/messages")[1][-1:]], [None])
+        expect([m.get("response_metadata") for m in self.api("GET", "/conversations/C1/messages")[1]["items"][-1:]], [None])
 
     def orphan(self) -> None:
         mark = self.root / "orphan"
@@ -661,14 +661,14 @@ class Check:
             return
         if MACOS:
             return self._apart()
-        before = {name: len(self.api("GET", f"/conversations/{name}/messages")[1]) for name in ("C1", "SV1")}
+        before = {name: len(self.api("GET", f"/conversations/{name}/messages")[1]["items"]) for name in ("C1", "SV1")}
         for number, form in enumerate(("setsid --wait {}", "nohup setsid {} > /dev/null 2>&1 & sleep 0.3",
                                        "(setsid sh -c '{} &' &); sleep 0.3")):  # 分かれる前に終わると、一緒に止まる。
             mark = self.root / f"forge{number}"
             self.run(form.format(f'{self.me} probe forge "{mark}"'))
             wait(mark.exists)
             expect((form, json.loads(mark.read_text())), (form, [200, 403, 403, 403, 403, 403]))
-        now = {name: self.api("GET", f"/conversations/{name}/messages")[1] for name in before}
+        now = {name: self.api("GET", f"/conversations/{name}/messages")[1]["items"] for name in before}
         expect([m["text"] for name in now for m in now[name][before[name]:] if "probe forge" not in m["text"]], [])
 
     def _apart(self) -> None:
@@ -705,7 +705,7 @@ class Check:
             pid = int(wait(mark.read_text))
             time.sleep(1)  # exec が済むのを待つ。
             who, marked = macos.processes.responsible(pid), macos.processes.variable(pid, macos.MARK)
-            expect(self.api("POST", f"/jobs/{number}/stop", {}), (200, {"number": number, "returncode": -9}))
+            expect(self.api("POST", f"/jobs/{number}/stop", {}), (200, {"id": number, "returncode": -9}))
             left = macos.processes.find(pid)
             found.append(f"{name}: 責任者 {'自分' if who == pid else '別'}・印 {'あり' if marked else 'なし'}・{'限界として残った（異常ではない）' if left and name != 'Python' else '残った' if left else '止まった'}")
             if left:
@@ -786,9 +786,9 @@ class Check:
     def files(self) -> None:
         room = self.data / "workspaces/chats/C1"
         (room / "報告 1.md").write_text("中身", encoding="utf-8")
-        code, given = self.ask("POST", "/attachments", {"path": "報告 1.md"}, by="C1")
+        code, given = self.ask("POST", "/self/attachments", {"path": "報告 1.md"}, by="C1")
         expect((code, given["name"], given["size"]), (0, "報告 1.md", 6))
-        expect(self.ask("POST", "/attachments", {"path": str(self.data / "runtime/state.sqlite3")}, by="C1")[0], 22)
+        expect(self.ask("POST", "/self/attachments", {"path": str(self.data / "runtime/state.sqlite3")}, by="C1")[0], 22)
         code, sent = self.api("POST", "/conversations/C1/attachments", {"name": "a:b?.txt", "size": 1})
         expect(code, 201)
         expect(self.api("PUT", f"/attachments/{sent['id']}/data", {"offset": 0, "data": "eA=="})[0], 200)
@@ -804,15 +804,15 @@ class Check:
             (room / "link.md").symlink_to(outside / "x.md")
         except OSError:
             return "シンボリックリンクは作れません（開発者モードが無効）"
-        expect(self.ask("POST", "/attachments", {"path": "link.md"}, by="C1")[0], 22)
+        expect(self.ask("POST", "/self/attachments", {"path": "link.md"}, by="C1")[0], 22)
         return None
 
     def stopping(self) -> None:
         mark = self.root / "beat"
         number = self.run(f'{self.me} probe tree "{mark}"', background=True)["number"]
         wait(lambda: grown(mark))
-        expect(self.ask("POST", f"/jobs/{number}/stop", {}, by="C1"), (0, {"number": number, "returncode": -9}))
-        expect(self.ask("GET", "/jobs", by="C1"), (0, []))
+        expect(self.ask("POST", f"/jobs/{number}/stop", {}, by="C1"), (0, {"id": number, "returncode": -9}))
+        expect(self.ask("GET", "/jobs", by="C1"), (0, {"items": []}))
         self.still(mark)
         if WINDOWS:  # コマンドを書いたスクリプトも残らない。
             wait(lambda: not any((self.data / "runtime/scripts").iterdir()))
@@ -983,14 +983,14 @@ class Check:
         git("clone", "-q", str(origin), str(self.project))
         (self.root / "config/projects.toml").write_text(
             f"[projects.p]\npath = '{self.project}'\ndescription = 'x'\nguide = 'x'\n", encoding="utf-8")
-        expect(self.ask("POST", "/tasks", {"request": "x", "supervisor": "SV1"})[0], 0)
-        work = {"places": [{"project": "p", "paths": []}], "after": [], "branch": "T1-x"}
+        expect(self.ask("POST", "/tasks", {"request": "x", "supervisor_id": "SV1"})[0], 0)
+        work = {"places": [{"project": "p", "paths": []}], "after_task_ids": [], "branch": "T1-x"}
         expect(self.ask("PUT", "/tasks/T1/work", work)[0], 0)
         expect(self.ask("POST", "/tasks/T1/start", {})[0], 0)
         tree = self.project / ".claude/worktrees/T1-x"
 
         def settled() -> bool:
-            return not self.api("GET", "/jobs")[1]
+            return not self.api("GET", "/jobs")[1]["items"]
         wait(settled)
         expect((tree / ".gitignore").exists(), True)
         tmp = self.data / "tmp/T1"
@@ -1166,13 +1166,13 @@ class Check:
                 return browse.answer(operation, f"path={quote(path, safe='/:')}", spelled, visiting=False)
             except browse.Refused as error:
                 return error.code
-        roots = browse.answer("roots", "", spelled, visiting=False)["roots"]
+        roots = browse.answer("roots", "", spelled, visiting=False)["items"]
         assert isinstance(roots, list)
         expect([(root["name"], root["failure"] is None) for root in roots], [("sagisawa-system", True), ("s", True), ("h", False)])
         for name in ("closed", "Closed", "CLOSED", f"{joined}1", f"{split}1", f"{joined}2", f"{split}2", ".ENV", ".env"):
-            expect((name, ask("stat", f"s:/{name}")["closed"], ask("list", f"s:/{name}"), ask("read", f"s:/{name}")), (name, "protected", 403, 403))
+            expect((name, ask("stat", f"s:/{name}")["closed_reason"], ask("list", f"s:/{name}"), ask("read", f"s:/{name}")), (name, "protected", 403, 403))
             expect((name, [ask(operation, f"s:/{name}/{file}") for operation in ("list", "stat", "read") for file in ("x", "none")]), (name, [403] * 6))
-        expect(sorted(item["closed"] or "" for item in ask("list", "s:/")["items"]), ["", "", *["protected"] * 4])
+        expect(sorted(item["closed_reason"] or "" for item in ask("list", "s:/")["items"]), ["", "", *["protected"] * 4])
         for name in ("Open", "OPEN", f"{joined}3", f"{split}3"):
             expect((name, ask("read", f"s:/{name}/x")["data"]), (name, "見える"))
         return None
@@ -1268,8 +1268,8 @@ class Check:
 
         def shut(path: str) -> None:
             """あることは分かり、中身は見られない。中の名前は、あってもなくても同じに断る。"""
-            expect((path, get("stat", path)[1].get("closed")), (path, "protected"))
-            refused = 403, {"error": "保護しているため、中身は見られません", "closed": "protected"}
+            expect((path, get("stat", path)[1].get("closed_reason")), (path, "protected"))
+            refused = 403, {"error": "保護しているため、中身は見られません", "closed_reason": "protected"}
             for operation, inner in (("list", ""), ("read", ""), *((each, name) for each in ("list", "stat", "read") for name in ("/k", "/none"))):
                 expect((path, operation, inner, get(operation, path + inner)), (path, operation, inner, refused))
 
@@ -1277,23 +1277,23 @@ class Check:
         saved = other.config.read_text(encoding="utf-8")
         expect(("exclude" in (get("roots")[1]["failure"] or ""), get("list", "shared:/")[0]), (True, 503))  # 除外を書くまでは、何も見せない。
         other.config.write_text(saved + policy, encoding="utf-8")
-        expect(get("roots"), (200, {"failure": None, "roots": [{"name": each, "failure": None} for each in ("sagisawa-system", "shared", "data")]}))
+        expect(get("roots"), (200, {"failure": None, "items": [{"name": each, "failure": None} for each in ("sagisawa-system", "shared", "data")]}))
         expect([item["name"] for item in get("list", "shared:/")[1]["items"]], [
             "closed", "kit", "linked", "records", "secrets", "sub", "空白 と&記号", "back", "big.txt", "raw.bin", "shut"])
-        expect([get("stat", f"shared:/{path}")[1]["closed"] for path in ("linked", "kit", "records", "back", "shut")], [None, None, None, "link", "protected"])
+        expect([get("stat", f"shared:/{path}")[1]["closed_reason"] for path in ("linked", "kit", "records", "back", "shut")], [None, None, None, "link", "protected"])
         expect(get("read", "shared:/linked/a.txt")[1]["data"], "a")
-        expect([(item["name"], item["closed"]) for item in get("list", "sagisawa-system:/")[1]["items"] if item["name"] == "secrets"], [("secrets", "protected")])
+        expect([(item["name"], item["closed_reason"]) for item in get("list", "sagisawa-system:/")[1]["items"] if item["name"] == "secrets"], [("secrets", "protected")])
         for path in ("sagisawa-system:/env/venv", "shared:/kit"):
             expect((path, "home" in get("read", f"{path}/pyvenv.cfg")[1]["data"]), (path, True))
         for top in ("sagisawa-system:/data", "data:", "shared:/records"):  # 直接でも、別の登録やリンクを経由しても、同じに見える。
             expect((top, [get("list", f"{top}/{path}")[0] for path in ("runtime", "runtime/outputs", "conversations", "workspaces/chats/C99/files")]), (top, [200] * 4))
             for path in ("conversations/claude/s.jsonl", "workspaces/chats/C99/files/up.txt"):
-                expect((top, path, get("stat", f"{top}/{path}")[1]["closed"], get("read", f"{top}/{path}")[1]["data"]), (top, path, None, "a"))
+                expect((top, path, get("stat", f"{top}/{path}")[1]["closed_reason"], get("read", f"{top}/{path}")[1]["data"]), (top, path, None, "a"))
             for path in ("runtime/state.sqlite3", "conversations/codex/auth.json", "conversations/claude/sessions/1.key", "workspaces/chats/C99/files/.env"):
                 shut(f"{top}/{path}")
             code, found = get("read", f"{top}/runtime/api.sock")
-            expect((top, code, found["closed"] in ("special", "link")), (top, 403, True))  # Windows のソケットは再解析ポイント
-            expect((top, {item["closed"] for item in get("list", f"{top}/runtime")[1]["items"] if "sqlite3" in item["name"]}), (top, {"protected"}))
+            expect((top, code, found["closed_reason"] in ("special", "link")), (top, 403, True))  # Windows のソケットは再解析ポイント
+            expect((top, {item["closed_reason"] for item in get("list", f"{top}/runtime")[1]["items"] if "sqlite3" in item["name"]}), (top, {"protected"}))
         for path in ("shared:/secrets", "shared:/closed", "shared:/sub/.env", "shared:/linked/.env", "shared:/linked/.ssh", "shared:/shut", "sagisawa-system:/secrets"):
             shut(path)
         expect([get(operation, "shared:/none") for operation in ("list", "stat", "read")], [(404, {"error": "見つかりません"})] * 3)
@@ -1324,22 +1324,22 @@ class Check:
         """本人の操作は、許したものだけが、相手の起動識別子を添えたときだけ届く。会話からは書き込めない。"""
         ours, theirs = (each.api("GET", "/status")[1]["instance"] for each in (check, other))
         say, text = f"/conversations/C1/messages?host={name}", {"text": "本人から"}
-        before = other.api("GET", "/conversations/C1/messages")[1]
+        before = other.api("GET", "/conversations/C1/messages")[1]["items"]
         expect(check.ask("POST", say, text, by="C1")[0], 22)
         for path, instance, code in ((say, "", 409), (say, ours, 409), (f"/restart?host={name}", theirs, 403), (f"/conversations/C1/stop?host={name}", theirs, 403),
                                      ("/conversations/C1/messages?host=none", theirs, 404), ("/conversations/C1/messages", theirs, 409)):
             found = check.operate("POST", path, text, instance)[0]
             expect((path, found), (path, code))
-        expect(other.api("GET", "/conversations/C1/messages")[1], before)
+        expect(other.api("GET", "/conversations/C1/messages")[1]["items"], before)
         expect(check.operate("GET", f"/conversations/C1/prompt?host={name}", None, theirs)[0], 200)
-        expect(other.ask("PUT", "/response/metadata", {"needs_user": True}, by="C1")[0], 0)
-        near = check.api("GET", "/conversations/C1/messages")[1]
-        expect([c["id"] for c in check.api("GET", f"/conversations?host={name}")[1] if c["needs_user"]], ["C1"])
+        expect(other.ask("PUT", "/self/response/metadata", {"needs_user": True}, by="C1")[0], 0)
+        near = check.api("GET", "/conversations/C1/messages")[1]["items"]
+        expect([c["id"] for c in check.api("GET", f"/conversations?host={name}")[1]["items"] if c["needs_user"]], ["C1"])
         code, sent = check.operate("POST", say, text, theirs)
         expect((code, other.api("GET", "/conversations/C1")[1]["needs_user"]), (202, False))
-        found = next(m for m in other.api("GET", "/conversations/C1/messages")[1] if m["id"] == sent["message"])
-        expect((found["text"], found["source"], found["sender"]), (text["text"], "user", None))
-        expect(check.api("GET", "/conversations/C1/messages")[1], near)
+        found = next(m for m in other.api("GET", "/conversations/C1/messages")[1]["items"] if m["id"] == sent["message_id"])
+        expect((found["text"], found["source"], found["sender_id"]), (text["text"], "user", None))
+        expect(check.api("GET", "/conversations/C1/messages")[1]["items"], near)
 
     def web(self, port: int, method: str, path: str, body: object = None, instance: str = "") -> tuple[int, Any]:
         """localhost の画面からの要求。"""
@@ -1370,7 +1370,7 @@ class Check:
 
     def served(self, web: Callable[..., tuple[int, Any]], other: "Check", name: str) -> None:
         """localhost の画面から、手元と別のホストを同じ操作で読み書きする。"""
-        expect([each["name"] for each in web("GET", "/peers")[1]["peers"]], [name])
+        expect([each["name"] for each in web("GET", "/peers")[1]["items"]], [name])
         for check, base in (self, "/v1"), (other, f"/peers/{name}/v1"):
             instance = web("GET", f"{base}/status")[1]["instance"]
             expect(instance, check.api("GET", "/status")[1]["instance"])
@@ -1380,10 +1380,10 @@ class Check:
             for at in range(0, len(data), 128 << 10):
                 part = b64encode(data[at:at + (128 << 10)]).decode()
                 expect(web("PUT", f"{base}/attachments/{file['id']}/data", {"offset": at, "data": part}, instance)[0], 200)
-            code, sent = web("POST", f"{base}/conversations/C1/messages", {"text": "画面から", "files": [file["id"]]}, instance)
+            code, sent = web("POST", f"{base}/conversations/C1/messages", {"text": "画面から", "file_ids": [file["id"]]}, instance)
             expect(code, 202)
-            found = next(m for m in check.api("GET", "/conversations/C1/messages")[1] if m["id"] == sent["message"])
-            expect((found["text"], found["source"], found["sender"]), ("画面から", "user", None))
+            found = next(m for m in check.api("GET", "/conversations/C1/messages")[1]["items"] if m["id"] == sent["message_id"])
+            expect((found["text"], found["source"], found["sender_id"]), ("画面から", "user", None))
             read = b""
             while len(read) < len(data):
                 read += b64decode(web("GET", f"{base}/attachments/{file['id']}/data?offset={len(read)}", None, instance)[1]["data"])
@@ -1407,38 +1407,38 @@ class Check:
             self.keys(one, two)
             for check, text in (one, "一つ目の発言"), (two, "二つ目の発言"):
                 expect(check.talk("C1", text=text), "OK")
-                wait(lambda: check.api("GET", "/peers")[1]["peers"][0]["connected"])
+                wait(lambda: check.api("GET", "/peers")[1]["items"][0]["connected"])
             for check, other, name, text in (one, two, "two", "二つ目の発言"), (two, one, "one", "一つ目の発言"):
                 def read(path: str, method: str = "GET", body: object = None) -> Any:
                     return check.ask(method, path, body, by="C1")
 
                 code, found = read(f"/conversations/C1/messages?host={name}&message=2")
-                expect((code, [(m["text"], m["source"], m["sender"]) for m in found]), (0, [(text, "user", None)]))
-                expect(other.ask("POST", "/messages", {"to": "C1", "text": "進めて"})[0], 0)
-                expect([(m["source"], m["sender"]) for m in read(f"/conversations/C1/messages?host={name}")[1]][-1], ("system", "SV1"))
+                expect((code, [(m["text"], m["source"], m["sender_id"]) for m in found["items"]]), (0, [(text, "user", None)]))
+                expect(other.ask("POST", "/self/messages", {"to": "C1", "text": "進めて"})[0], 0)
+                expect([(m["source"], m["sender_id"]) for m in read(f"/conversations/C1/messages?host={name}")[1]["items"]][-1], ("system", "SV1"))
                 expect(read(f"/status?host={name}")[1]["instance"], other.api("GET", "/status")[1]["instance"])
                 expect(sorted(read(f"/host-metrics?host={name}")[1]), ["cpu", "memory", "storage"])
-                expect(read(f"/tasks?completed=false&host={name}"), (0, []))
+                expect(read(f"/tasks?completed=false&host={name}"), (0, {"items": []}))
                 expect(read(f"/tasks?host={name}&completed=true")[0], 22)  # 絞り込みも相手に届く。
                 expect("登録" in read("/tasks?completed=false&host=none")[1]["error"], True)
                 for path in ("/limits", "/conversations/C1/prompt", "/conversations/C1/attachments"):
                     expect((path, read(f"{path}?host={name}")), (path, (22, {"error": "別のホストからは読めない内容です"})))
-                expect("書き込んで" in read(f"/title?host={name}", "PUT", {"title": "x"})[1]["error"], True)
+                expect("書き込んで" in read(f"/self/title?host={name}", "PUT", {"title": "x"})[1]["error"], True)
                 expect(other.api("GET", "/conversations/C1")[1]["title"], "こんにちは")
                 self.operated(check, other, name)
                 self.browsed(check, other, name)
                 with check.serving() as web:
                     check.served(web, other, name)
                 body = {"to": f"{name}:supervisor", "text": f"to {name}"}
-                expect(read("/messages", "POST", body)[0], 22)
-                code, sent = check.ask("POST", "/messages", body)
+                expect(read("/self/messages", "POST", body)[0], 22)
+                code, sent = check.ask("POST", "/self/messages", body)
                 expect((code, sent["peer"]), (0, name))
                 wait(lambda: check.ask("GET", f"/peer-requests/{sent['id']}")[1]["answer"] == "OK")
-                asked = next(m for m in other.api("GET", "/conversations/SV1/messages")[1] if (m.get("metadata") or {}).get("request") == sent["id"])
-                expect((asked["text"], asked["metadata"]["kind"], asked["metadata"]["conversation"]), (body["text"], "peer_request", "SV1"))
-                later = check.ask("POST", "/messages", {**body, "about": sent["id"]})[1]
+                asked = next(m for m in other.api("GET", "/conversations/SV1/messages")[1]["items"] if (m.get("metadata") or {}).get("request_id") == sent["id"])
+                expect((asked["text"], asked["metadata"]["kind"], asked["metadata"]["conversation_id"]), (body["text"], "peer_request", "SV1"))
+                later = check.ask("POST", "/self/messages", {**body, "about_request_id": sent["id"]})[1]
                 wait(lambda: check.ask("GET", f"/peer-requests/{later['id']}")[1]["answer"] == "OK")
-                expect(other.api("GET", f"/peer-requests/{later['id']}")[1]["about"], sent["id"])
+                expect(other.api("GET", f"/peer-requests/{later['id']}")[1]["about_request_id"], sent["id"])
             with ThreadPoolExecutor(24) as pool:  # 双方から、上限の数まで同時に
                 codes = [pool.submit(check.api, "GET", f"/conversations?host={name}") for _ in range(12)
                          for check, name in ((one, "two"), (two, "one"))]
@@ -1517,12 +1517,12 @@ class Resident(Check):
         instance = self.api("GET", "/status")[1]["instance"]
         say = "/conversations/C1/messages?host=me"
         expect(self.operate("POST", say, {"text": "x"}, instance)[0], 202)
-        before = len(self.api("GET", "/conversations/C1/messages")[1])
+        before = len(self.api("GET", "/conversations/C1/messages")[1]["items"])
         for how in "wait", "leave", "bare":
             mark = self.root / f"told-{how}"
             found = self.run(f'{self.me} probe apart {how} tell "{mark}" "{say}" {instance} && {self.me} probe await "{mark}"', by="SV1")
             expect((how, json.loads(found["output"])), (how, 403))
-        expect(len(self.api("GET", "/conversations/C1/messages")[1]), before)
+        expect(len(self.api("GET", "/conversations/C1/messages")[1]["items"]), before)
         expect(self.talk("C1", text="本人"), "OK")
 
     def left(self) -> str:

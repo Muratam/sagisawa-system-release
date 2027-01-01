@@ -12,7 +12,24 @@ namespace ComputerUse.Media;
 public enum Fit { Contain, Cover, Fill }
 
 /// <summary>重ねる 1 枚。Place は、仮想画面の上の枠。</summary>
-public readonly record struct Layer(Picture Picture, Rectangle Place, Fit Fit);
+public readonly record struct Layer(Picture Picture, Rectangle Place, Fit Fit)
+{
+    /// <summary>仮想画面のどこに、絵のどの部分を描くか。</summary>
+    public (RectangleF Place, RectangleF Part) Arrange()
+    {
+        var (place, picture) = ((RectangleF)Place, Picture);
+        var (wide, high) = (place.Width / picture.Width, place.Height / picture.Height);
+        var scale = Fit == Fit.Cover ? Math.Max(wide, high) : Math.Min(wide, high);
+        RectangleF Middle(RectangleF of, float width, float height) => new(of.X + (of.Width - width) / 2, of.Y + (of.Height - height) / 2, width, height);
+        var whole = new RectangleF(0, 0, picture.Width, picture.Height);
+        return Fit switch
+        {
+            Fit.Contain => (Middle(place, picture.Width * scale, picture.Height * scale), whole),
+            Fit.Cover => (place, Middle(whole, place.Width / scale, place.Height / scale)),
+            _ => (place, whole),
+        };
+    }
+}
 
 /// <summary>仮想画面。重ねて BGRA に描き、エンコードに渡す NV12（BT.709、16〜235）に変える。どちらも GPU の中で行う。</summary>
 public sealed unsafe class Canvas : IDisposable
@@ -43,7 +60,7 @@ public sealed unsafe class Canvas : IDisposable
         """;
     const int Taps = 4;  // 縦横それぞれ、1 画素に読む回数の上限
 
-    static readonly Lazy<(byte[] Corner, byte[] Paint)> Code = new(() => (Compile("Corner", "vs_5_0"), Compile("Paint", "ps_5_0")));
+    static readonly Lazy<(byte[] Corner, byte[] Paint)> Code = new(() => (Compile(Shader, "Corner", "vs_5_0"), Compile(Shader, "Paint", "ps_5_0")));
 
     readonly Gpu gpu;
     readonly int width, height;
@@ -59,10 +76,11 @@ public sealed unsafe class Canvas : IDisposable
     readonly Com<ID3D11VideoProcessor> processor;
     readonly Com<ID3D11VideoProcessorInputView> input;
     readonly Com<ID3D11VideoProcessorOutputView> output;
+    readonly Pen pen;
 
     public Canvas(Gpu gpu, int width, int height)
     {
-        (this.gpu, this.width, this.height) = (gpu, width, height);
+        (this.gpu, this.width, this.height, pen) = (gpu, width, height, new(gpu, width, height));
         var device = gpu.Device.P;
         fixed (byte* first = Code.Value.Corner, second = Code.Value.Paint)
         {
@@ -129,9 +147,9 @@ public sealed unsafe class Canvas : IDisposable
         video.P->VideoProcessorSetStreamAutoProcessingMode(processor, 0, false);  // GPU の設定による画質の補正をかけさせない。
     }
 
-    static byte[] Compile(string entry, string kind)
+    internal static byte[] Compile(string shader, string entry, string kind)
     {
-        var text = Encoding.UTF8.GetBytes(Shader);
+        var text = Encoding.UTF8.GetBytes(shader);
         var (name, goal) = (Encoding.ASCII.GetBytes(entry + "\0"), Encoding.ASCII.GetBytes(kind + "\0"));
         ID3DBlob* code, errors = null;
         fixed (byte* source = text, first = name, second = goal)
@@ -141,8 +159,8 @@ public sealed unsafe class Canvas : IDisposable
         return new ReadOnlySpan<byte>(code->GetBufferPointer(), (int)code->GetBufferSize()).ToArray();
     }
 
-    /// <summary>奥から順に重ねる。</summary>
-    public void Draw(IEnumerable<Layer> layers, Color background)
+    /// <summary>奥から順に重ねる。inks は、それぞれの Level の絵のすぐ上に描く。</summary>
+    public void Draw(IReadOnlyList<Layer> layers, Color background, IReadOnlyList<Ink> inks)
     {
         var context = gpu.Context.P;
         var color = stackalloc float[] { background.R / 255f, background.G / 255f, background.B / 255f, 1 };
@@ -154,19 +172,25 @@ public sealed unsafe class Canvas : IDisposable
         context->RSSetViewports(1, &whole);
         context->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         context->IASetInputLayout(null);
-        context->VSSetShader(corner, null, 0);
-        context->PSSetShader(paint, null, 0);
         var (buffer, state) = ((nint)numbers.P, (nint)sampler.P);
-        context->VSSetConstantBuffers(0, 1, (ID3D11Buffer**)&buffer);
-        context->PSSetConstantBuffers(0, 1, (ID3D11Buffer**)&buffer);
         context->PSSetSamplers(0, 1, (ID3D11SamplerState**)&state);
         var given = stackalloc float[12];
-        foreach (var layer in layers)
+        var ready = false;
+        for (var level = 0; level < layers.Count; level++)
         {
+            var layer = layers[level];
+            if (!ready)
+            {
+                context->VSSetShader(corner, null, 0);
+                context->PSSetShader(paint, null, 0);
+                context->VSSetConstantBuffers(0, 1, (ID3D11Buffer**)&buffer);
+                context->PSSetConstantBuffers(0, 1, (ID3D11Buffer**)&buffer);
+                ready = true;
+            }
             var texture = (ID3D11Texture2D*)layer.Picture.Texture;
             D3D11_TEXTURE2D_DESC about;
             texture->GetDesc(&about);
-            var (place, part) = Arrange(layer);
+            var (place, part) = layer.Arrange();
             (given[0], given[1], given[2], given[3]) = (place.X / width * 2 - 1, 1 - place.Y / height * 2, place.Width / width * 2, -place.Height / height * 2);
             (given[4], given[5], given[6], given[7]) = (part.X / about.Width, part.Y / about.Height, part.Width / about.Width, part.Height / about.Height);
             (given[8], given[9]) = (1f / about.Width, 1f / about.Height);
@@ -177,27 +201,16 @@ public sealed unsafe class Canvas : IDisposable
             context->PSSetShaderResources(0, 1, &image);
             context->Draw(4, 0);
             image->Release();
+            if (inks.Any(each => each.Level == level))
+            {
+                pen.Draw(context, inks.Where(each => each.Level == level));
+                ready = false;
+            }
         }
         ID3D11ShaderResourceView* none = null;
         context->PSSetShaderResources(0, 1, &none);
         ID3D11RenderTargetView* nowhere = null;
         context->OMSetRenderTargets(1, &nowhere, null);
-    }
-
-    /// <summary>仮想画面のどこに、絵のどの部分を描くか。</summary>
-    static (RectangleF Place, RectangleF Part) Arrange(Layer layer)
-    {
-        var (place, picture) = ((RectangleF)layer.Place, layer.Picture);
-        var (wide, high) = (place.Width / picture.Width, place.Height / picture.Height);
-        var scale = layer.Fit == Fit.Cover ? Math.Max(wide, high) : Math.Min(wide, high);
-        RectangleF Middle(RectangleF of, float width, float height) => new(of.X + (of.Width - width) / 2, of.Y + (of.Height - height) / 2, width, height);
-        var whole = new RectangleF(0, 0, picture.Width, picture.Height);
-        return layer.Fit switch
-        {
-            Fit.Contain => (Middle(place, picture.Width * scale, picture.Height * scale), whole),
-            Fit.Cover => (place, Middle(whole, place.Width / scale, place.Height / scale)),
-            _ => (place, whole),
-        };
     }
 
     /// <summary>Draw で描いた絵を NV12 にする。次に呼ぶまで使える。</summary>
@@ -226,7 +239,7 @@ public sealed unsafe class Canvas : IDisposable
 
     public void Dispose()
     {
-        foreach (var each in new IDisposable[] { output, input, processor, kinds, video, target, nv12, bgra, over, sampler, numbers, paint, corner })
+        foreach (var each in new IDisposable[] { pen, output, input, processor, kinds, video, target, nv12, bgra, over, sampler, numbers, paint, corner })
             each.Dispose();
     }
 }

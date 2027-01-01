@@ -53,7 +53,7 @@ export async function uploadFile(instance: string, conversation: string, file: F
   checkSize(file);
   progress(0);
   let info = await beginFile(instance, conversation, file.name, file.size, signal);
-  if (info.conversation !== conversation || info.size !== file.size) throw new Error("添付の応答が正しくない");
+  if (info.conversation_id !== conversation || info.size !== file.size) throw new Error("添付先の会話かファイルサイズが送信内容と一致しない");
   while (!info.ready) {
     info = await persist(instance, signal, wait, async (unsure) => {
       const now = unsure ? await getFile(instance, info.id, signal) : info;

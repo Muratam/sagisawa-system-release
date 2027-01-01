@@ -121,7 +121,7 @@ export function drop(tabId) {
   records.delete(tabId);
 }
 
-// 切断と緊急停止
+// 停止
 export const endRecords = () => records.forEach((record) => finish(record, "disconnected"));
 
 // 集めた分のサイトの許可が取り消されていたら、終えて捨てる。

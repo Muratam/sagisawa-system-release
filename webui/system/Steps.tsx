@@ -22,7 +22,7 @@ function ToolRow({ x, message, jobs }: { x: Step; message: number; jobs: Jobs })
   const src = useContext(JobSlot);
   const key = useId();
   const wantJobs = src?.wantJobs;
-  const n = x.job;
+  const n = x.job_id;
   const ask = n !== null && !jobs[n] && (x.returncode === null ? x.background || x.state === "failed" : x.returncode === -9);
   useEffect(() => {
     if (!ask || !wantJobs) return;
@@ -58,15 +58,15 @@ const StepRow = memo(
       </>
     );
   },
-  (a, b) => a.x === b.x && a.message === b.message && a.provider === b.provider && (a.jobs === b.jobs || a.x.job === null) && !a.onReuse === !b.onReuse,
+  (a, b) => a.x === b.x && a.message === b.message && a.provider === b.provider && (a.jobs === b.jobs || a.x.job_id === null) && !a.onReuse === !b.onReuse,
 );
 
 function List({ p, ...rest }: { p: Progress } & Common) {
-  const gone = p.omitted - (p.hidden ?? 0);
+  const gone = p.omitted_count - p.hidden_count;
   return (
     <>
       {p.steps.map((x) => (x.kind === "late" ? null : <StepRow key={x.id} x={x} {...rest} />))}
-      {p.hidden ? <HiddenTools message={rest.message} count={p.hidden} /> : null}
+      {p.hidden_count ? <HiddenTools message={rest.message} count={p.hidden_count} /> : null}
       {gone > 0 ? <p className={s.note}>ほか {gone} 件は残っていない</p> : null}
     </>
   );
@@ -110,5 +110,5 @@ export function Steps({ m, p, onOpen, draft, ...rest }: { m: Message; p: Progres
         ) : null}
       </>
     );
-  return m.status !== "pending" && m.steps && onOpen ? <Gate count={m.steps} onOpen={() => onOpen(m.id)} /> : null;
+  return m.status !== "pending" && m.step_count && onOpen ? <Gate count={m.step_count} onOpen={() => onOpen(m.id)} /> : null;
 }

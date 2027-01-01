@@ -5,7 +5,7 @@ import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -17,6 +17,7 @@ from runtime import platform
 from runtime.platform import stop_group as stop_group
 from runtime.jobs import Background, Caller
 from runtime.mcp import MCP
+from runtime.steps import iso
 
 
 Image = tuple[str, bytes]  # 種類（image/png など）と本文
@@ -55,6 +56,9 @@ class Limit:
     used: float  # 0 から 1
     resets_at: int | None  # UNIX 秒
     window_seconds: int | None = None  # 枠の長さ。None は不明
+
+    def shown(self) -> dict[str, object]:
+        return {**asdict(self), "resets_at": iso(self.resets_at)}
 
 
 @dataclass(frozen=True)

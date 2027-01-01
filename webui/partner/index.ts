@@ -22,7 +22,7 @@ function look(id: string, sys: System, last: Last | null) {
   const { status, messages, progress, capabilities } = state;
   const call = state.calls.find((c) => c.id === state.picked) ?? null;
   const at = call?.id ?? "";
-  const partner = call ? partnerOf(call, status) : status?.partners?.find((p) => p.id === id);
+  const partner = call ? partnerOf(call, status) : status?.partners.find((p) => p.id === id);
   const writable = !!call && !readOnlyReason(call);
   const conversation: PartnerState["conversation"] = !status ? "unknown" : partner?.failure ? "failed" : call ? (call.running ? "ready" : "stopped") : partner ? "preparing" : "missing";
 
@@ -55,7 +55,7 @@ function look(id: string, sys: System, last: Last | null) {
     conversation,
     target: { host: "", conversation: call ? placeOf(at, state.calls) : null },
     loaded: !!messages,
-    working: !!call?.running && call.waiting.length > 0,
+    working: !!call?.running && call.waiting_message_ids.length > 0,
     reply: last?.reply ?? null,
     outgoing: sent && sent.state !== "uploading" ? { text: sent.text, state: sent.state } : null,
     restorable: sent?.state === "unknown" ? "outgoing" : writable && last?.lost ? "reply" : null,

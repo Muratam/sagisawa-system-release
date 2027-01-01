@@ -1,7 +1,7 @@
 """チャットとパートナーからの Chrome の操作。持ち主を決めて拡張に渡し、応答を待つ。
 
 タブとグループの所有は、拡張の tabs.js だけが記録し、操作のたびに確かめる。ここでは持たない。
-緊急停止は、どのプロファイルの拡張にも効くように、ここで記録する。
+接続と停止は、拡張がプロファイルごとに覚える。本人の画面からの管理（runtime/pc/）は、操作とは別の接続で届ける。
 """
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -13,7 +13,7 @@ from runtime import platform
 from runtime.events import Events
 from runtime.peers.relay import Failed
 
-from .connection import Connection, Cut, Halt, Receivers, Report, TooLarge
+from .connection import Connection, Cut, Desk, Past, Report, TooLarge
 from .history import Acts
 from .texts import ERRORS, LARGE, LATE, LOST, REASONS
 
@@ -40,10 +40,11 @@ class Owner:
         return f"{self.host}/{self.conversation}/{self.link}"
 
     def names(self, role: str, name: str) -> dict[str, str]:
-        """本人に見せる名前。title はタブグループの題で、短くする。who は拡張の画面に出し、どの会話かを見分けられるようにする。name は会話の題名か、パートナーの名前。"""
+        """本人に見せる名前。title はタブグループの題で、短くする。who は本人の画面に出し、どの会話かを見分けられるようにする。name は会話の題名か、パートナーの名前。"""
         if role == "partner" and name:
             return {"title": name, "who": name}
-        return {"title": self.conversation, "who": f"{f'{self.host}:' if self.host else ''}{self.conversation} {name}".strip()}
+        title = f"{self.host}:{self.conversation}" if self.host else self.conversation  # 本人がグループへ移して渡すので、別のホストの同じ番号と見分けられるようにする。
+        return {"title": title, "who": f"{title} {name}".strip()}
 
 
 # 前からある操作に後で加えた引数と、それを知っている拡張の版。知らない拡張は黙って無視し、別の所を操作する。
@@ -67,16 +68,16 @@ def _understood(version: str, arguments: Mapping[str, Any]) -> bool:
 
 
 class Chrome:
-    def __init__(self, name: str, events: Events, receivers: Receivers, report: Report) -> None:
-        """name は、拡張の画面に出すこのホストの名前。receivers は、本人がタブを渡せる会話の一覧（receivers.py の listing）。report には、本人に尋ねていることと答えを渡す。"""
-        def save(halt: Halt) -> None:
+    def __init__(self, name: str, events: Events, read: Callable[[str, dict[str, Any]], dict[str, Any]], report: Report) -> None:
+        """name は、拡張の画面に出すこのホストの名前。read は、拡張が知らせた今の姿を画面に渡す形に直す処理（runtime/pc/shape.py）。report には、本人に尋ねていることと答えを渡す。"""
+        def save(past: Past) -> None:
             with events.settle():
-                events.put("chrome", "halt", asdict(halt))
+                events.put("chrome", "halt", asdict(past))  # halt は、前の版からの名前
 
         self._name = name
-        saved = events.load("chrome")
+        saved = {name: value for each in events.load("chrome") for name, value in each.items() if name != "stopped"}  # stopped は、前の版の緊急停止
         self.acts = Acts(events)
-        self._connection = Connection(name, Halt(**saved[0]) if saved else Halt(), save, receivers, report)
+        self._connection = Connection(name, Past(**saved), save, read, report)
 
     def start(self, address: Path) -> None:
         if platform.CHROME:
@@ -86,9 +87,19 @@ class Chrome:
         self._connection.close()
 
     def status(self) -> dict[str, object]:
-        state, version = self._connection.state
+        (state, version), lookups = self._connection.state, self._connection.lookups
         return {"connected": state == "connected", "state": state, "reason": REASONS.get(state), "extension": version or None,
-                "roles": list(DRIVERS), "lookups": self._connection.lookups}
+                "roles": list(DRIVERS), "lookup": lookups and {"tab_list": lookups["tabs"], "history": lookups["history"]}}
+
+    # --- 本人の画面からの管理（runtime/pc/） ---
+
+    def desks(self) -> tuple[dict[str, Desk], str | None]:
+        return self._connection.desks()
+
+    def manage(self, profile: str, name: str, arguments: Mapping[str, object]) -> dict[str, Any]:
+        return self._connection.manage(profile, name, arguments)
+
+    # --- 配信 ---
 
     @property
     def streamed(self) -> Callable[[dict[str, Any] | None], None]:
@@ -112,7 +123,7 @@ class Chrome:
         if found is None:
             return None
         owner = Owner(*found["owner"].split("/"))
-        return {"host": owner.host or self._name, "conversation": owner.conversation, "name": found["who"], "self": owner == asker}
+        return {"host": owner.host or self._name, "conversation_id": owner.conversation, "name": found["who"], "self": owner == asker}
 
     def ask(self, owner: Owner, operation: str, arguments: Mapping[str, Any], due: float = inf, act: int = 0, request: str = "") -> Any:
         """拡張の応答を待つので、操作ループの外で呼ぶ。できなければ Failed で、拡張が断ったなら Refused。due は待つ期限（monotonic）。

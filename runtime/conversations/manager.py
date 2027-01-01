@@ -28,7 +28,7 @@ from ..places import Places
 from ..projects import HTTP_PROVIDERS, Setup, Source, hold, reason
 from ..sources import version
 from ..tasks import Report, Task, Tasks
-from .instructions import duty, guides, listing, role_instructions
+from .instructions import Prompts, duty
 from .recovery import UNRETURNED, UNSENT, UNTOLD, cut_jobs, recalled, refer, resumed, unreturned
 from .session import ANONYMOUS, Conversation, Rest
 
@@ -432,9 +432,11 @@ class Conversations:
             raise OSError("AI の起動前の確認に失敗しました") from None
         return ai, replace(connection, tools=tuple(sorted(allowed)), process=_identity(ai.pid))
 
+    def _prompts(self) -> Prompts:
+        return Prompts(self.places.root, self.peer_names, self.host)
+
     def _prompt(self, role: str, allowed: frozenset[str], number: str) -> str:
-        prompt = role_instructions(role, allowed, self.places.root, self.peer_names, self.host)
-        return f"{prompt}\n\n{self._listing(self.refresh(), role, number, allowed)}"
+        return f"{self._prompts().role(role, allowed)}\n\n{self._listing(self.refresh(), role, number, allowed)}"
 
     def _start(
         self, role: str, provider: str, cwd: Path, allowed: frozenset[str], task: str,
@@ -553,8 +555,7 @@ class Conversations:
 
     def _listing(self, setup: Setup, role: str, number: str, allowed: Collection[str]) -> str:
         """登録プロジェクトと外付けコマンド、PC 操作の案内。まとめて比べ、変わったときだけ知らせる。"""
-        notes = guides(role, self.commands.computer_use(role, number), bool(self.peer_names)) if "shell" in allowed else ""
-        return "\n\n".join(filter(None, (listing(setup, role), self.commands.listing(role, number), notes)))
+        return self._prompts().listing(setup, role, allowed, self.commands.given(role, number), self.commands.computer_use(role, number))
 
     def _lister(self, history: History) -> Callable[[], str]:
         return lambda: self._listing(self.setup, history.role, history.number, history.connection.tools)
@@ -739,7 +740,7 @@ class Conversations:
 
     def _items(self, tasks: dict[str, Task], wanted: Callable[[History], bool]) -> list[dict[str, object]]:
         with self._lock:
-            return [h.item({"title": t.title, "supervisor": t.supervisor} if (t := tasks.get(h.number)) else None)
+            return [h.item({"title": t.title, "supervisor_id": t.supervisor} if (t := tasks.get(h.number)) else None)
                     for h in self._history.values() if wanted(h)]
 
     def overview(self, changed: set[str] | None) -> tuple[dict[str, object], list[dict[str, object]], list[Task]]:
@@ -753,7 +754,7 @@ class Conversations:
             leading = self._leading()
         partners = self.partners.conversations()
         conversations = self._items(tasks, lambda h: h.number in chosen or (
-            h.id == leading["front"] or h.id in partners or h.shown() if changed is None else h.id in changed))
+            h.id == leading["front_id"] or h.id in partners or h.shown() if changed is None else h.id in changed))
         linked = chosen | {n for number in chosen for n in tasks[number].work.after}
         return leading, conversations, [t for n, t in tasks.items() if n in linked]
 
@@ -765,6 +766,10 @@ class Conversations:
     def history(self, identifier: str) -> History:
         with self._lock:
             return self._history[identifier]
+
+    def every(self) -> list[History]:
+        with self._lock:
+            return list(self._history.values())
 
     def archive(self, identifier: str, archived: bool) -> None:
         history = self.history(identifier)
@@ -1023,9 +1028,9 @@ class Conversations:
 
     def _leading(self) -> dict[str, object]:
         return {
-            "front": self._front or None,
+            "front_id": self._front or None,
             "front_running": any(c.number == self._front for c in self._active),
-            "handover": dict(successor=self._handover.target.number, stage=self._handover.stage)
+            "handover": dict(successor_id=self._handover.target.number, stage=self._handover.stage)
             if self._handover else None,
             "handover_failed": self._front != "" and self._failed == self._front,
             "start_failure": self.start_failure or None,

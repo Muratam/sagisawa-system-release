@@ -38,7 +38,7 @@ TEXTS = {
              "すでに読み込んでいれば、chrome://extensions で「鷺沢システム」を再読み込みするだけです。"),
     "building": "拡張機能の画面をビルドしています。",
     "kept": "拡張機能の画面を更新できませんでした。前回の画面を引き続き使います。",
-    "lacking": "拡張機能の画面をビルドできませんでした。使えるのは緊急停止だけです。原因を直してから、もう一度 sagisysctl chrome install を実行してください。",
+    "lacking": "拡張機能の画面をビルドできませんでした。停止は使えます。原因を直してから、もう一度 sagisysctl chrome install を実行してください。",
     "uninstalled": "登録を解除しました。拡張機能「鷺沢システム」は chrome://extensions で削除してください",
     "not_registered": "Chrome に接続プログラムは登録されていません。",
     "absent": "なし",

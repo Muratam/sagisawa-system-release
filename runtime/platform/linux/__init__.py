@@ -34,8 +34,6 @@ NAME = "linux"
 CHROME = False
 COMPUTER_USE = False
 TRAITS = (NAME,)
-SHELL_INTRO = "Bash でコマンドを実行する。"
-SHELL_TIPS = ""
 CLAUDE_DENY, CLAUDE_STRICT = tuple[str, ...](), False
 CERTIFICATES = ""  # HTTPS の証明書は Python の既定だけでよい。
 CODEX_VARIABLES = "HOME", "PATH", "LANG"
@@ -167,7 +165,7 @@ def metrics() -> dict[str, dict[str, int]]:
     with open("/proc/meminfo", encoding="ascii") as file:
         memory = {name: int(rest.split()[0]) << 10 for name, _, rest in (line.partition(":") for line in file)}
     return {
-        "cpu": {"busy": sum(ticks) - ticks[3] - ticks[4], "total": sum(ticks), "cores": os.cpu_count() or 1},
+        "cpu": {"busy": sum(ticks) - ticks[3] - ticks[4], "total": sum(ticks), "core_count": os.cpu_count() or 1},
         "memory": {"used": memory["MemTotal"] - memory["MemAvailable"], "total": memory["MemTotal"]},
         "storage": storage(),
     }

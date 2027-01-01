@@ -2,15 +2,15 @@
 
 検査は起動時に 1 度だけ行う。誤りのあるコマンドだけを渡さず、理由を failures に残して、会話とほかの設定は続ける。
 """
-import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import rmtree
 from typing import TYPE_CHECKING
 
 from . import platform, tools
+from .documents import Documents, load
 from .jobs import COMMANDS
 from .partners import ID, PARTNER
 from .toml import locate, only
@@ -31,8 +31,7 @@ def owner(role: str, number: str) -> str:
 class Command:
     name: str
     path: Path
-    description: str
-    guide: Path | None
+    documents: Documents
 
 
 def _command(name: str, entry: object, base: Path) -> Command:
@@ -42,16 +41,17 @@ def _command(name: str, entry: object, base: Path) -> Command:
         raise OSError("同じ名前のコマンドをランタイムが用意しています")
     if not isinstance(entry, dict):
         raise OSError("テーブルで指定してください")
-    only(entry, ("path", "description", "guide"))
-    path, description = locate(entry.get("path"), base, "path"), entry.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise OSError("description は空でない文字列で指定してください")
+    only(entry, ("path",))
+    path = locate(entry.get("path"), base, "path")
     if not platform.runnable(path):
         raise OSError("path に指定したファイルがないか、実行できません")
-    guide = locate(entry["guide"], base, "guide") if "guide" in entry else None
-    if guide and not guide.is_file():
-        raise OSError("guide に指定したファイルが見つかりません")
-    return Command(name, path, description, guide)
+    try:
+        documents = load(base / "commands" / name)
+    except (OSError, ValueError):
+        raise OSError(f"config/commands/{name}/ の description.md か instructions.md を読めません") from None
+    if not documents.description.strip():
+        raise OSError(f"用途の説明がありません。config/commands/{name}/description.md に書いてください")
+    return Command(name, path, documents)
 
 
 def check(config: "Config") -> tuple[dict[str, Command | None], list[str]]:
@@ -111,9 +111,8 @@ class Commands:
                 platform.forward(folder, command.name, command.path)
             self._given[to] = given
 
-    def listing(self, role: str, number: str) -> str:
-        """AI に伝える一覧。なければ空。"""
-        return _describe(self._given.get(owner(role, number), []))
+    def given(self, role: str, number: str) -> Sequence[Command]:
+        return self._given.get(owner(role, number), ())
 
     def computer_use(self, role: str, number: str) -> bool:
         """COMPUTER_USE を使える会話か。役割と番号には、ランタイムが接続元から確かめたものを渡す。"""
@@ -130,10 +129,3 @@ class Commands:
             return None, {}
         return (self._folder / to if to in self._given else None,
                 {"SAGISAWA_ROLE_ID": to, "SAGISAWA_CONVERSATION_ID": conversation})
-
-
-def _describe(commands: Iterable[Command]) -> str:
-    rows = [dict(name=command.name, description=command.description, **({"guide": str(command.guide)} if command.guide else {}))
-            for command in commands]
-    return ("【外付けコマンド】shell では name の値をコマンド名として使えます。作業場所は問いません。guide があれば、必要に応じてそのファイルを読んでください。\n"
-            + json.dumps(rows, ensure_ascii=False)) if rows else ""

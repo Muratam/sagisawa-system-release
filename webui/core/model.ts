@@ -1,5 +1,5 @@
 /** 鷺沢システムの判定（DOM と通信に触らない） */
-import type { Call, Capability, Catalog, Choice, Choices, FileInfo, Job, JobDetail, JobState, Message, Output, Partner, Permission, PermissionRequest, Progress, Provider, Settings, Status, Step, Supervisor, SystemError, Task } from "./api.ts";
+import type { Call, Capability, Catalog, Choice, FileInfo, Job, JobDetail, JobState, Message, Output, Partner, PcAsk, Permission, PermissionRequest, Progress, Provider, Selection, Settings, Status, Step, Supervisor, SystemError, Task } from "./api.ts";
 import { contextPct, hhmm, type ContextUse } from "./format.ts";
 import type { Place } from "./place.ts";
 import { fromBase64 } from "./files.ts";
@@ -31,7 +31,7 @@ const unsent = <S extends Texts>(s: S): S => Object.keys(s.sending).filter((id) 
  * 送っている途中の文は、断られたら前の表の下書きに戻るので、結果が分かるまで待ってから書きかけごと移す
  */
 export function nextLead({ status, calls, lead, onLead, sending }: Pick<Shown, "status" | "calls"> & Pick<Texts, "sending"> & { lead: string | null; onLead: boolean }): string | null {
-  const front = status?.supervisor.front;
+  const front = status?.supervisor.front_id;
   if (!onLead || !lead || !front || front === lead || sending[lead]?.state === "sending") return null;
   return calls.some((c) => c.id === front) ? front : null;
 }
@@ -48,13 +48,13 @@ export function merged<T>(old: readonly T[], more: readonly T[], id: (x: T) => s
   return [...new Map([...old, ...more].map((x) => [id(x), x])).values()].sort((a, b) => order(a) - order(b));
 }
 export const mergeCalls = (old: readonly Call[], more: readonly Call[]): readonly Call[] => merged(old, more, (c) => c.id);
-export const mergeTasks = (old: readonly Task[], more: readonly Task[]): readonly Task[] => merged(old, more, (t) => t.number);
+export const mergeTasks = (old: readonly Task[], more: readonly Task[]): readonly Task[] => merged(old, more, (t) => t.id);
 
 /** 実行中のコマンドと、まだ知らせていない結果不明のコマンド（番号ごと）。終わったものは入らず、要れば詳細（Details）を読む */
 export type Jobs = Readonly<Record<number, Job>>;
 /** 変わっていなければ前と同じ参照にして、コマンドの行を描き直さない */
 export function jobsAfter(old: Jobs, list: readonly Job[]): Jobs {
-  const next = Object.fromEntries(list.map((x) => [x.number, x]));
+  const next = Object.fromEntries(list.map((x) => [x.id, x]));
   return JSON.stringify(next) === JSON.stringify(old) ? old : next;
 }
 /** コマンドの今の様子（詳細を読むまで分からなければ undefined） */
@@ -91,7 +91,7 @@ export const withError = <S extends Shown>(s: S, error: SystemError): S => (erro
 
 /** 読み直した履歴を前の履歴に重ねる。変わらない発言は前と同じ参照にして、描き直さない（返答の付いた発言で変わるのは、後から増える経過と、返送の状態だけ） */
 export function mergeMessages(old: readonly Message[], now: readonly Message[]): readonly Message[] {
-  return now.map((m, i) => (old[i]?.id === m.id && old[i].status === m.status && old[i].steps === m.steps && old[i].extra === m.extra && old[i].started_at === m.started_at && old[i].resets_at === m.resets_at && old[i].reply?.state === m.reply?.state && old[i].response_metadata?.needs_user === m.response_metadata?.needs_user ? old[i] : m));
+  return now.map((m, i) => (old[i]?.id === m.id && old[i].status === m.status && old[i].step_count === m.step_count && old[i].extra === m.extra && old[i].started_at === m.started_at && old[i].resets_at === m.resets_at && old[i].reply?.state === m.reply?.state && old[i].response_metadata?.needs_user === m.response_metadata?.needs_user ? old[i] : m));
 }
 
 /**
@@ -115,7 +115,7 @@ export const STARTABLE: readonly Provider[] = ["claude", "codex", "agy"];
 export const FIRST_PICK: Provider = "codex";
 /** 選んでいる AI が入っていないか未ログインなら、使える方（Codex・Claude の順）。どちらも使えないか、まだ分からなければそのまま */
 export const usablePick = (provider: Provider, able: readonly Capability[] | null): Provider =>
-  ([provider, FIRST_PICK, "claude"] as const).find((p) => able?.some((x) => x.provider === p && x.http && x.login)) ?? provider;
+  ([provider, FIRST_PICK, "claude"] as const).find((p) => able?.some((x) => x.provider === p && x.http && x.logged_in)) ?? provider;
 /**
  * この AI を新しく起動できない理由（できるなら ""、まだ分からなければ null）。
  * まだ能力を読めていない間は、最初に選ばれている AI だけを起動できる
@@ -137,26 +137,26 @@ export function resumeBlock(call: Call, able: readonly Capability[] | null): str
  * 止まった表の統括（一度もいなければ null）を再開できないときの、サーバー側での対処。統括の新しい起動はこの画面から頼めない。
  * ランタイムが起動し直すときに統括を起動するのは、表がいないときと、一度も使っていない表につなぎ直すときだけ。明示的に止めた表には何もせず、発言があるのに再開の記録が無い表は復帰に失敗する
  */
-export const serverHelp = (call: Pick<Call, "messages" | "resumable" | "ending"> | null): string =>
-  !call || (!call.messages && !call.resumable && call.ending !== "stopped") ? "この画面からは起動できない。対象のホストでランタイムを再起動すると、統括の起動を試みる。" : "この画面からは新しい統括を起動できない。対象のホストで起動する。";
+export const serverHelp = (call: Pick<Call, "message_count" | "resumable" | "ending"> | null): string =>
+  !call || (!call.message_count && !call.resumable && call.ending !== "stopped") ? "この画面からは起動できない。対象のホストでランタイムを再起動すると、統括の起動を試みる。" : "この画面からは新しい統括を起動できない。対象のホストで起動する。";
 
 /** 今の表に替わられた、再開させない過去の統括か。表が動いているか交代の途中なら、再開した統括は表にならない */
-export const isReplaced = (call: Pick<Call, "role" | "number">, x: Supervisor): boolean =>
-  call.role === "supervisor" && !!x.front && x.front !== call.number && (x.front_running || !!x.handover);
+export const isReplaced = (call: Pick<Call, "role" | NamedBy>, x: Supervisor): boolean =>
+  call.role === "supervisor" && !!x.front_id && x.front_id !== call.id && (x.front_running || !!x.handover);
 
 /** 統括を再開したときの表の扱い（統括でなければ ""）。isReplaced が偽の間だけ使う。再開した統括が表と未完了のタスクを引き受ける */
 export function resumeRole(call: Call, x: Supervisor): string {
   if (call.role !== "supervisor") return "";
-  if (x.front === call.number) return "表の統括のまま続ける。";
-  return `表の統括になり、${x.front ? `終了した ${x.front} から` : ""}未完了のタスクを引き受ける。`;
+  if (x.front_id === call.id) return "表の統括のまま続ける。";
+  return `表の統括になり、${x.front_id ? `終了した ${x.front_id} から` : ""}未完了のタスクを引き受ける。`;
 }
 
 /** 今のモデルの名前（分からなければ ""） */
-export const nowModelName = ({ choices: c }: Settings): string => c.models.find((m) => m.id === c.model)?.name ?? c.model;
+export const nowModelName = ({ selection: c }: Settings): string => c.models.find((m) => m.id === c.model)?.name ?? c.model;
 /** 文脈の使用量。上限が分からなければ割合（pct）は null で、使った量だけを出す。量も分からなければ null */
 export type Ctx = Omit<ContextUse, "pct"> & { pct: number | null; word: string };
 export function nowContext(x: Settings | null | undefined): Ctx | null {
-  const { context_used: used = null, context_max: max = null } = x?.current ?? {};
+  const { context_used: used = null, context_max: max = null } = x?.effective ?? {};
   if (used === null) return null;
   const n = used.toLocaleString("ja-JP");
   const known = max === null ? null : contextPct({ used, max });
@@ -166,7 +166,7 @@ export function nowContext(x: Settings | null | undefined): Ctx | null {
 /** 何も変えない指定（変更では今のまま、再開では前回のまま） */
 export const KEEP: Choice = { model: "", effort: "" };
 /** 選択中の値。選んでいないか候補から消えたモデルは開いたときの値に、エフォートが選んだモデルに無ければ、そのモデルで選ぶ値にする */
-export function pickOf(c: Choices, chosen: Partial<Choice>): Choice {
+export function pickOf(c: Selection, chosen: Partial<Choice>): Choice {
   const m = c.models.find((x) => x.id === chosen.model) ?? c.models.find((x) => x.id === c.model);
   const effort = chosen.effort ?? c.effort;
   if (!m) return { model: c.model, effort };
@@ -174,7 +174,7 @@ export function pickOf(c: Choices, chosen: Partial<Choice>): Choice {
   return { model: m.id, effort: m.efforts.includes(effort) ? effort : m.id === c.model ? c.effort : m.default };
 }
 /** 会話の設定から変えて送る値。モデルを替えるなら、同じエフォートでも見えている値を送る */
-export function diffOf(c: Choices, pick: Choice): Choice {
+export function diffOf(c: Selection, pick: Choice): Choice {
   const moved = pick.model !== c.model;
   return { model: moved ? pick.model : "", effort: moved || pick.effort !== c.effort ? pick.effort : "" };
 }
@@ -188,15 +188,12 @@ export type Changes = Readonly<Record<string, Change>>;
 export const changing = (x: Change | undefined): boolean => x?.state === "sending" || x?.state === "accepted";
 /** 変更の結果を会話から見る。base までのものは、前の変更の結果 */
 export function settleChanges(changes: Changes, calls: readonly Call[]): Changes {
-  const done = calls.flatMap(({ id, settled: x }) => (x && changes[id] && x.event > changes[id].base && changes[id].state !== "done" && changes[id].state !== "failed" ? [[id, { ...changes[id], state: x.ok ? "done" : "failed" }] as const] : []));
+  const done = calls.flatMap(({ id, settled: x }) => (x && changes[id] && x.event_id > changes[id].base && changes[id].state !== "done" && changes[id].state !== "failed" ? [[id, { ...changes[id], state: x.ok ? "done" : "failed" }] as const] : []));
   return done.length ? { ...changes, ...Object.fromEntries(done) } : changes;
 }
 
-/** UNIX 秒の「12/7 19:00」の形（日本時間。無い・読めない値は ""） */
-export function resetAt(seconds: number | null | undefined): string {
-  const d = new Date((seconds || NaN) * 1000);
-  return Number.isNaN(d.getTime()) ? "" : hhmm(d.toISOString());
-}
+/** 時刻の「12/7 19:00」の形（日本時間。無い・読めない値は ""） */
+export const resetAt = (at: string | null | undefined): string => (at && !Number.isNaN(Date.parse(at)) ? hhmm(at) : "");
 
 /** 利用枠の名前。知らない名前はそのまま出す */
 export function limitName(name: string): string {
@@ -212,7 +209,7 @@ export function limitName(name: string): string {
 
 /** 送った発言（base は送る前の最後の番号）が、履歴に出ているか。添付があれば、その発言に全部付いているかも見る */
 export const arrived = (messages: readonly Message[], sent: Omit<Sending, "state">, files: readonly FileInfo[] | null): boolean =>
-  messages.some((m) => m.id > sent.base && m.source === "user" && m.text === sent.text && (sent.files ?? []).every((id) => files?.some((f) => f.id === id && f.messages.includes(m.id))));
+  messages.some((m) => m.id > sent.base && m.source === "user" && m.text === sent.text && (sent.files ?? []).every((id) => files?.some((f) => f.id === id && f.message_ids.includes(m.id))));
 
 /** 送った追加指示（base は送る前の経過の最後の番号）が、その発言の経過に出ているか。伝わったかは、その経過の state で見る */
 export const steered = (progress: Progresses, sent: Omit<Sending, "state">): boolean =>
@@ -222,12 +219,12 @@ export const steered = (progress: Progresses, sent: Omit<Sending, "state">): boo
  * 返答の宛先（「→ T46」「→ desktop-pc 統括」）。本人の発言とランタイムの通知への返答は ""。統括からの依頼への返答も、終わっても統括には戻らないので "" にする（統括にも戻るパートナーの会話だけは出す。partner）。
  * 送り元に届いたと分かるまでは、届いたように見せない（別の機械に届いたかは、履歴では分からない）。
  */
-export function replyTo(m: Pick<Message, "metadata" | "sender" | "status" | "reply">, calls: readonly Pick<Call, "id" | "number" | "role">[], partner = false): string {
+export function replyTo(m: Pick<Message, "metadata" | "sender_id" | "status" | "reply">, calls: readonly Pick<Call, NamedBy | "role">[], partner = false): string {
   if (m.metadata?.kind === "peer_request") return `→ ${m.metadata.host} 統括`;
-  const c = calls.find((x) => x.id === m.sender);
-  if (!m.sender || (c?.role === "supervisor" && !partner) || m.reply?.state === "unneeded") return "";
+  const c = calls.find((x) => x.id === m.sender_id);
+  if (!m.sender_id || (c?.role === "supervisor" && !partner) || m.reply?.state === "unneeded") return "";
   const state = m.status !== "completed" || m.reply?.state === "returned" ? "" : m.reply?.state === "waiting" ? " 返送中" : " 届いていない";
-  return `→ ${c?.number ?? m.sender}${state}`;
+  return `→ ${c ? labelOf(c) : m.sender_id}${state}`;
 }
 
 /** 返答や起動後の続きが得られなかった理由。未知の値には LOST を使う */
@@ -241,41 +238,41 @@ const NEEDS: Readonly<Record<string, string>> = { read: "読み取り", operate:
 /** 必要な許可（「重要操作（送信ボタンを押す）」など） */
 export const needsWord = ({ needs, action }: Pick<Permission, "needs" | "action">): string => (NEEDS[needs] ?? needs) + (action ? `（${action}）` : "");
 /** 操作先のホストと、サイトかアプリ */
-export const permissionPlace = ({ host, target }: Pick<Permission, "host" | "target">): string => `${host} ／ ${target}`;
+export const permissionPlace = ({ host, target_name: name }: Pick<Permission, "host" | "target_name">): string => `${host} ／ ${name}`;
 
 /** 通知の行に出す題を metadata だけから作る。kind がないか未知の値なら "" を返し、行には「通知」とだけ出す */
-export function noticeTitle({ metadata: d }: Pick<Message, "metadata">, calls: readonly Pick<Call, "id" | "number" | "role">[]): string {
+export function noticeTitle({ metadata: d }: Pick<Message, "metadata">, calls: readonly Pick<Call, NamedBy | "role">[]): string {
   const who = (id: string) => {
     const c = calls.find((x) => x.id === id);
     return c ? callName(c) : id;
   };
   switch (d?.kind) {
     case "reply":
-      return `${who(d.conversation)} の返答${d.failed ? `: ${failOf(d.failed)}` : ""}`;
+      return `${who(d.conversation_id)} の返答${d.failure ? `: ${failOf(d.failure)}` : ""}`;
     case "report":
-      return `${d.task} ワーカー最終報告`;
+      return `${d.task_id} ワーカー最終報告`;
     case "result":
-      return `${d.task} ${d.cancelled ? "取りやめ" : "完了"}`;
+      return `${d.task_id} ${d.cancelled ? "取りやめ" : "完了"}`;
     case "job":
-      return `${d.label ? `${d.label}・` : ""}ジョブ #${d.job} ${jobWord("finished", d.returncode)}`;
+      return `${d.label ? `${d.label}・` : ""}ジョブ #${d.job_id} ${jobWord("finished", d.returncode)}`;
     case "long_job":
-      return ["長く動いているコマンド", d.conversation && who(d.conversation), d.job && `ジョブ #${d.job}`, d.minutes && `開始から ${d.minutes} 分`].filter(Boolean).join("・");
+      return ["長く動いているコマンド", d.conversation_id && who(d.conversation_id), d.job_id && `ジョブ #${d.job_id}`, d.minutes && `開始から ${d.minutes} 分`].filter(Boolean).join("・");
     case "available":
-      return `${d.task} を${d.action === "start" ? "開始" : "再開"}できます`;
+      return `${d.task_id} を${d.action === "start" ? "開始" : "再開"}できます`;
     case "boot":
       return "起動";
     case "permission":
       return `${d.result === "allowed" ? "許可" : "拒否"}｜${featureName(d)}・${needsWord(d)}｜${permissionPlace(d)}`;
     case "unrevived":
-      return `${d.conversation ? `${who(d.conversation)} の` : ""}起動後の続き${d.reason ? `: ${failOf(d.reason)}` : ""}`;
+      return `${d.conversation_id ? `${who(d.conversation_id)} の` : ""}起動後の続き${d.reason ? `: ${failOf(d.reason)}` : ""}`;
     case "brief":
       return "未完了タスク";
     case "handover":
-      return { prepare: "交代の準備", ask: `交代${d.successor ? ` → ${d.successor}` : ""}`, cancelled: "交代の中止" }[d.stage];
+      return { prepare: "交代の準備", ask: `交代${d.successor_id ? ` → ${d.successor_id}` : ""}`, cancelled: "交代の中止" }[d.stage];
     case "peer_request":
-      return `別のホスト ${d.host} の統括 ${d.conversation} からの依頼`;
+      return `別のホスト ${d.host} の統括 ${d.conversation_id} からの依頼`;
     case "peer_reply":
-      return `別のホスト ${d.host} の統括${d.conversation ? ` ${d.conversation} ` : ""}からの${d.failed ? "返事を受け取れなかった" : "返事"}`;
+      return `別のホスト ${d.host} の統括${d.conversation_id ? ` ${d.conversation_id} ` : ""}から${d.failed ? "返事を受け取れなかった" : "の返事"}`;
     default:
       return "";
   }
@@ -283,7 +280,7 @@ export function noticeTitle({ metadata: d }: Pick<Message, "metadata">, calls: r
 /** 失敗を知らせる通知か。該当する行は赤で出す */
 export function noticeFailed({ metadata: d }: Pick<Message, "metadata">): boolean {
   if (d?.kind === "job") return d.returncode !== 0;
-  return d?.kind === "unrevived" || ((d?.kind === "reply" || d?.kind === "peer_reply") && !!d.failed);
+  return d?.kind === "unrevived" || (d?.kind === "reply" && !!d.failure) || (d?.kind === "peer_reply" && !!d.failed);
 }
 /** 題だけで中身が分かる通知か。見出しの行に本文の 1 行目を出さない */
 export function noticePlain(m: Pick<Message, "metadata">): boolean {
@@ -311,9 +308,9 @@ export function toRead(messages: readonly Message[], progress: Progresses, want:
     .filter((m) => {
       const p = progress[m.id];
       if (m.id === first && m.started_at) return true;
-      if (!p) return want.has(m.id) && m.steps > 0;
-      // 中断した返答のコマンドは、返答を閉じた後に終わる（会話の revision は増えない）
-      return p.status !== m.status || p.steps.length < m.steps || p.steps.some((x) => x.state === "running");
+      if (!p) return want.has(m.id) && m.step_count > 0;
+      // 中断した返答のコマンドは、返答を閉じた後に終わる（会話の changed_event_id は増えない）
+      return p.status !== m.status || p.steps.length < m.step_count || p.steps.some((x) => x.state === "running");
     })
     .map((m) => m.id);
 }
@@ -321,11 +318,11 @@ export function toRead(messages: readonly Message[], progress: Progresses, want:
 /** 読み直した経過を重ねる。変わらないものは前と同じ参照にして、描き直さない */
 export function mergeProgress(old: Progresses, numbers: readonly number[], now: readonly Progress[]): Progresses {
   let next = old;
-  const same = (a: Step | undefined, b: Step) => !!a && a.id === b.id && a.state === b.state && a.job === b.job && a.returncode === b.returncode && a.detail === b.detail;
+  const same = (a: Step | undefined, b: Step) => !!a && a.id === b.id && a.state === b.state && a.job_id === b.job_id && a.returncode === b.returncode && a.detail === b.detail;
   numbers.forEach((n, i) => {
     const a = old[n];
     const b = now[i];
-    if (a && a.status === b.status && a.draft === b.draft && a.omitted === b.omitted && a.hidden === b.hidden && a.response_metadata?.needs_user === b.response_metadata?.needs_user && a.steps.length === b.steps.length && b.steps.every((x, j) => same(a.steps[j], x))) return;
+    if (a && a.status === b.status && a.draft === b.draft && a.omitted_count === b.omitted_count && a.hidden_count === b.hidden_count && a.response_metadata?.needs_user === b.response_metadata?.needs_user && a.steps.length === b.steps.length && b.steps.every((x, j) => same(a.steps[j], x))) return;
     next = { ...next, [n]: { ...b, steps: b.steps.map((x, j) => (same(a?.steps[j], x) ? a!.steps[j] : x)) } };
   });
   return next;
@@ -333,7 +330,7 @@ export function mergeProgress(old: Progresses, numbers: readonly number[], now: 
 
 /** 開いた会話に名前の出る、ほかの会話（送り元・通知の相手・担当の統括）。別のホストの番号は含めない */
 export const peopleOf = (call: Call | undefined, messages: readonly Message[]): string[] =>
-  [call?.task?.supervisor, ...messages.flatMap(({ sender, metadata: d }) => [sender, d?.kind === "reply" || d?.kind === "long_job" || d?.kind === "unrevived" ? d.conversation : null])].filter((id) => !!id) as string[];
+  [call?.task?.supervisor_id, ...messages.flatMap(({ sender_id: sender, metadata: d }) => [sender, d?.kind === "reply" || d?.kind === "long_job" || d?.kind === "unrevived" ? d.conversation_id : null])].filter((id) => !!id) as string[];
 
 /** 「次の発言として送る」を選んだときの、返答中だった発言（会話ごと）。その返答が終われば効かない */
 export type Later = Readonly<Record<string, number>>;
@@ -439,16 +436,19 @@ export function readable(data: unknown, cuts: readonly Cut[] = []): string {
 }
 
 /** 発言に付ける、ユーザーの添付か AI が渡したファイル */
-export const filesOf = (files: readonly FileInfo[] | null, source: FileInfo["source"], message: number): FileInfo[] => files?.filter((f) => f.source === source && f.messages.includes(message)) ?? [];
+export const filesOf = (files: readonly FileInfo[] | null, source: FileInfo["source"], message: number): FileInfo[] => files?.filter((f) => f.source === source && f.message_ids.includes(message)) ?? [];
 /** 発言の途中でないときに AI が渡したファイル */
-export const looseFiles = (files: readonly FileInfo[] | null): FileInfo[] => files?.filter((f) => f.source === "ai" && !f.messages.length) ?? [];
+export const looseFiles = (files: readonly FileInfo[] | null): FileInfo[] => files?.filter((f) => f.source === "ai" && !f.message_ids.length) ?? [];
 
 const ROLES: Readonly<Record<string, string>> = { chat: "チャット", supervisor: "統括", partner: "パートナー", worker: "ワーカー", reviewer: "レビュワー", anonymous: "名無し" };
 export const roleName = (role: string): string => ROLES[role] ?? role;
-/** 会話の固有の番号。ワーカーとレビュワーの number はタスクの番号で、同じタスク・同じ役割の会話が並ぶので、id（A1 など）も出す。ほかは number と同じなので "" */
-const ownId = (c: Pick<Call, "id" | "number">): string => (c.id === c.number ? "" : c.id);
+type NamedBy = "id" | "task_id" | "partner_id";
+/** 会話の名前に使う番号。ワーカーとレビュワーは担当タスク、パートナーは個体の id、ほかは会話の id */
+export const labelOf = (c: Pick<Call, NamedBy>): string => c.task_id ?? c.partner_id ?? c.id;
+/** 会話の固有の番号。同じタスク・同じ役割の会話が並ぶので、タスクや個体の番号に添えて出す。labelOf と同じなら "" */
+const ownId = (c: Pick<Call, NamedBy>): string => (c.id === labelOf(c) ? "" : c.id);
 /** 会話の名前（送る相手など） */
-export const callName = (c: Pick<Call, "id" | "number" | "role">): string => `${c.number} ${roleName(c.role)}${ownId(c) ? `（${ownId(c)}）` : ""}`;
+export const callName = (c: Pick<Call, NamedBy | "role">): string => `${labelOf(c)} ${roleName(c.role)}${ownId(c) ? `（${ownId(c)}）` : ""}`;
 const PROVIDERS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
 export const providerName = (p: string): string => PROVIDERS[p] ?? p;
 
@@ -462,10 +462,10 @@ export const isTalk = (c: Pick<Call, "role">): boolean => c.role === "chat" || i
 
 /** パートナー（P1）。設定にある個体ごとに 1 つの会話が続く */
 export const isPartner = (c: Pick<Call, "role">): boolean => c.role === "partner";
-/** 画面に短く出す会話の番号。パートナーの number は個体の id なので、会話の id を使う */
-export const shortName = (c: Pick<Call, "id" | "number" | "role">): string => (isPartner(c) ? c.id : c.number);
+/** 画面に短く出す会話の番号 */
+export const shortName = (c: Pick<Call, NamedBy | "role">): string => c.task_id ?? c.id;
 /** 会話のパートナー。設定から外れていれば undefined */
-export const partnerOf = (c: Pick<Call, "role" | "number">, status: Status | null): Partner | undefined => (isPartner(c) ? status?.partners?.find((p) => p.id === c.number) : undefined);
+export const partnerOf = (c: Pick<Call, "role" | NamedBy>, status: Status | null): Partner | undefined => (isPartner(c) ? status?.partners.find((p) => p.id === c.partner_id) : undefined);
 /** パートナーの様子。word は、いつもどおり使える間は "" */
 export function partnerState(p: Partner, c: Call | undefined, status: Status | null): { word: string; lamp: Lamp } {
   if (p.starting) return { word: "準備中", lamp: "run" };
@@ -562,7 +562,7 @@ export function readSaved(json: string | null): Saved | null {
 export type Lamp = "run" | "hold" | "bad" | "ask" | null;
 export function callState(c: Call, jobs = 0): { word: string; lamp: Lamp } {
   if (!c.running) return c.ending === "failed" ? { word: "失敗", lamp: "bad" } : { word: "終了", lamp: null };
-  if (c.waiting.length) return { word: "作業中", lamp: "run" };
+  if (c.waiting_message_ids.length) return { word: "作業中", lamp: "run" };
   if (c.bad) return { word: c.bad === "unknown" ? "結果不明" : "返答なし", lamp: "bad" };
   return jobs ? { word: `待機中: 裏の作業 ${jobs}`, lamp: "hold" } : { word: "待機中", lamp: null };
 }
@@ -570,7 +570,7 @@ export function callState(c: Call, jobs = 0): { word: string; lamp: Lamp } {
 /** 本人の返事を待っているチャットかパートナーか */
 const awaitsReply = (c: Call): boolean => (isTalk(c) || isPartner(c)) && !!c.needs_user;
 /** 本人の返事か、操作の許可を待っている会話か。ランタイムの値だけで決め、開いた・読んだでは変えない */
-export const awaitsUser = (c: Call, status: Status | null): boolean => awaitsReply(c) || !!status?.requests?.some((x) => x.conversation === c.id);
+export const awaitsUser = (c: Call, status: Status | null): boolean => awaitsReply(c) || !!status?.requests.some((x) => x.conversation_id === c.id);
 /** 一覧と履歴の行のランプ: 失敗、本人の対応待ち、作業中の順に優先する */
 export const talkLamp = (c: Call, status: Status | null, lamp: Lamp): Lamp => (lamp !== "bad" && awaitsUser(c, status) ? "ask" : lamp);
 
@@ -582,12 +582,12 @@ const badCalls = (calls: readonly Call[]): Alert[] =>
 /** 異常の全部（先に知らせるものから）。つまみは先頭の文を出し、タブの印と題名も同じものから決める。チャットは含めず、「システムの異常・未処理」の一覧（noticesOf）にだけ出す。名無しはどちらにも出さず、パートナーは「チャット」のつまみと一覧で知らせる */
 export function alertsOf({ status, calls, tasks }: Pick<Shown, "status" | "calls" | "tasks">): Alert[] {
   if (!status) return [];
-  const { front, front_running, handover_failed } = status.supervisor;
+  const { front_id: front, front_running, handover_failed } = status.supervisor;
   return [
     ...(front && !front_running ? [{ key: `front:${front}`, text: "表の統括が終了している", kind: "front" as const, id: front }] : []),
     ...(handover_failed ? [{ key: `handover:${front}`, text: "統括の交代に失敗した", kind: "handover" as const, id: front ?? "" }] : []),
     ...badCalls(calls.filter((c) => !isTalk(c) && !isPartner(c))),
-    ...tasks.filter((t) => taskState(t).warn).map((t) => ({ key: `task:${t.number}:${t.past.length}`, text: "未配信の報告がある", kind: "task" as const, id: t.number })),
+    ...tasks.filter((t) => taskState(t).warn).map((t) => ({ key: `task:${t.id}:${t.past.length}`, text: "未配信の報告がある", kind: "task" as const, id: t.id })),
   ];
 }
 /** タブの外（タブの印・題名）で知らせてよい異常。最後の読み込みに失敗している・403 で隠している・まだ読めていないときは、今のことか分からないので null */
@@ -600,25 +600,29 @@ export type Turns = { tasks: readonly Task[]; calls: readonly Call[]; requests: 
 export function turnsOf({ status, calls: all, tasks: list }: Pick<Shown, "status" | "calls" | "tasks">): Turns {
   const tasks = list.filter((t) => questionTarget(t) === "user").reverse();
   // パートナーの前の会話は、履歴を開くと一覧に入る
-  const calls = all.filter((c) => awaitsReply(c) && !c.archived && (!isPartner(c) || partnerOf(c, status)?.conversation === c.id)).reverse();
+  const calls = all.filter((c) => awaitsReply(c) && !c.archived && (!isPartner(c) || partnerOf(c, status)?.conversation_id === c.id)).reverse();
   const requests = [...(status?.requests ?? [])].reverse();
   return { tasks, calls, requests, count: tasks.length + calls.length + requests.length };
 }
+/** PC 操作で本人の回答を待っている確認。許可して使われるのを待っているものは数えない */
+export const awaitedAsks = (pc: { state: { status: { asks: readonly PcAsk[] } | null } }): readonly PcAsk[] => pc.state.status?.asks.filter((x) => !x.answer) ?? [];
 /** 知らせの印。bad は異常（赤）、ask は本人の対応待ち（黄色） */
 export type Mark = "bad" | "ask" | null;
 /**
- * タブ（tab。alertchange）と、つまみ（work・ask）の印。どれも、異常を本人の対応待ち（turnsOf）より優先する。
+ * タブ（tab。alertchange）と、つまみ（work・ask・pc）の印。どれも、異常を本人の対応待ち（turnsOf と awaitedAsks）より優先する。pc は操作の確認待ちだけ。
  * work の本人の対応待ちはタスク、ask はチャットとパートナーの分（操作の許可を待つのも、この 2 つだけ）。ask の異常は、つながらない・返答の失敗のパートナーで、チャットの失敗は出さない。切れているホストのパートナーの分は、今のことか分からないので出さない
  */
-export function marksOf(systems: readonly { state: Parameters<typeof knownAlerts>[0] }[]): { tab: Mark; work: Mark; ask: Mark } {
+export function marksOf(systems: readonly { state: Parameters<typeof knownAlerts>[0] }[], pcs: readonly Parameters<typeof awaitedAsks>[0][]): { tab: Mark; work: Mark; ask: Mark; pc: Mark } {
   const states = systems.map((x) => x.state);
   const turns = states.map(turnsOf);
+  const asked = pcs.some((x) => awaitedAsks(x).length);
   const mark = (bad: boolean, ask: boolean): Mark => (bad ? "bad" : ask ? "ask" : null);
-  const broken = states.some((x) => !x.error && (x.status?.partners_failure || x.status?.partners?.some((p) => partnerState(p, x.calls.find((c) => c.id === p.conversation), x.status).lamp === "bad")));
+  const broken = states.some((x) => !x.error && (x.status?.partners_failure || x.status?.partners.some((p) => partnerState(p, x.calls.find((c) => c.id === p.conversation_id), x.status).lamp === "bad")));
   return {
-    tab: mark(states.some((x) => knownAlerts(x)?.length), turns.some((x) => x.count)),
+    tab: mark(states.some((x) => knownAlerts(x)?.length), asked || turns.some((x) => x.count)),
     work: mark(states.some((x) => alertsOf(x).length), turns.some((x) => x.tasks.length)),
     ask: mark(broken, turns.some((x) => x.calls.length || x.requests.length)),
+    pc: mark(false, asked),
   };
 }
 
@@ -630,7 +634,7 @@ export function alertMark(s: Parameters<typeof knownAlerts>[0]): string | null {
   const alerts = knownAlerts(s);
   if (!alerts) return null;
   const { tasks, calls, requests } = turnsOf(s);
-  return [...alerts.map((a) => `${s.status?.instance ?? ""}/${a.key}`), ...tasks.map((t) => `turn:${t.number}`), ...calls.map((c) => `turn:${callKey(c)}`), ...requests.map((x) => `turn:${x.id}`)].join(" ");
+  return [...alerts.map((a) => `${s.status?.instance ?? ""}/${a.key}`), ...tasks.map((t) => `turn:${t.id}`), ...calls.map((c) => `turn:${callKey(c)}`), ...requests.map((x) => `turn:${x.id}`)].join(" ");
 }
 /** 前に確かめたときに無かったものがあるか。初めて読んだとき（prev が null）は、前からあるものなので偽 */
 export const hasNewAlert = (prev: string | null, now: string): boolean => prev !== null && now.split(" ").some((k) => !!k && !prev.split(" ").includes(k));
@@ -639,11 +643,11 @@ export const hasNewAlert = (prev: string | null, now: string): boolean => prev !
 export const taskTitle = (t: Pick<Task, "request" | "short">): string => t.short || (t.request.split("\n").find((x) => x.trim()) ?? "").replace(/^\s*(#+|[-*+])\s+/, "").trim();
 
 export const isWorker = (c: Pick<Call, "role">): boolean => c.role === "worker" || c.role === "reviewer";
-export const workersOf = (t: Pick<Task, "number">, calls: readonly Call[]): Call[] => calls.filter((c) => isWorker(c) && c.number === t.number);
+export const workersOf = (t: Pick<Task, "id">, calls: readonly Call[]): Call[] => calls.filter((c) => c.task_id === t.id);
 
 /** タスクの行から開く会話: 担当の統括。止まっていれば表の統括。どちらも一覧に無ければ null */
-export const leadOf = (t: Pick<Task, "supervisor">, calls: readonly Call[], front: string | null | undefined): string | null =>
-  calls.find((c) => c.running && c.role === "supervisor" && c.id === t.supervisor)?.id ?? calls.find((c) => c.id === front)?.id ?? null;
+export const leadOf = (t: Pick<Task, "supervisor_id">, calls: readonly Call[], front: string | null | undefined): string | null =>
+  calls.find((c) => c.running && c.role === "supervisor" && c.id === t.supervisor_id)?.id ?? calls.find((c) => c.id === front)?.id ?? null;
 
 export const isCancelled = (t: Pick<Task, "work">): boolean => t.work.stage === "cancelled";
 
@@ -653,7 +657,7 @@ export const isCancelled = (t: Pick<Task, "work">): boolean => t.work.stage === 
  */
 export function taskState(t: Task): { word: string; warn: boolean } {
   if (t.completed) return { word: isCancelled(t) ? "取りやめ" : "完了", warn: false };
-  const received = t.receiver === t.supervisor;
+  const received = t.receiver_id === t.supervisor_id;
   if (t.report && !t.delivered && !received && !t.reopened) return { word: "報告が未配信", warn: true };
   if (t.report && !t.reopened) return { word: received ? "報告を受領" : "報告済み", warn: false };
   return { word: t.progress ? `${t.progress.current}/${t.progress.total}` : "", warn: false };
@@ -675,7 +679,7 @@ export function questionTarget(t: Task): QuestionTarget | null {
 }
 /** 開始の前に待っている依存先。マージが済んだもの（配信中と完了）は待たない。取りやめたものは、依存を見直すまで開始できない */
 export const waitsFor = (t: Task, tasks: readonly Task[]): string[] =>
-  stageWord(t) === STAGES.waiting ? t.work.after.filter((n) => !["delivering", "done"].includes(tasks.find((x) => x.number === n)?.work.stage ?? "")) : [];
+  stageWord(t) === STAGES.waiting ? t.work.after_task_ids.filter((n) => !["delivering", "done"].includes(tasks.find((x) => x.id === n)?.work.stage ?? "")) : [];
 /** 同じものを続けて読めなかったら諦める回数。つなぎ直すか、行を開き直すまで読まない */
 const TRIES = 3;
 /** コマンドの詳細を、続けて読めなかった回数（番号ごと） */
@@ -685,7 +689,7 @@ export const gaveUp = (tries: Tries, n: number): boolean => (tries[n] ?? 0) >= T
  * ワーカーかレビュワーの、同じタスク・同じ役割の別の会話が後から起動か再開していて、残りを引き継いだかもしれないか。
  * 番号の順は再開を表さないので、最後の起動の順で比べる。先に起動して並行している会話は、引き継いだとはみなさない
  */
-export const succeeded = (c: Call, calls: readonly Call[]): boolean => isWorker(c) && calls.some((x) => x.id !== c.id && x.role === c.role && x.number === c.number && x.started >= c.started);
+export const succeeded = (c: Call, calls: readonly Call[]): boolean => isWorker(c) && calls.some((x) => x.id !== c.id && x.role === c.role && x.task_id === c.task_id && x.started_event_id >= c.started_event_id);
 type Left = NonNullable<Call["left"]>;
 /** 残った発言の様子。AI に渡す前に会話が終わったものは「未処理」 */
 export const leftWord = (m: Left["first"]): string => (m.status === "unknown" ? "結果不明" : m.started_at ? "返答なし" : "未処理");
@@ -693,8 +697,8 @@ export const leftWord = (m: Left["first"]): string => (m.status === "unknown" ? 
 export const endedCalls = ({ status, calls, tasks }: Pick<Shown, "status" | "calls" | "tasks">): { call: Call; first: Left["first"]; count: number }[] =>
   calls
     .flatMap((c) => {
-      if (!c.left || c.running || c.archived || isAnon(c) || isPartner(c) || c.waiting.length) return [];
-      const open = c.role === "supervisor" ? c.id === status?.supervisor.front : !isWorker(c) || tasks.some((x) => x.number === c.number && !x.completed);
+      if (!c.left || c.running || c.archived || isAnon(c) || isPartner(c) || c.waiting_message_ids.length) return [];
+      const open = c.role === "supervisor" ? c.id === status?.supervisor.front_id : !isWorker(c) || tasks.some((x) => x.id === c.task_id && !x.completed);
       return open ? [{ call: c, ...c.left }] : [];
     })
     .reverse();
@@ -714,14 +718,14 @@ export function noticesOf(s: Parameters<typeof knownAlerts>[0] & Pick<Shown, "jo
   const late = new Set(known.filter((a) => a.kind === "task").map((a) => a.id));
   const tasks = [...s.tasks].reverse();
   const questions = tasks.filter((t) => questionOf(t) && questionTarget(t) !== "user");
-  const reports = tasks.filter((t) => late.has(t.number));
+  const reports = tasks.filter((t) => late.has(t.id));
   // 依存先が進んでいる間は、待つだけでよい
   const waiting = (t: Task) => {
     const waits = waitsFor(t, s.tasks);
-    return waits.length > 0 && !waits.some((n) => s.tasks.some((x) => x.number === n && isCancelled(x)));
+    return waits.length > 0 && !waits.some((n) => s.tasks.some((x) => x.id === n && isCancelled(x)));
   };
   const unstarted = tasks.filter((t) => stageWord(t) === STAGES.waiting && !questionOf(t) && !workersOf(t, s.calls).length && !waiting(t));
-  const lost = Object.values(s.jobs).flatMap((x) => (x.state === "unknown" ? [x.number] : [])).reverse();
+  const lost = Object.values(s.jobs).flatMap((x) => (x.state === "unknown" ? [x.id] : [])).reverse();
   const left = endedCalls(s);
   const ended = left.filter((x) => !succeeded(x.call, s.calls));
   return { alerts, chats, questions, reports, unstarted, lost, ended, count: alerts.length + chats.length + questions.length + reports.length + unstarted.length + lost.length + ended.length, unsure: left.length - ended.length };
@@ -729,4 +733,4 @@ export function noticesOf(s: Parameters<typeof knownAlerts>[0] & Pick<Shown, "jo
 
 /** 再起動待ちの、予約の時刻（分からなければ null）と、終わるのを待っているコマンドの番号。待っていなければ null */
 export const restartWait = (status: Status | null, jobs: Jobs): { at: string | null; jobs: readonly number[] } | null =>
-  status?.restarting ? { at: status.restarting_at, jobs: Object.values(jobs).flatMap((x) => (x.state === "running" ? [x.number] : [])) } : null;
+  status?.restarting ? { at: status.restarting_at, jobs: Object.values(jobs).flatMap((x) => (x.state === "running" ? [x.id] : [])) } : null;

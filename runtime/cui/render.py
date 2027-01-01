@@ -239,15 +239,15 @@ class Renderer:
     def turn(self, turn: Turn, width: int) -> list[str]:
         """発言 1 件の全文と、経過のすべて。受けた文は、書かれたとおりに出す。"""
         message, progress = turn.message, turn.progress
-        own = message["source"] == "user" and not message["sender"]
+        own = message["source"] == "user" and not message["sender_id"]
         head = self.plain(turn.title, width, "dim", "▸ ") if turn.title else []
         lines = [*head, *self.plain(message["text"], width, first="❯ " if own else "  " if head else "▸ ", mark="cyan" if own else "dim")]
         if progress["steps"]:
-            lines += ["", *self.plain(f"経過 {len(progress['steps']) + progress['omitted']} 件", width, "cyan underline")]
+            lines += ["", *self.plain(f"経過 {len(progress['steps']) + progress['omitted_count']} 件", width, "cyan underline")]
         for step in progress["steps"]:
             lines += self._step(step, width)
-        if progress["omitted"]:
-            lines += self.plain(f"ほか {progress['omitted']} 件は記録にありません", width, "dim", "  ")
+        if progress["omitted_count"]:
+            lines += self.plain(f"ほか {progress['omitted_count']} 件は記録にありません", width, "dim", "  ")
         if message["status"] == "pending":
             return [*lines, "", *self.markdown(progress["draft"] or "（返答の途中）", width, "○ ", "dim")]
         if message["status"] != "completed":

@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from time import monotonic
 
 from . import adaptors
@@ -33,7 +33,7 @@ class Quotas(Checks):
 
     def _detail(self, provider: str) -> dict[str, object]:
         last = self._last[provider]
-        return dict(provider=provider, limits=None if last.limits is None else [asdict(x) for x in last.limits],
+        return dict(provider=provider, limits=None if last.limits is None else [x.shown() for x in last.limits],
                     started_at=last.started_at, fetched_at=last.fetched_at,
                     checking=provider in self._threads, failed=last.failed)
 

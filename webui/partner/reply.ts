@@ -15,7 +15,7 @@ const plainText = (text: string): string =>
 
 const REASONS: readonly PartnerFailure[] = ["wake", "interrupted", "limit", "auth", "busy", "rejected", "closed"];
 const failureOf = (m: Message): PartnerReply["failure"] =>
-  m.status === "unknown" ? { reason: "unknown", resetsAt: null } : m.status === "failed" ? { reason: REASONS.find((x) => x === m.reason) ?? "other", resetsAt: m.reason === "limit" ? m.resets_at : null } : null;
+  m.status === "unknown" ? { reason: "unknown", resetsAt: null } : m.status === "failed" ? { reason: REASONS.find((x) => x === m.reason) ?? "other", resetsAt: m.reason === "limit" && m.resets_at ? Date.parse(m.resets_at) / 1000 : null } : null;
 
 /** 最後の返答と、そのうち入力欄に戻せる文（返答を得られなかった本人の発言と、伝わらなかった追加指示。無ければ ""） */
 export type Last = { reply: PartnerReply; lost: string };

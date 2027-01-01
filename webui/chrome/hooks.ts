@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { loadAsks, type Ask } from "../../runtime/chrome/extension/consent.js";
+import { loadAsks, type StreamAsk } from "../../runtime/chrome/extension/consent.js";
+import { missingOf, readPermits, type Missing } from "../../runtime/chrome/extension/permits.js";
+import { readStatus, type Status } from "../../runtime/chrome/extension/status.js";
 
 const PAUSE = 700;
 
@@ -13,36 +15,25 @@ export function useHeld(count: number): boolean {
   return settled !== count; // 変わった画面と同じ描画で、押せなくなる。
 }
 
-/** storage の names のどれかが変わるたびに run を呼ぶ。初めにも 1 回呼ぶ。run は変わらないものを渡す。 */
-export function useStorage(names: string, run: () => void): void {
-  useEffect(() => {
-    const listed = names.split(" ");
-    const changed = (changes: Record<string, unknown>) => listed.some((name) => name in changes) && run();
-    chrome.storage.onChanged.addListener(changed);
-    run();
-    return () => chrome.storage.onChanged.removeListener(changed);
-  }, [names, run]);
+type Now = { status: Status; streams: readonly StreamAsk[]; missing: readonly Missing[] };
+
+async function look(): Promise<Now> {
+  const [status, asks, permits] = await Promise.all([readStatus(), loadAsks(), readPermits()]);
+  return { status, streams: asks.filter((ask): ask is StreamAsk => ask.kind === "stream" && !ask.answer), missing: missingOf(permits) };
 }
 
-/** Chrome の権限が増えるか減るたびに run を呼ぶ。run は変わらないものを渡す。 */
-export function usePermissions(run: () => void): void {
+/** 画面に出すものの全部。changes は、出すものが変わった回数。 */
+export function useNow() {
+  const [found, setFound] = useState<{ now: Now | null; changes: number }>({ now: null, changes: 0 });
   useEffect(() => {
-    const { onAdded, onRemoved } = chrome.permissions;
-    for (const event of [onAdded, onRemoved]) event.addListener(run);
-    return () => [onAdded, onRemoved].forEach((event) => event.removeListener(run));
-  }, [run]);
-}
-
-/**
- * 本人に尋ねていること。changes は、確認のボタンの位置か意味が変わり得る変化の回数。
- * 番号と並びが同じでも、「読む」が「操作」に変わるとボタンが入れ替わり、上の接続や配信中の欄が伸び縮みすると下がずれるので、中身と接続と配信の状態の変化もすべて数える。
- */
-export function useAsks() {
-  const [found, setFound] = useState<{ asks: readonly Ask[]; changes: number }>({ asks: [], changes: 0 });
-  const [read] = useState(() => async () => {
-    const asks = (await loadAsks()).filter(({ kind, answer }) => answer !== "no" && (kind !== "stream" || !answer));
-    setFound((before) => ({ asks, changes: before.changes + 1 }));
-  });
-  useStorage("asks casts mode state stopped", read);
+    const read = async () => {
+      const now = await look();
+      setFound((before) => (JSON.stringify(before.now) === JSON.stringify(now) ? before : { now, changes: before.changes + 1 }));
+    };
+    const events = [chrome.storage.onChanged, chrome.permissions.onAdded, chrome.permissions.onRemoved];
+    for (const event of events) event.addListener(read);
+    read();
+    return () => events.forEach((event) => event.removeListener(read));
+  }, []);
   return found;
 }

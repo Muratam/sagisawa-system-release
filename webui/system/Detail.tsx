@@ -53,7 +53,7 @@ function Opened({ src: { id, readDetail, readBlob }, message, step, active }: { 
         at.current.offset = x.next_offset;
         setError("");
         const full = x.more && x.next_offset >= limit;
-        if (!x.more || full) setGot({ text: at.current.text, lost: x.lost, state: full ? "more" : x.open ? "open" : "end" });
+        if (!x.more || full) setGot({ text: at.current.text, lost: x.lost_count, state: full ? "more" : x.open ? "open" : "end" });
         if (full || (!x.more && !x.open)) return;
         if (!x.more) wait = WAIT_MS;
       } catch (e) {
@@ -126,7 +126,7 @@ const Lost = ({ n }: { n: number }) => <p className={s.bad}>ここで {n} 件を
 function Long({ id, cut, read, active }: { id: string; cut: Cut; read: DetailSource["readBlob"]; active: boolean }) {
   // open は読み始める位置と、開くたびに変わる番号
   const [open, setOpen] = useState<{ from: number; turn: number } | null>(null);
-  const part = useCallback(async (_: number, offset: number) => ({ number: 0, returncode: 0, ...(await read(id, cut.blob, offset)) }), [id, cut.blob, read]);
+  const part = useCallback(async (_: number, offset: number) => ({ job_id: 0, returncode: 0, ...(await read(id, cut.blob, offset)) }), [id, cut.blob, read]);
   const move = (from: number) => setOpen((x) => ({ from, turn: (x?.turn ?? 0) + 1 }));
   return (
     <>
@@ -153,15 +153,15 @@ export function HiddenTools(props: { message: number; count: number }) {
 }
 
 function HiddenList({ src, message, count }: { src: DetailSource; message: number; count: number }) {
-  const [rows, setRows] = useState<Hidden["rows"]>([]);
+  const [rows, setRows] = useState<Hidden["items"]>([]);
   const [state, setState] = useState<"" | "reading" | "more" | "end" | "bad">("");
   const more = async () => {
     if (state === "reading") return;
     setState("reading");
     try {
       // 0 なら、経過に並ばなかった最初の分から
-      const x = await src.readHidden(src.id, message, rows.at(-1)?.step ?? 0);
-      setRows((old) => [...old, ...x.rows]);
+      const x = await src.readHidden(src.id, message, rows.at(-1)?.id ?? 0);
+      setRows((old) => [...old, ...x.items]);
       setState(x.more ? "more" : "end");
     } catch {
       setState("bad");
@@ -176,7 +176,7 @@ function HiddenList({ src, message, count }: { src: DetailSource; message: numbe
       extra={
         <div className={s.job}>
           {rows.map((x) => (
-            <HiddenRow key={x.step} x={x} message={message} />
+            <HiddenRow key={x.id} x={x} message={message} />
           ))}
           {state === "bad" ? (
             <p className={s.bad} role="alert">
@@ -196,7 +196,7 @@ function HiddenList({ src, message, count }: { src: DetailSource; message: numbe
   );
 }
 
-function HiddenRow({ x, message }: { x: Hidden["rows"][number]; message: number }) {
-  const it = useMemo(() => fold(String(x.step), toolName(x.tool), timeText(x.at)), [x]);
-  return <FoldRow it={it} extra={<DetailBody message={message} step={x.step} />} />;
+function HiddenRow({ x, message }: { x: Hidden["items"][number]; message: number }) {
+  const it = useMemo(() => fold(String(x.id), toolName(x.tool), timeText(x.at)), [x]);
+  return <FoldRow it={it} extra={<DetailBody message={message} step={x.id} />} />;
 }

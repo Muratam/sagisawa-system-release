@@ -7,6 +7,7 @@ from runtime import Control
 from runtime.chrome import Owner, Refused
 from runtime.computer_use import refusal
 from runtime.computer_use.operations import check
+from runtime.computer_use.shape import sent, shown
 from runtime.computer_use.texts import ERRORS, OLD, placed
 from runtime.history import History
 from runtime.peers.relay import Failed
@@ -95,9 +96,10 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
 
     def ask(request: str) -> Answer:
         try:
-            return 200, control.computer_use.ask(Owner(driver.host, driver.conversation, driver.link), who(driver), _name(operation), body, request)
+            name = _name(operation)
+            return 200, shown(name, control.computer_use.ask(Owner(driver.host, driver.conversation, driver.link), who(driver), name, sent(body), request))
         except Refused as error:
-            return error.code, error.body
+            return error.code, shown("refused", error.body)
 
     if isinstance(sender, History):
         return drive(control, sender, operation, body, ask)

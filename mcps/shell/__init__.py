@@ -1,6 +1,7 @@
 import base64
 import inspect
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
@@ -8,6 +9,7 @@ from types import ModuleType
 from typing import Any
 
 from runtime import platform
+from runtime.documents import load
 from runtime.jobs import Jobs
 from runtime.sources import Fixed
 
@@ -18,18 +20,10 @@ _PATH = Path(__file__).with_name("implementation.py")
 _SOURCE = _PATH.read_bytes()
 _fixed = Fixed("mcps/shell/__init__.py", "mcps/shell/picture.py", "runtime/jobs.py", *platform.SOURCES)
 
-_TOOLS = {
-    "shell": (
-        platform.SHELL_NOTE,
-        {"command": "string", "description": "string", "cwd": "string", "background": "boolean",
-         **platform.SHELL_FIELDS},
-    ),
-    "output": ("指定バイト位置（既定は先頭）から出力を読む", {"number": "integer", "offset": "integer"}),
-    "open_image": (
-        "画像ファイルを開いて見る。path は会話の作業場所からの相対パスまたは絶対パス。PNG・JPEG・GIF・WebP で、"
-        "3 MiB 以下、縦横とも 8000 px 以下。超えるものは断るので、縮小した控えを作って開く",
-        {"path": "string"},
-    ),
+_FIELDS = {
+    "shell": {"command": "string", "description": "string", "cwd": "string", "background": "boolean", **platform.SHELL_FIELDS},
+    "output": {"number": "integer", "offset": "integer"},
+    "open_image": {"path": "string"},
 }
 _TYPES = {"string": str, "boolean": bool, "integer": int}
 _MINIMUM = {"number": 1, "offset": 0}
@@ -37,9 +31,22 @@ _OPTIONAL = {"offset", *platform.SHELL_FIELDS}
 _PLACES = {"shell": "cwd", "open_image": "path"}  # 相対パスを会話の作業場所から読む引数
 
 
+def _descriptions() -> dict[str, str]:
+    """ツールごとの説明。description.md をツール名の見出しで分け、instructions.md の全文は shell に続ける。"""
+    found = load(Path(__file__).parent).fit()
+    parts = re.split(r"^## (\w+)$", found.description, flags=re.MULTILINE)
+    texts = {name: text.strip() for name, text in zip(parts[1::2], parts[2::2])}
+    return {**texts, "shell": f"{texts['shell']}\n{found.instructions}".strip()}
+
+
+def note() -> str:
+    """shell の説明。変わると、続いている会話に知らせる。"""
+    return _descriptions()["shell"]
+
+
 def _tools(allowed: frozenset[str] | None) -> list[dict[str, object]]:
-    tools = list[dict[str, object]]()
-    for name, (description, fields) in _TOOLS.items():
+    tools, descriptions = list[dict[str, object]](), _descriptions()
+    for name, fields in _FIELDS.items():
         if allowed is not None and name not in allowed:
             continue
         properties = {
@@ -48,7 +55,7 @@ def _tools(allowed: frozenset[str] | None) -> list[dict[str, object]]:
         }
         tools.append({
             "name": name,
-            "description": description,
+            "description": descriptions[name],
             "inputSchema": {
                 "type": "object",
                 "properties": properties,
@@ -80,9 +87,9 @@ def _wrong(key: str, kind: str, value: object) -> str:
 
 def _arguments(name: str, values: object) -> dict[str, Any]:
     """誤りは名前と型だけで伝える。値は秘密を含み得るため載せない。"""
-    if name not in _TOOLS:
+    if name not in _FIELDS:
         raise ValueError("不明なツールです")
-    fields = _TOOLS[name][1]
+    fields = _FIELDS[name]
     if not isinstance(values, dict):
         raise ValueError(f"{name} の引数の誤り（未実行）: 引数はオブジェクトで指定してください")
     if name == "shell":  # 特例: Codex が付けることのある引数は無視する。

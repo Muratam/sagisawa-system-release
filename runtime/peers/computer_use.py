@@ -8,6 +8,6 @@ from .drive import Drive
 
 
 class ComputerUse(Drive):
-    name = "computer_use"
+    name, place = "computer_use", "computer-use"
     old, unsure = OLD, UNSURE
     roles = list(DRIVERS)

@@ -12,7 +12,7 @@ afterEach(() => mock.restoreAll());
 function runtime(size: number, replies: Record<number, "lost" | "drop" | 409> = {}) {
   const got: number[] = [];
   const calls: string[] = [];
-  const info = (): FileInfo => ({ id: "f1", conversation: "SV1", source: "user", name: "a", size, type: "", received: got.length, ready: got.length === size, messages: [] });
+  const info = (): FileInfo => ({ id: "f1", conversation_id: "SV1", source: "user", name: "a", size, type: "", received: got.length, ready: got.length === size, message_ids: [] });
   mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
     calls.push(init.method ?? "GET");
     const how = replies[calls.length];

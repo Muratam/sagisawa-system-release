@@ -1,21 +1,22 @@
 """拡張との接続。拡張の電文は、Chrome が起動する native/host.py がそのままこのソケットに流す。
 
 電文は Native Messaging と同じ形で、4 バイトの長さと JSON。
-つなぐとき: 拡張から {"hello": 拡張の版, "stops": 前に聞いた緊急停止の回数か null}。返事は {"hello": このホストの名前} か {"refused": "busy" か "stopped"}
-つないだ後: 拡張へ操作 {"id", "owner", "operation", "arguments", "act", "request"}。act は、履歴の番号（history.py）。0 なら控えない。request は、本人に尋ねるときの番号（runtime/requests.py）。応答は {"id", "result"} か {"id", "error", "more"} で、控えた状況（note）を添える。本人が切るときは {"bye"} か {"stop": true}
+つなぐとき: 拡張から {"hello": 拡張の版, "profile", "stops"}。返事は {"hello": このホストの名前} か {"refused": "busy" か "stopped"}。stops と stopped は、前の版の緊急停止を引き継ぐためだけに使う（Past）
+つないだ後: 拡張へ操作 {"id", "owner", "operation", "arguments", "act", "request"}。act は、履歴の番号（history.py）。0 なら控えない。request は、本人に尋ねるときの番号（runtime/requests.py）。応答は {"id", "result"} か {"id", "error", "more"} で、控えた状況（note）を添える。本人が止めるときは {"bye"}
 本人に尋ねていることか答えが変わったとき: 拡張から {"id": 0, "asks": [{"request", "owner", "result"}]}。番号のある依頼の全部で、つないだ直後にも届く。尋ねた分は、その操作の応答より先に届く。
 配信（runtime/streaming/）: 拡張へ {"stream": {"from": 管理するホスト。手元なら空, "want"}}、拡張から {"id": 0, "stream": {"from", "have"}}。want は変わるたびと一定の間隔で、have は want を受けるたびと変わるたびに届く。
 全タブ一覧と閲覧履歴の許可が変わったときと、つないだ直後: 拡張から {"id": 0, "lookups": {"tabs"・"history": {"choice": "deny"・"ask"・"always", "granted": Chrome の権限があるか}}}
-緊急停止だけの短い接続: 拡張から {"stop": true（止める）・false（解除）・null（尋ねる）}。つないでいる Chrome とは別に、いつでも受け付ける。
-渡す先を尋ねるだけの短い接続: 拡張から {"receivers": 今グループのある会話 [{"owner", "title", "who"}]}。返事は {"receivers": [{"owner", "title", "who"}]}（receivers.py の listing）
-ほかの最初の返事には、どれも {"stopped": 緊急停止中か, "stops": 緊急停止の回数} を添える。
+管理用の接続（runtime/pc/）: 拡張から {"manage": 1, "version", "profile"}。profile は、拡張がプロファイルごとに決めた印で、hello にも付く。停止中も続く。
+　返事は {"manage": {"name": このホストの名前}}。その後は、拡張から {"id": 0, "state"}（変わるたびに全部）、
+　拡張へ {"id", "manage": 名前, "arguments"}、応答は {"id", "result"} か {"id", "error", "more"}。この接続に操作は流れず、操作の接続に manage は流れない。
 """
 import json
+import re
 import socket
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, replace
 from math import inf
 from pathlib import Path
 from socketserver import BaseRequestHandler, ThreadingMixIn
@@ -27,17 +28,23 @@ from typing import Any, cast
 from runtime import platform
 
 _SIZE = Struct("=I")
+PROFILE = "[0-9a-f]{8}"  # 拡張がプロファイルごとに決める印
 _MAX = 1024 * 1024  # Chrome が受け取る 1 通の上限。超えると接続ごと切られる。
 _SEND, _ANSWER = 5, 30  # 書き込みと応答を待つ秒数。合わせて runtime_api の 60 秒より短くする。
 
-Receivers = Callable[[list[dict[str, str]]], list[dict[str, str]]]  # receivers.py の listing
+_MANAGE = 12  # 管理の要求の応答を待つ秒数
+
 Report = Callable[[Sequence[Mapping[str, Any]]], None]  # requests.py の report
 
 
 @dataclass(frozen=True)
-class Halt:
-    """緊急停止。回数は、止まっている間に気づかなかった Chrome が、解除の後に本人の「接続」なしで戻るのを断るため。"""
-    stopped: bool = False
+class Past:
+    """起動をまたいで残すもの。
+
+    asker は、最後に操作の接続をしたプロファイル。本人に尋ねている依頼はその分だけなので、つながっていない間に止められたときに、依頼を終える。
+    stops は、前の版にあった緊急停止の回数。そのとき動いていなかった Chrome は止まったことを知らないので、前に聞いた回数が違えば断り、停止にさせる。
+    """
+    asker: str = ""
     stops: int = 0
 
 
@@ -52,6 +59,72 @@ class Cut(Exception):
 
 class TooLarge(Exception):
     """1 通の上限を超える操作。送っていない。"""
+
+
+class Line:
+    """拡張との 1 本の接続。要求に番号を付けて送り、応答を待つ。"""
+
+    def __init__(self, connection: socket.socket) -> None:
+        self._socket = connection
+        self._sending, self._lock = Lock(), Lock()
+        self._count = 0
+        self._waiting = dict[int, Future[dict[str, Any]]]()
+        self._over = ""  # 終わった後の状態
+
+    def send(self, message: Mapping[str, object]) -> None:
+        data = json.dumps(message).encode()
+        if len(data) > _MAX:
+            raise TooLarge
+        with self._sending:
+            try:
+                self._socket.sendall(_SIZE.pack(len(data)) + data)
+            except OSError:
+                platform.hang_up(self._socket)  # 途中まで書いた電文の続きは送れない。
+                raise
+
+    def ask(self, message: Mapping[str, object], seconds: float) -> dict[str, Any]:
+        """応答を待つ。切れたら Cut、時間内に届かなければ TimeoutError"""
+        reply = Future[dict[str, Any]]()
+        with self._lock:
+            if self._over:
+                raise Cut(self._over, sent=False)
+            self._count += 1
+            number = self._count
+            self._waiting[number] = reply
+        try:
+            with suppress(OSError):  # 切れたことは、読む側が reply に伝える。
+                self.send({"id": number, **message})
+            return reply.result(max(0, seconds))
+        finally:
+            with self._lock:
+                self._waiting.pop(number, None)
+
+    def settle(self, message: dict[str, Any]) -> None:
+        """応答が届いた。"""
+        with self._lock:
+            reply = self._waiting.pop(message["id"], None)
+        if reply is not None:
+            reply.set_result(message)
+
+    def end(self, state: str) -> None:
+        """切れた。待っている要求を、結果の分からない失敗にする。"""
+        with self._lock:
+            self._over = state
+            waiting = list(self._waiting.values())
+            self._waiting.clear()
+        for reply in waiting:
+            reply.set_exception(Cut(state, sent=True))
+
+    def hang_up(self) -> None:
+        platform.hang_up(self._socket)
+
+
+@dataclass
+class Desk:
+    """管理用の接続をしている 1 つのプロファイル。"""
+    version: str
+    line: Line
+    state: dict[str, Any] | None = None  # 拡張が最後に知らせた今の姿（read が直したもの）。まだなら None
 
 
 def _read(connection: socket.socket, size: int) -> bytes:
@@ -88,19 +161,19 @@ class _Server(ThreadingMixIn, platform.LocalServer):
 class Connection:
     """同時に 1 つの Chrome とだけつなぐ。後から来た方は断り、先の方が切れるまで待たせる。"""
 
-    def __init__(self, name: str, halt: Halt, save: Callable[[Halt], None], receivers: Receivers, report: Report) -> None:
+    def __init__(self, name: str, past: Past, save: Callable[[Past], None], read: Callable[[str, dict[str, Any]], dict[str, Any]], report: Report) -> None:
+        """read は、管理用の接続から届いた state を、プロファイルと合わせて受け取り、画面に渡す形に直す。"""
         self._name = name
-        self._halt, self._save = halt, save
-        self._receivers, self._report = receivers, report
+        self._past, self._save = past, save
+        self._read, self._report = read, report
         self.streamed: Callable[[dict[str, Any] | None], None] = lambda _: None  # 配信の電文を渡す。接続の状態が変わったら None
         self._server: _Server | None = None
         self._lock = Lock()
-        self._sending = Lock()
-        self._socket: socket.socket | None = None
+        self._line: Line | None = None  # 操作の接続
         self._state, self._version = "disconnected", ""
+        self._profile = ""  # 操作の接続をしているプロファイル。前の版の拡張なら空
         self._lookups = cast(dict[str, Any] | None, None)
-        self._count = 0
-        self._waiting = dict[int, Future[dict[str, Any]]]()
+        self._desks = dict[str, Desk]()  # プロファイル → 管理用の接続
 
     def start(self, address: Path) -> None:
         """ランタイムの排他ロックを取った後に呼ぶ。"""
@@ -117,8 +190,10 @@ class Connection:
             return
         self._server.shutdown()
         with self._lock:
-            if self._socket is not None:
-                platform.hang_up(self._socket)
+            lines = [*([self._line] if self._line else []), *(desk.line for desk in self._desks.values())]
+        for line in lines:
+            line.hang_up()
+            line.end("disconnected")
         self._drop("disconnected")
         self._server.server_close()
         self._address.unlink(missing_ok=True)
@@ -127,77 +202,67 @@ class Connection:
     def state(self) -> tuple[str, str]:
         """接続の状態と、拡張の版。"""
         with self._lock:
-            return "stopped" if self._halt.stopped else self._state, self._version
+            return self._state, self._version
 
     @property
     def lookups(self) -> dict[str, Any] | None:
         """拡張が最後に知らせた、全タブ一覧と閲覧履歴の許可。つながっていないか、拡張が古ければ None。"""
         with self._lock:
-            return None if self._halt.stopped else self._lookups
+            return self._lookups
 
-    def _send(self, connection: socket.socket, message: dict[str, object]) -> None:
-        data = json.dumps(message).encode()
-        if len(data) > _MAX:
-            raise TooLarge
-        with self._sending:
-            try:
-                connection.sendall(_SIZE.pack(len(data)) + data)
-            except OSError:
-                platform.hang_up(connection)  # 途中まで書いた電文の続きは送れない。
-                raise
+    def desks(self) -> tuple[dict[str, Desk], str | None]:
+        """管理用の接続をしているプロファイルと、操作の接続だけの前の版の拡張があればその版。"""
+        with self._lock:
+            old = self._version if self._line is not None and not self._profile else None
+            return dict(self._desks), old
+
+    def manage(self, profile: str, name: str, arguments: Mapping[str, object]) -> dict[str, Any]:
+        """管理の要求の応答を待つ。停止中も送る。つながっていなければ Cut。"""
+        with self._lock:
+            desk = self._desks.get(profile)
+        if desk is None:
+            raise Cut("disconnected", sent=False)
+        return desk.line.ask({"manage": name, "arguments": arguments}, _MANAGE)
 
     def tell(self, message: dict[str, object]) -> None:
-        """応答のない電文を送る。つながっていなければ送らない。書けなければ OSError"""
+        """応答のない電文を、操作の接続に送る。つながっていなければ送らない。書けなければ OSError"""
         with self._lock:
-            connection = None if self._halt.stopped else self._socket
-        if connection is not None:
-            self._send(connection, message)
+            line = self._line
+        if line is not None:
+            line.send(message)
 
     def ask(self, message: dict[str, object], due: float = inf) -> dict[str, Any]:
-        """応答を待つ。つながっていないか途中で切れたら Cut、時間内に届かなければ TimeoutError。"""
-        reply = Future[dict[str, Any]]()
+        """操作の応答を待つ。つながっていないか途中で切れたら Cut、時間内に届かなければ TimeoutError。"""
         with self._lock:
-            if self._halt.stopped or (connection := self._socket) is None:
-                raise Cut("stopped" if self._halt.stopped else self._state, sent=False)
-            self._count += 1
-            number = self._count
-            self._waiting[number] = reply
-        try:
-            with suppress(OSError):  # 切れたことは、読む側が reply に伝える。
-                self._send(connection, {"id": number, **message})
-            return reply.result(max(0, min(_ANSWER, due - monotonic())))
-        finally:
-            with self._lock:
-                self._waiting.pop(number, None)
+            if (line := self._line) is None:
+                raise Cut(self._state, sent=False)
+        return line.ask(message, min(_ANSWER, due - monotonic()))
 
     def attend(self, connection: socket.socket) -> None:
         """1 つの接続を、切れるまで受け持つ。"""
         connection.settimeout(_SEND)
-        with suppress(OSError, EOFError, ValueError, KeyError):
+        line = Line(connection)
+        with suppress(OSError, EOFError, ValueError, LookupError, TypeError, AttributeError):
             first = _receive(connection)
-            if "receivers" in first:
-                self._send(connection, {"receivers": self._receivers(first["receivers"])})
+            if "manage" in first:
+                self._attend_desk(connection, line, str(first["version"]), first["profile"])
                 return
-            if "stop" in first:
-                if first["stop"] is not None:
-                    self._switch(first["stop"] is True)
-                self._send(connection, asdict(self._halt))
-                return
-            version = str(first["hello"])
+            version, profile = str(first["hello"]), str(first.get("profile", ""))
             with self._lock:
-                halt = self._halt
-                refused = ("stopped" if halt.stopped or first["stops"] not in (None, halt.stops)
-                           else "busy" if self._socket is not None else "")
+                refused = "stopped" if first["stops"] not in (None, self._past.stops) else "busy" if self._line is not None else ""
                 if not refused:
-                    self._socket, self._state, self._version = connection, "connected", version
+                    self._line, self._state, self._version, self._profile = line, "connected", version, profile
+                    if profile != self._past.asker:
+                        self._past = replace(self._past, asker=profile)
+                        self._save(self._past)
             if refused:
-                self._send(connection, {"refused": refused, **asdict(halt)})
+                line.send({"refused": refused})
                 return
             left = "disconnected"
             try:
-                self._send(connection, {"hello": self._name, **asdict(halt)})
+                line.send({"hello": self._name})
                 self.streamed(None)
-                while not {"bye", "stop"} & (message := _receive(connection)).keys():
+                while "bye" not in (message := _receive(connection)):
                     if "asks" in message:
                         self._report(message["asks"])
                         continue
@@ -208,35 +273,52 @@ class Connection:
                         with self._lock:
                             self._lookups = message["lookups"]
                         continue
-                    with self._lock:
-                        reply = self._waiting.pop(message["id"], None)
-                    if reply is not None:
-                        reply.set_result(message)
+                    line.settle(message)
                 left = "off"
-                if "stop" in message:
-                    self._switch(True)
             finally:
                 self._drop(left)
 
-    def _switch(self, stopped: bool) -> None:
-        """緊急停止か、その解除。止めるときは、どの Chrome とつながっていても切る。待っている操作は _drop が失敗にする。"""
+    def _attend_desk(self, connection: socket.socket, line: Line, version: str, profile: str) -> None:
+        """管理用の接続を、切れるまで受け持つ。応答と state のほかは読まないので、ここから操作は始まらない。"""
+        if not re.fullmatch(PROFILE, profile):
+            raise ValueError
+        desk = Desk(version, line)
         with self._lock:
-            if stopped != self._halt.stopped:
-                self._halt = Halt(stopped, self._halt.stops + stopped)
-                self._save(self._halt)
-                self._state = "off"
-            if stopped and self._socket is not None:
-                platform.hang_up(self._socket)
-        if stopped:
+            line.send({"manage": {"name": self._name}})
+            old, self._desks[profile] = self._desks.get(profile), desk
+        if old is not None:  # 拡張だけが、切れたことに先に気づいた。
+            old.line.hang_up()
+        try:
+            while True:
+                message = _receive(connection)
+                if not message["id"]:  # 番号のない電文は state だけ
+                    desk.state = self._read(profile, message["state"])
+                    if desk.state["state"] == "off":
+                        self._settle(profile)
+                else:
+                    line.settle(message)
+        finally:
+            with self._lock:
+                if self._desks.get(profile) is desk:
+                    del self._desks[profile]
+            line.end("disconnected")
+
+    def _settle(self, profile: str) -> None:
+        """本人がこのプロファイルを止めてある。最後に操作していたものなら、つながっていない理由を停止にし、尋ねていた依頼を終える。ランタイムが動いていない間に止めた分も、ここで伝わる。"""
+        with self._lock:
+            asker = self._past.asker
+            if self._line is not None or asker not in ("", profile) or self._state == "off":
+                return
+            self._state = "off"
+        if asker:  # まだ分からなければ、ほかのプロファイルの依頼かもしれないので残す。
             self._report([])
         self.streamed(None)
 
     def _drop(self, state: str) -> None:
         with self._lock:
-            self._socket, self._state, self._version, self._lookups = None, state, "", None
-            waiting = list(self._waiting.values())
-            self._waiting.clear()
-            state = "stopped" if self._halt.stopped else state
-        for reply in waiting:
-            reply.set_exception(Cut(state, sent=True))
+            line, self._line, self._state, self._version, self._profile, self._lookups = self._line, None, state, "", "", None
+        if line is not None:
+            line.end(state)
+        if state == "off":
+            self._report([])
         self.streamed(None)

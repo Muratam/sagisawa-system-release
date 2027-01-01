@@ -62,7 +62,8 @@ def shell(
     command: str, cwd: Path, output: IO[bytes], stdin: str, env: Mapping[str, str],
     start: Callable[..., subprocess.Popen[bytes]] = spawn,
 ) -> subprocess.Popen[bytes]:
-    args = ["bash", "-c", command]
+    # 先に読み終えた head などへ書いたコマンドは 141（SIGPIPE）になる。0 に直すと、&& の続きを飛ばしたことも隠れるため、そのまま返す。
+    args = ["bash", "-o", "pipefail", "-c", command]
     if not stdin:
         return start(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env)
     with TemporaryFile() as given:

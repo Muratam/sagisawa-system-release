@@ -99,6 +99,7 @@ class Streaming:
         self._agent.start()
 
     def close(self) -> None:
+        self.manager.close()
         self._agent.close()
 
     def _hear(self, feature: str) -> Callable[[dict[str, Any] | None], None]:

@@ -28,6 +28,16 @@ static class Hand
         turn.Wait();
         if (Pipes.Connect(pipe, 10000) is not { } stream)
             return;
+        var outgoing = new BlockingCollection<byte[]>();  // 書くのは専用のスレッド。窓口が読むのを待って、作業を遅らせない。
+        new Thread(() =>
+        {
+            try
+            {
+                foreach (var each in outgoing.GetConsumingEnumerable())
+                    stream.Write([.. each, (byte)'\n']);
+            }
+            catch (Exception error) when (Pipes.Cut(error)) { }  // 読む側が気づく。
+        }) { IsBackground = true }.Start();
         var begun = false;
         var sights = new Sights();
         object? Answer(string operation, JsonElement given, Worker? worker) => operation switch
@@ -40,7 +50,7 @@ static class Hand
             _ => throw new Refused("unknown"),
         };
         var dropped = new HashSet<int>();  // 止められた作業役。番号は使い回されない。
-        // 窓口が固まると、本人は緊急停止を選べない。時刻ではなく回数で数え、PC のスリープを挟んでも固まったとみなさない。
+        // 窓口が固まると、本人は停止を選べない。時刻ではなく回数で数え、PC のスリープを挟んでも固まったとみなさない。
         var silent = 0;
         new Thread(() =>
         {
@@ -68,17 +78,8 @@ static class Hand
                     Drop(worker);
                     continue;
                 }
-                var doer = worker == 0 || dropped.Contains(worker) ? null : workers.GetOrAdd(worker, _ => new($"work {session}"));
-                Task.Run(() =>
-                {
-                    var answer = Reply.Of(request.GetProperty("id").GetInt32(), () => Answer(operation, given, doer));
-                    try
-                    {
-                        lock (stream)
-                            stream.Write([.. answer, (byte)'\n']);
-                    }
-                    catch (Exception error) when (Pipes.Cut(error)) { }
-                });
+                var doer = worker == 0 || dropped.Contains(worker) ? null : workers.GetOrAdd(worker, _ => new($"work {session}", mark => outgoing.Add(JsonSerializer.SerializeToUtf8Bytes(new { mark }))));
+                Task.Run(() => outgoing.Add(Reply.Of(request.GetProperty("id").GetInt32(), () => Answer(operation, given, doer))));
             }
         }
         catch (Exception error) when (Pipes.Cut(error)) { }

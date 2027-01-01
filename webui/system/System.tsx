@@ -1,5 +1,5 @@
 /**
- * 鷺沢システムの本体の画面。左に会話と入力欄、右にチャット・作業中の欄（Side.tsx）。狭い幅では欄を右端のつまみで、会話の表示の上に重ねて開く。
+ * 鷺沢システムの本体の画面。左に会話と入力欄、右にチャット・作業中・PC 操作の欄（Side.tsx）。狭い幅では欄を右端のつまみで、会話の表示の上に重ねて開く。
  * このホストと、直接つないだ別のホストを 1 つの画面にまとめる。取得と操作はホストごとに分かれていて（core/hub.ts と core/session.ts）、ここは並べるだけ。
  * 会話を開いているホスト（on）は 1 つで、左の会話と入力欄はそのホストの System だけを使う。番号はホストごとに重なるので、会話を指すときは、いつも System と番号の組で渡す。
  * 一度見せたら、見せていない間も隠すだけにして、読んでいた位置や開いた行を残す
@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Call } from "../core/api.ts";
 import { hub } from "../core/hub.ts";
 import { alertsOf, isPartner, isTalk, marksOf, partnerOf } from "../core/model.ts";
-import { NEW, NOTICES, TURNS, isBoard } from "../core/session.ts";
+import { NEW, NOTICES, TURNS, isBoard, pcSettingsOf } from "../core/session.ts";
 import { Notices } from "./Banners.tsx";
 import { DockSlot } from "./Dock.tsx";
 import { focusIn, originOf, rootOf } from "./dom.ts";
@@ -17,6 +17,9 @@ import { JobSlot, type JobSource } from "./Job.tsx";
 import { PAST_TABS, type PastTab } from "./Lists.tsx";
 import { NoticePane, TurnPane } from "./NoticePane.tsx";
 import { MeContext, hostsOf, isCut, useHub, useMe, type Host, type Open, type System } from "./parts.tsx";
+import type { OnView, PcView } from "./Pc.tsx";
+import { PcDialog } from "./PcDialog.tsx";
+import { PcSettings } from "./PcSettings.tsx";
 import { knobPress, type SideKnob, type SidePane } from "./side.ts";
 import { Knobs, SIDE_ID, Side } from "./Side.tsx";
 import { StartForm } from "./StartForm.tsx";
@@ -66,7 +69,7 @@ function useWide() {
 
 const PANE_KEY = "sagisawa-system-side";
 const TAB_KEY = "sagisawa-system-side-tab";
-const PANES: readonly SidePane[] = ["ask", "work", "work-past"];
+const PANES: readonly SidePane[] = ["ask", "past", "work", "pc"];
 
 /** 欄の中身と履歴のタブ。広い幅で選んだ中身は、次に開いたときも同じにする */
 function useSideChoice() {
@@ -76,9 +79,11 @@ function useSideChoice() {
     try {
       // 前の「チャットの履歴」は、履歴の「チャット」に読み替える
       if (localStorage.getItem(PANE_KEY) === "ask-past") {
-        localStorage.setItem(PANE_KEY, "work-past");
+        localStorage.setItem(PANE_KEY, "past");
         localStorage.setItem(TAB_KEY, "chat");
       }
+      // 前の「作業中の履歴」は、チャットの側に移った履歴に読み替える
+      if (localStorage.getItem(PANE_KEY) === "work-past") localStorage.setItem(PANE_KEY, "past");
       // 前の「パートナー」は、一覧の移った「チャット」に読み替える
       if (localStorage.getItem(PANE_KEY) === "partner") localStorage.setItem(PANE_KEY, "ask");
       const [p, t] = [localStorage.getItem(PANE_KEY), localStorage.getItem(TAB_KEY)];
@@ -148,7 +153,7 @@ function useDismiss(on: boolean, id: string, side: React.RefObject<HTMLElement |
 /** 会話を開いているときに選択中になるつまみ */
 const knobOf = (call: Call | null): SideKnob => (call && (isTalk(call) || isPartner(call)) ? "ask" : "work");
 
-/** 会話を指す組。id が "" なら、そのホストの表の統括 */
+/** 会話（か新しい会話の画面）を指す組。id が "" なら、そのホストの表の統括 */
 type Seat = { machine: string; id: string };
 
 function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: string; nowhere: string; active: boolean }) {
@@ -159,9 +164,11 @@ function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: stri
   const [open, setOpen] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const side = useRef<HTMLElement>(null);
+  // PC 操作のダイアログ。欄を閉じていても、「確認が要るもの」から開ける
+  const [view, setView] = useState<PcView | null>(null);
   // チャットのつまみで戻る会話（チャットかパートナー）
   const lastSeat = useRef<Seat | null>(null);
-  // 全部のホストの一覧（isBoard）から戻る会話（表として開いていたら id が "" で、戻るときの表を開く）
+  // 「会話に戻る」で戻る会話（表として開いていたら id が "" で、戻るときの表を開く）
   const lastTalk = useRef<Seat | null>(null);
   const close = useCallback(() => setOpen(false), [setOpen]);
   useDismiss(!wide && open, SIDE_ID, side, close);
@@ -170,14 +177,15 @@ function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: stri
   useEffect(() => hub.setListed(listed), [listed]);
 
   const call = sel?.state.calls.find((c) => c.id === picked) ?? null;
-  // 履歴から開いたチャットは、欄が履歴の間は作業中の側とみなす（狭い幅で、つまみを 1 回押すと元の履歴に戻れる）
-  const fromPast = pane === "work-past" && !!call && inPast(call);
-  const mine: SideKnob = fromPast ? "work" : picked === NEW ? "ask" : knobOf(call);
+  // 履歴から開いた会話は、統括やワーカーでも、欄が履歴の間はチャットの側とみなす（狭い幅で、つまみを 1 回押すと元の履歴に戻れる）
+  const fromPast = pane === "past" && !!call && inPast(call);
+  const own: SideKnob = picked === NEW ? "ask" : pcSettingsOf(picked) ? "pc" : knobOf(call);
+  const mine = fromPast ? "ask" : own;
   const onLead = !!sel?.state.onLead;
   useEffect(() => {
-    if (call) lastTalk.current = { machine: on, id: onLead ? "" : call.id };
+    if (call || picked === NEW) lastTalk.current = { machine: on, id: onLead ? "" : (call?.id ?? NEW) };
     if (call && knobOf(call) === "ask") lastSeat.current = { machine: on, id: call.id };
-  }, [call, on, onLead]);
+  }, [call, picked, on, onLead]);
   /** 会話を開く。先にそのホストで開くものを決め、画面をそのホストへ移す（知らせは 1 回で済む） */
   const go = useCallback<Open>(
     (sys, id) => {
@@ -198,7 +206,7 @@ function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: stri
   /** 覚えていた会話へ戻る。無くなっていれば偽 */
   const back = (seat: Seat | null): boolean => {
     const sys = hosts.find((h) => h.sys.machine === seat?.machine)?.sys;
-    if (!sys || !seat || (seat.id && !sys.state.calls.some((c) => c.id === seat.id))) return false;
+    if (!sys || !seat || (seat.id && seat.id !== NEW && !sys.state.calls.some((c) => c.id === seat.id))) return false;
     go(sys, seat.id);
     return true;
   };
@@ -209,11 +217,11 @@ function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: stri
       // 見ていない間に会話が新しくなったパートナーは、今の会話を開く
       const at = hosts.find((h) => h.sys.machine === last?.machine)?.sys.state;
       const old = at?.calls.find((c) => c.id === last?.id);
-      const seat = last && { ...last, id: (old && partnerOf(old, at!.status)?.conversation) ?? last.id };
-      return mine !== k && !(seat?.machine === on && seat.id === picked) && back(seat);
+      const seat = last && { ...last, id: (old && partnerOf(old, at!.status)?.conversation_id) ?? last.id };
+      return own !== k && !(seat?.machine === on && seat.id === picked) && back(seat);
     }
     const to = host && !isCut(host) ? host.sys : hosts[0]?.sys;
-    const front = to?.state.status?.supervisor.front;
+    const front = to?.state.status?.supervisor.front_id;
     if (to && (!front || to !== sel || picked !== front)) go(to, "");
     return true;
   };
@@ -224,15 +232,15 @@ function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: stri
     if (!wide) setOpen(next.open || (next.move === "try" && !moved));
   };
   const alert = hosts.flatMap(({ sys, tag }) => alertsOf(sys.state).slice(0, 1).map((x) => (tag ? `${tag}: ${x.text}` : x.text)))[0] ?? "";
-  const knobs = <Knobs pane={pane} narrow={!wide} open={wide || open} mine={mine} alert={alert} marks={marksOf(hosts.map((h) => h.sys))} onPress={press} />;
-  const panel = <Side ref={side} hosts={hosts} sel={sel} pane={pane} tab={tab} onTab={setTab} active={active} narrow={!wide} open={wide || open} onOpen={go} />;
+  const knobs = <Knobs pane={pane} narrow={!wide} open={wide || open} mine={mine} alert={alert} marks={marksOf(hosts.map((h) => h.sys), hosts.map((h) => h.pc))} onPress={press} />;
+  const panel = <Side ref={side} hosts={hosts} sel={sel} pane={pane} tab={tab} onTab={setTab} active={active} narrow={!wide} open={wide || open} onOpen={go} onView={setView} />;
   return (
     <DockSlot.Provider value={slot}>
       <div ref={ref} className={s.body}>
         <div className={s.main}>
           <div className={s.viewArea} data-narrow={!wide || undefined}>
             {sel ? (
-              <Main key={on} sys={sel} hosts={hosts} active={active} onOpen={go} onSpot={onSpot} onBack={() => back(lastTalk.current) || go(sel, "")} />
+              <Main key={on} sys={sel} hosts={hosts} active={active} onOpen={go} onSpot={onSpot} onView={setView} onBack={() => back(lastTalk.current) || go(sel, "")} />
             ) : nowhere ? (
               <div className={s.blank}>
                 <p>{nowhere}</p>
@@ -267,13 +275,14 @@ function Room({ hosts, on, nowhere, active }: { hosts: readonly Host[]; on: stri
             {panel}
           </>
         ) : null}
+        {view ? <PcDialog view={view} hosts={hosts} onClose={() => setView(null)} /> : null}
       </div>
     </DockSlot.Provider>
   );
 }
 
 /** 左の会話。sys は会話を開いているホストで、替わったら作り直す */
-function Main({ sys, hosts, active, onOpen, onSpot, onBack }: { sys: System; hosts: readonly Host[]; active: boolean; onOpen: Open; onSpot: (sys: System, conversation: string, message: number) => void; onBack: () => void }) {
+function Main({ sys, hosts, active, onOpen, onSpot, onView, onBack }: { sys: System; hosts: readonly Host[]; active: boolean; onOpen: Open; onSpot: (sys: System, conversation: string, message: number) => void; onView: OnView; onBack: () => void }) {
   const { state, wantJobs, readOutput, readSize } = sys;
   const { calls, picked, jobs, details, tries } = state;
   const down = !!state.error;
@@ -285,10 +294,11 @@ function Main({ sys, hosts, active, onOpen, onSpot, onBack }: { sys: System; hos
   const choose = useCallback((id: string) => onOpen(now.current, id), [onOpen]);
   const source = useMemo<JobSource>(() => ({ jobs, details, tries, calls, down, wantJobs, readOutput, readSize, onPick: choose }), [jobs, details, tries, calls, down, wantJobs, readOutput, readSize, choose]);
   const call = calls.find((c) => c.id === picked) ?? null;
+  const settings = pcSettingsOf(picked);
   return (
     <JobSlot.Provider value={source}>
       <Notices sys={sys} onPick={choose} />
-      {state.hidden || call || !picked || picked === NEW ? null : (
+      {state.hidden || call || !picked || picked === NEW || settings ? null : (
         <div className={s.backBar}>
           <button type="button" className={s.link} onClick={onBack}>
             会話に戻る
@@ -300,9 +310,11 @@ function Main({ sys, hosts, active, onOpen, onSpot, onBack }: { sys: System; hos
       ) : picked === NEW ? (
         <StartForm sys={sys} hosts={hosts} active={active} onOpen={onOpen} />
       ) : picked === TURNS ? (
-        <TurnPane hosts={hosts} onOpen={onOpen} />
+        <TurnPane hosts={hosts} onOpen={onOpen} onView={onView} />
       ) : picked === NOTICES ? (
         <NoticePane hosts={hosts} onOpen={onOpen} onSpot={onSpot} />
+      ) : settings ? (
+        <PcSettings key={picked} hosts={hosts} {...settings} onView={onView} />
       ) : call ? (
         // 表が替わっても入力欄を作り直さず、フォーカス・変換・音声入力を続ける
         <Talk key={state.onLead ? "front" : call.id} sys={sys} call={call} active={active} onPick={choose} />

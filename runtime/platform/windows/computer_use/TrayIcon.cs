@@ -9,9 +9,6 @@ static class TrayIcon
 {
     static readonly Dictionary<(bool Connected, int Waiting), Icon> drawn = [];  // Icon.FromHandle のアイコンは自動では解放されないので、同じ見た目は使い回す。
 
-    /// <summary>窓に付ける、絵だけのアイコン。</summary>
-    public static readonly Icon Window = Convert(Draw(SystemInformation.IconSize.Width, gray: false, lamp: false, waiting: 0));
-
     public static Icon Get(bool connected, int waiting)
     {
         if (!drawn.TryGetValue((connected, waiting), out var icon))

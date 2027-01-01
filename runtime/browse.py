@@ -33,7 +33,7 @@ TAIL = 4096  # 追記かどうかを見分けるのに使う、元の末尾の�
 PAGE, MAX_PAGE = 200, 1000
 MAX_PATH = 4096
 MAX_NUMBER = 2**63 - 1
-SORTS = ("name", "size", "mtime")
+SORTS = ("name", "size", "modified_at")
 VERSION = r"[0-9]{1,19}\.-?[0-9]{1,20}\.[0-9a-f]{32}"
 # あるのに読めない理由。応答の closed には鍵の方を載せる。
 CLOSED = {
@@ -352,7 +352,7 @@ def _natural(name: str) -> tuple[list[int | str], str]:
 
 
 def _facts(found: _Found) -> dict[str, object]:
-    return {"kind": found.kind, "link": found.link, "size": found.status.st_size if found.kind == "file" else None, "mtime": _when(found.status)}
+    return {"kind": found.kind, "is_link": found.link, "size": found.status.st_size if found.kind == "file" else None, "modified_at": _when(found.status)}
 
 
 def _rows(fence: _Fence, folder: _Found) -> Iterator[tuple[str, _Found]]:
@@ -383,12 +383,12 @@ def _row(folder: _Found, name: str, found: _Found) -> dict[str, object]:
         closed = "hardlink"
     elif not platform.readable(folder.opened, found.path, folder=kind == "dir"):
         closed = "permission"
-    return {"name": _shown(name), **_facts(found), "closed": closed}
+    return {"name": _shown(name), **_facts(found), "closed_reason": closed}
 
 
 def _list(shelf: _Shelf, name: str, parts: list[str], options: dict[str, str]) -> dict[str, object]:
     offset, limit = _number(options, "offset", 0, MAX_NUMBER), _number(options, "limit", PAGE, MAX_PAGE, 1)
-    sort, down, only = _choice(options, "sort", SORTS), _choice(options, "desc", _BOOL) == "true", _choice(options, "dirs", _BOOL) == "true"
+    sort, down, only = _choice(options, "sort", SORTS), _choice(options, "desc", _BOOL) == "true", _choice(options, "dirs_only", _BOOL) == "true"
     with _reach(shelf, name, parts) as folder:
         if folder.closed:
             raise _shut(folder.closed)
@@ -461,7 +461,7 @@ def _content(found: _Found) -> Iterator[tuple[BinaryIO, dict[str, object]]]:
 
 def _stat(shelf: _Shelf, name: str, parts: list[str], options: dict[str, str]) -> dict[str, object]:
     with _reach(shelf, name, parts) as found:
-        facts = {**_facts(found), "closed": found.closed}
+        facts = {**_facts(found), "closed_reason": found.closed}
         if found.closed or found.kind != "file":
             return {**facts, "format": None, "media": None, "version": None}
         with _content(found) as (_, form):
@@ -493,7 +493,7 @@ def _read(shelf: _Shelf, name: str, parts: list[str], options: dict[str, str]) -
         except UnicodeDecodeError:
             text, encoding = base64.b64encode(data).decode(), "base64"
         end = offset + len(data)
-        return {"size": size, "mtime": _when(found.status), **form, "offset": offset, "next_offset": end, "more": end < size,
+        return {"size": size, "modified_at": _when(found.status), **form, "offset": offset, "next_offset": end, "more": end < size,
                 "encoding": encoding, "data": text}
 
 
@@ -502,7 +502,7 @@ def _read(shelf: _Shelf, name: str, parts: list[str], options: dict[str, str]) -
 _BOOL = ("false", "true")
 _Work = Callable[[_Shelf, str, list[str], dict[str, str]], dict[str, object]]
 _WORKS: dict[str, tuple[_Work, frozenset[str]]] = {
-    "list": (_list, frozenset({"offset", "limit", "sort", "desc", "dirs"})),
+    "list": (_list, frozenset({"offset", "limit", "sort", "desc", "dirs_only"})),
     "read": (_read, frozenset({"offset", "limit", "version"})),
     "stat": (_stat, frozenset()),
 }
@@ -529,7 +529,7 @@ def _options(query: str, known: Iterable[str]) -> dict[str, str]:
     for part in query.split("&") if query else ():
         name, mark, value = part.partition("=")
         if not mark or name not in known or name in found:
-            raise Refused(400, "引数の名前が違うか、重なっています")
+            raise Refused(400, f"引数名に誤りか重複があります。指定できるのは {'・'.join(sorted(known))} です")
         try:
             found[name] = unquote_to_bytes(value.encode("latin-1")).decode()
         except UnicodeError:
@@ -549,7 +549,7 @@ def _answer(operation: str, query: str, place: Environment | None) -> dict[str, 
         _options(query, ())
         shelf = _shelf(place) if place else _Shelf(_Fence(), {})
         return {"failure": shelf.failure or None,
-                "roots": [{"name": name, "failure": str(found) if isinstance(found, OSError) else None} for name, found in shelf.roots.items()]}
+                "items": [{"name": name, "failure": str(found) if isinstance(found, OSError) else None} for name, found in shelf.roots.items()]}
     work, known = _WORKS[operation]
     options = _options(query, known | {"path"})
     try:

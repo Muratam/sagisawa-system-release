@@ -1,6 +1,9 @@
 """操作の引数の表。API の定義も、受け取った引数の確認も、同じ表から作る。"""
+import re
 from collections.abc import Callable, Collection, Mapping
+from datetime import UTC, datetime
 from typing import Any, cast
+from urllib.parse import unquote_to_bytes
 
 Fields = dict[str, dict[str, Any]]  # 項目名 → JSON Schema の形
 _MOST = 30  # batch で続けて行える数
@@ -10,26 +13,43 @@ def schema_of(required: Fields, optional: Fields) -> dict[str, object]:
     return {"type": "object", "properties": {**required, **optional}, "required": list(required), "additionalProperties": False}
 
 
-def _fits(value: object, rule: Mapping[str, Any]) -> bool:
+def fits(value: object, rule: Mapping[str, Any]) -> bool:
+    """値が、項目の形に合うか。"""
     if "anyOf" in rule:
-        return any(_fits(value, each) for each in rule["anyOf"])
+        return any(fits(value, each) for each in rule["anyOf"])
     if "enum" in rule:
         return any(value == each for each in rule["enum"])
     if isinstance(value, bool):
         return bool(rule["type"] == "boolean")
     if isinstance(value, (int, float)):
-        fits = rule["type"] == "number" or rule["type"] == "integer" and isinstance(value, int)
-        return bool(fits and rule.get("minimum", value) <= value <= rule.get("maximum", value))
+        kind = rule["type"] == "number" or rule["type"] == "integer" and isinstance(value, int)
+        return bool(kind and rule.get("minimum", value) <= value <= rule.get("maximum", value))
     if isinstance(value, str):
         value.encode()  # 単独のサロゲートは断る。
-        return rule["type"] == "string" and "\x00" not in value and ("pattern" not in rule or bool(value.strip()))
+        return rule["type"] == "string" and "\x00" not in value and ("pattern" not in rule or bool(value.strip())) and len(value) <= rule.get("maxLength", len(value))
     if isinstance(value, list):
-        return rule["type"] == "array" and rule.get("minItems", 1) <= len(value) <= rule.get("maxItems", len(value)) and all(_fits(each, rule["items"]) for each in value)
+        return rule["type"] == "array" and rule.get("minItems", 1) <= len(value) <= rule.get("maxItems", len(value)) and all(fits(each, rule["items"]) for each in value)
     if not isinstance(value, dict) or rule["type"] != "object":
         return False
     known = rule.get("properties", {})
     others = rule["additionalProperties"]
-    return all(_fits(each, known.get(name, others)) if name in known or others else False for name, each in value.items())
+    return all(fits(each, known.get(name, others)) if name in known or others else False for name, each in value.items())
+
+
+def _limits(rule: Mapping[str, Any]) -> str:
+    """項目の上限と下限を、誤りの文に添える形にする。なければ空"""
+    if "anyOf" in rule:
+        return "、または ".join(filter(None, map(_limits, rule["anyOf"])))
+    if "enum" in rule:
+        return "・".join("null" if each is None else str(each) for each in rule["enum"])
+    if "minimum" in rule and "maximum" in rule:
+        return f"{rule['minimum']}〜{rule['maximum']} の{'整数' if rule['type'] == 'integer' else '数'}"
+    if "maxLength" in rule:
+        return f"{rule['maxLength']} 字まで"
+    if "maxItems" not in rule:
+        return ""
+    least, most = rule.get("minItems", 1), rule["maxItems"]
+    return f"{most if least == most else f'{least}〜{most}'} 件の配列"
 
 
 def check_fields(found: Mapping[str, object], required: Fields, optional: Fields, where: str) -> None:
@@ -40,8 +60,40 @@ def check_fields(found: Mapping[str, object], required: Fields, optional: Fields
     if extra := found.keys() - known.keys():
         raise ValueError(f"{where}{sorted(extra)[0]} は使えません。指定できる項目は {'・'.join(known)} です")
     for name, value in found.items():
-        if not _fits(value, known[name]):
-            raise ValueError(f"{where}{name} の型と値を確認してください")
+        if not fits(value, known[name]):
+            limits = _limits(known[name])
+            raise ValueError(f"{where}{name} の型と値を確認してください" + (f"（{limits}）" if limits else ""))
+
+
+def read_query(query: str, required: Fields, optional: Fields) -> dict[str, Any]:
+    """GET のクエリ。配列の項目だけは繰り返せる。違えば、どこが違うかを ValueError で伝える。
+
+    HTTP の要求の行は 1 バイトを 1 文字にして届くので、元のバイトに戻してから UTF-8 として読む。+ は空白にしない。
+    """
+    known = {**required, **optional}
+    found = dict[str, Any]()
+    for name, value in [part.partition("=")[::2] for part in query.split("&")] if query else []:
+        text, kind = unquote_to_bytes(value.encode("latin-1")).decode(), known.get(name, {}).get("type")
+        if kind == "array":
+            found.setdefault(name, []).append(text)
+        elif name in found:
+            raise ValueError("同じ項目を 2 回指定しています")
+        else:
+            found[name] = int(text) if kind == "integer" and re.fullmatch("[0-9]{1,9}", text) else text
+    found = {**{name: rule["default"] for name, rule in known.items() if "default" in rule}, **found}
+    check_fields(found, required, optional, "")
+    for name, value in found.items():
+        if isinstance(value, str) and not re.search(known[name].get("pattern", ""), value):
+            raise ValueError(f"{name} の値を確認してください")
+    return found
+
+
+def moment(name: str, text: str) -> datetime:
+    """ISO 8601 の日時か日付。日付だけならその日の 0 時、時差がなければこのホストの時刻とし、UTC で返す。"""
+    try:
+        return datetime.fromisoformat(text).astimezone(UTC)
+    except (ValueError, OverflowError, OSError):
+        raise ValueError(f"{name} は 2027-01-31 や 2027-01-31T09:00+09:00 のように指定してください") from None
 
 
 def steps_of(actions: Collection[str], place: str) -> Fields:

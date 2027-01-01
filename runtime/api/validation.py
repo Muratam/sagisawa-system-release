@@ -9,10 +9,11 @@ from runtime.history import check_title
 from runtime.projects import HTTP_PROVIDERS
 from runtime.tasks import check_short
 from .base import Error
-from .spec import BASE, IDS, INPUTS, MAX_OFFSET, PEER_REQUEST_ID, ROUTES, SV, TARGET, TASK_ID, TOOLS, WORKER_EFFORT
+from .spec import BASE, IDS, INPUTS, MAX_OFFSET, PARTS, PEER_REQUEST_ID, ROUTES, SV, TARGET, TASK_ID, TOOLS, WORKER_EFFORT
 
 UNNUMBERED = "不明な番号です"
-UNKNOWN = "不明なパスです"
+UNKNOWN = "この経路はありません。GET /openapi.json で経路の一覧を確認してください（runtime_api /openapi.json | jq '.paths | keys'）"
+NAMED = "GET /openapi.json?path=<経路> で項目名と型を確認してください（例 runtime_api '/openapi.json?path=/tasks'）"
 
 
 def check_size(size: int) -> None:
@@ -20,27 +21,34 @@ def check_size(size: int) -> None:
         raise Error(413, "本文は 1 MiB までです")
 
 
-def template(path: str) -> tuple[str, str]:
-    """番号を {id} にした経路と、その番号。知らない経路と形の違う番号は 404。"""
+def _pattern(route: str, *, loose: bool = False) -> re.Pattern[str]:
+    """経路の {id} などを、番号の形にした正規表現。loose なら、番号の形を問わない。"""
+    def shape(name: str) -> str:
+        found = IDS[route.split("/")[1]] if name == "id" else PARTS[name]
+        return "[^/]+" if loose else f"(?P<{name}>{str(found.get('pattern', '[1-9][0-9]{0,18}')).strip('^$')})"
+
+    return re.compile("/".join(shape(part[1:-1]) if part.startswith("{") else re.escape(part) for part in route.split("/")))
+
+
+_NUMBERED = [(route, _pattern(route), _pattern(route, loose=True)) for route in ROUTES if "{" in route]
+
+
+def template(path: str) -> tuple[str, dict[str, str]]:
+    """番号を {id} などにした経路と、名前ごとの番号。知らない経路と形の違う番号は 404。"""
     if not path.startswith(BASE + "/"):
         raise Error(404, UNKNOWN)
-    parts = path.removeprefix(BASE + "/").split("/")
-    number = ""
-    # 番号のない経路（/files/list など）は、同じ段に番号が入る経路より先に選ぶ。
-    fixed = "/" + "/".join(parts) in ROUTES and "{id}" not in parts
-    if parts[0] in IDS and len(parts) > 1 and not fixed:
-        number, parts[1] = parts[1], "{id}"
-        if not re.fullmatch(cast(str, IDS[parts[0]].get("pattern", r"[1-9][0-9]{0,18}")), number):
-            raise Error(404, UNNUMBERED)
-    route = "/" + "/".join(parts)
-    if route not in ROUTES:
-        raise Error(404, UNKNOWN)
-    return route, number
+    given = path.removeprefix(BASE)
+    if given in ROUTES and "{" not in given:  # 番号のない経路（/files/list など）は、同じ段に番号が入る経路より先に選ぶ。
+        return given, {}
+    for route, pattern, _ in _NUMBERED:
+        if found := pattern.fullmatch(given):
+            return route, found.groupdict()
+    raise Error(404, UNNUMBERED if any(loose.fullmatch(given) for _, _, loose in _NUMBERED) else UNKNOWN)
 
 
 def parse_offset(query: str) -> int:
     if query and not re.fullmatch(r"offset=[0-9]{1,19}", query):
-        raise Error(400, "offset は非負の整数です")
+        raise Error(400, "offset には 0 以上の整数を指定してください")
     offset = int(query[7:] or 0)
     if offset > MAX_OFFSET:
         raise Error(400, "offset が大きすぎます")
@@ -137,19 +145,20 @@ def parse(
             if body.get("provider") not in HTTP_PROVIDERS or role not in ("chat", "supervisor", "worker", "reviewer"):
                 raise ValueError
             if role in ("worker", "reviewer"):
-                fields = {**fields, "task": "string"}
-                if not isinstance(body.get("task"), str) or not re.fullmatch(TASK_ID["pattern"], body["task"]):
+                fields = {**fields, "task_id": "string"}
+                if not isinstance(body.get("task_id"), str) or not re.fullmatch(TASK_ID["pattern"], body["task_id"]):
                     raise ValueError
+        usable = [*fields, *optional, *(["question_target"] if targeted else []), *(["model", "effort"] if choosable else []), *(["file_ids"] if attachable else [])]
         fields = {**fields, **{name: kind for name, kind in optional.items() if name in body}}
-        if targeted and "target" in body:
-            fields = {**fields, "target": "target"}
+        if targeted and "question_target" in body:
+            fields = {**fields, "question_target": "target"}
         if choosable:
             fields = {**fields, **{name: name for name in ("model", "effort") if name in body}}
-        if attachable and body.get("files"):
+        if attachable and body.get("file_ids"):
             # 添付があれば本文は空でもよい。
-            fields = {"text": "text", "files": "strings"}
+            fields = {"text": "text", "file_ids": "strings"}
         if body.keys() != fields.keys():
-            raise ValueError
+            raise Error(400, f"項目に過不足があります。指定できる項目は {'・'.join(usable) or 'なし'}。{NAMED}")
         for name, kind in fields.items():
             value = body[name]
             if kind in INPUTS:
@@ -159,10 +168,10 @@ def parse(
                     raise ValueError
             elif not isinstance(value, str) or not value.strip() or "\x00" in value:
                 raise ValueError
-            elif name == "supervisor" and not re.fullmatch(SV["pattern"], value):
+            elif name == "supervisor_id" and not re.fullmatch(SV["pattern"], value):
                 raise ValueError
             else:
                 value.encode()
         return body
     except (ValueError, RecursionError):
-        raise Error(400, "JSON または入力項目が不正です") from None
+        raise Error(400, f"JSON の書き方か項目に誤りがあります。{NAMED}") from None

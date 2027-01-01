@@ -163,15 +163,15 @@ def _listing(config: Config) -> dict[str, Any]:
 def _status(config: Config, chosen: list[Peer]) -> int:
     listing = _listing(config)
     names = {peer.name for peer in chosen}
-    lines = describe({**listing, "peers": [peer for peer in listing["peers"] if peer["name"] in names]})
-    lines += [f"{name}: {_MISSING}" for name in sorted(names - {peer["name"] for peer in listing["peers"]})]
+    lines = describe({**listing, "items": [peer for peer in listing["items"] if peer["name"] in names]})
+    lines += [f"{name}: {_MISSING}" for name in sorted(names - {peer["name"] for peer in listing["items"]})]
     print("\n".join(lines))
     return 0
 
 
 def _connection(peer: Peer, listing: dict[str, Any], link: str) -> tuple[str, str, bool]:
     """つながっていれば「ok」、待てばよければ「--」、直すものがあれば「NG」と、その様子。最後は、待っても変わらないか。"""
-    found = next((each for each in listing["peers"] if each["name"] == peer.name), None)
+    found = next((each for each in listing["items"] if each["name"] == peer.name), None)
     if listing["failure"] or found is None:
         return "NG", listing["failure"] or _MISSING, False
     if found["off"] == "self":

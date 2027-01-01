@@ -68,13 +68,20 @@ sealed partial class Elements
         if (Judge(operation, window, part, given, keys, operation == "drag" ? Under(OnScreen(inside[1])) : null) is { } important && important.Print != approved)
             throw new Refused("confirm", important);
 
+        var area = operation == "wheel" || Holders.Contains(part.Role) ? null : Visible(part, frame);  // 入れ物は、狙った物を表さない。
+        void Show(Gesture gesture, Point? at = null) =>  // ドラッグで動かす間は、始めの物の枠を保たない。
+            show(new(window, gesture, at - (Size)Surface.Frame(window).Location, gesture is Gesture.Drag or Gesture.Drop or Gesture.Cancel ? null : area, given.Number("count", 1)));
+
         using var shield = new Shield();  // 位置を確かめる前から、離し終えるまで。
         if (!Input.Release())  // 本人が押している途中なら、離したことにする。ここからは本人の入力が入らないので、押したままにならない。
             throw new Refused("blocked");
         using var film = Film.Open(window, given.Area("area"));
         var others = Surface.Siblings(window);
         if (!typing)
+        {
             Input.Move(OnScreen(inside[0]));
+            Show(Gesture.Move, OnScreen(inside[0]));
+        }
         for (var due = Environment.TickCount64 + Hover; film?.Still(Calm) == false && Environment.TickCount64 < due; Thread.Sleep(20)) ;
         var before = Walk(automation.ElementFromHandleBuildCache(window, request), Brief, out var cut);
         // 調べる間に、別の窓が重なったか、別の物に変わったかもしれない。
@@ -89,7 +96,7 @@ sealed partial class Elements
         begin();
         try
         {
-            Send(operation, window, given, keys, points, () => shield.Intact && Reaches());
+            Send(operation, window, given, keys, points, () => shield.Intact && Reaches(), Show);
         }
         catch (Refused refused) when (Input.Sent > sent)
         {
@@ -108,7 +115,7 @@ sealed partial class Elements
         return Follow(window, part, frame, cut ? null : before, others, film, given.Area("area") is not null, strayed);
     }
 
-    static void Send(string operation, HWND window, Given given, Keys? keys, Point[] points, Func<bool> reaches)
+    static void Send(string operation, HWND window, Given given, Keys? keys, Point[] points, Func<bool> reaches, Action<Gesture, Point?> show)
     {
         var held = Keys.Hold(given.List("hold"));
         switch (operation)
@@ -116,6 +123,7 @@ sealed partial class Elements
             case "click":
                 Input.Down(held);
                 var right = given.Text("button") == "right";
+                show(right ? Gesture.Right : Gesture.Click, points[0]);
                 for (var left = given.Number("count", 1); left > 0; left--)
                 {
                     Input.Button(points[0], right, up: false);
@@ -127,19 +135,26 @@ sealed partial class Elements
             case "drag":
                 Input.Down(held);
                 Input.Button(points[0], right: false, up: false);
+                show(Gesture.Press, points[0]);
                 Thread.Sleep(60);
                 var (from, to) = (points[0], points[1]);
                 var steps = Math.Clamp((Math.Abs(to.X - from.X) + Math.Abs(to.Y - from.Y)) / 12, 8, 60);
                 for (var step = 1; step <= steps; step++, Thread.Sleep(10))
-                    Input.Move(new(from.X + (to.X - from.X) * step / steps, from.Y + (to.Y - from.Y) * step / steps));
+                {
+                    var at = new Point(from.X + (to.X - from.X) * step / steps, from.Y + (to.Y - from.Y) * step / steps);
+                    Input.Move(at);
+                    show(Gesture.Drag, at);
+                }
                 Thread.Sleep(60);
                 if (!reaches())  // 動かす間に別の窓が出た。そこに落とさないように、取り消してから離す。
                 {
                     if (Surface.Front(window))  // 割り込んだ窓が前面なら、キーはそこに届いてしまう。
                         Input.Down(VIRTUAL_KEY.VK_ESCAPE);
+                    show(Gesture.Cancel, to);
                     throw new Refused("covered", new { by = (string?)null });
                 }
                 Input.Button(to, right: false, up: true);
+                show(Gesture.Drop, to);
                 break;
             case "wheel":
                 var way = given.Text("to")!;
@@ -147,6 +162,7 @@ sealed partial class Elements
                 Input.Wheel(points[0], given.Number("amount", 3) * (way is "up" or "right" ? 1 : -1), way is "left" or "right");
                 break;
             case "key":
+                show(Gesture.Enter, null);
                 Input.Down(keys!.All);
                 break;
             default:
@@ -154,6 +170,7 @@ sealed partial class Elements
                 {
                     if (!reaches())
                         throw new Refused("covered", new { by = (string?)null });
+                    show(Gesture.Enter, null);
                     Input.Type(new(piece));
                     Thread.Sleep(5);
                 }

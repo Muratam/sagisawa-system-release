@@ -6,10 +6,10 @@ import asyncio
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal, cast
+from typing import Literal
 
 from runtime import notices
-from runtime.metadata import Metadata
+from runtime.metadata import parsed
 
 from .client import Client, Json, Lost, Offline, Refused
 
@@ -70,7 +70,7 @@ def failure(message: Json) -> str:
         return "返答を確認できませんでした。処理が進んでいることもあります"
     text = _REASONS.get(message["reason"] or "", "返答に失敗しました")
     if message["resets_at"]:
-        text += f"（{datetime.fromtimestamp(message['resets_at']):%m/%d %H:%M} に戻る見込み）"
+        text += f"（{datetime.fromisoformat(message['resets_at']).astimezone():%m/%d %H:%M} に戻る見込み）"
     return text
 
 
@@ -87,7 +87,7 @@ def span(start: str, end: str | None = None) -> str:
 
 
 def _bad(metadata: Json) -> bool:
-    return bool(metadata.get("returncode") or metadata.get("failed") or metadata.get("kind") == "unrevived")
+    return bool(metadata.get("returncode") or metadata.get("failed") or metadata.get("failure") or metadata.get("kind") == "unrevived")
 
 
 def _late(number: int, step: Json) -> Block:
@@ -161,13 +161,13 @@ class Session:
 
     def _hear(self, event: Json) -> None:
         kind = str(event["type"])
-        if event["conversation"] == self.front and kind == "message.late":
-            self._answered.add(event["message"])
+        if event["conversation_id"] == self.front and kind == "message.late":
+            self._answered.add(event["message_id"])
         if kind in ("task.question", "task.resumed", "task.completed", "task.cancelled"):
             self._stale = True
             self._changed.set()
         if kind.startswith(("supervisor.", "system.")) or (
-                event["conversation"] == self.front and kind.startswith(("message.", "conversation."))):
+                event["conversation_id"] == self.front and kind.startswith(("message.", "conversation."))):
             self._changed.set()
 
     def _state(self, status: str) -> None:
@@ -198,12 +198,12 @@ class Session:
         status = await self._client.get("/status")
         self._names.update({call["id"]: call for call in status["conversations"]})
         supervisor = status["supervisor"]
-        front = supervisor["front"] or ""
+        front = supervisor["front_id"] or ""
         if front:
             detail = await self._client.get(f"/conversations/{front}")
             if (front, detail["link"]) != (self.front, self._link):
                 await self._switch(front, detail)
-            await self._read(detail["messages"])
+            await self._read(detail["message_count"])
         if self._stale:
             await self._ask()
         handover = supervisor["handover"]
@@ -214,7 +214,7 @@ class Session:
         elif not supervisor["front_running"]:
             self._state("統括は終了しています。発言は送れません")
         elif handover:
-            self._state(f"{handover['successor']} への交代を準備しています")
+            self._state(f"{handover['successor_id']} への交代を準備しています")
         else:
             self._state("")
 
@@ -222,7 +222,7 @@ class Session:
         """本人宛ての質問。全文を一度だけ流し、答えが済むまで asks に残す。"""
         self._stale = False
         tasks = await self._client.get("/tasks?completed=false")
-        asks = {task["number"]: task["work"]["question"] for task in tasks
+        asks = {task["id"]: task["work"]["question"] for task in tasks["items"]
                 if task["work"]["question"] and task["work"]["question_target"] == "user"}
         self._show([Block("ask", f"{number} があなたの答えを待っています\n{text}")
                     for number, text in asks.items() if self.asks.get(number) != text])
@@ -232,7 +232,7 @@ class Session:
         if self.front:
             await self._leave()
             self._show([Block("mark", f"統括が {self.front} から {front} に交代しました")])
-        total = detail["messages"]
+        total = detail["message_count"]
         self.front, self._link, self.provider = front, detail["link"], detail["provider"]
         self.fronts = [*(name for name in self.fronts if name != front), front]
         self._next, self._headed = max(1, total - _RECENT + 1), False
@@ -246,7 +246,7 @@ class Session:
         """前任の最後の返答を出し終える。交代の直後は、まだ閉じている途中のことがある。"""
         for _ in range(10):
             try:
-                await self._read((await self._client.get(f"/conversations/{self.front}"))["messages"])
+                await self._read((await self._client.get(f"/conversations/{self.front}"))["message_count"])
             except Refused:  # 記録が別のものに替わり、前の会話がない。
                 return
             if not self._headed and not self.live.waiting:
@@ -263,7 +263,7 @@ class Session:
         messages = list[Json]()
         if self._next <= total:
             numbers = ",".join(str(n) for n in range(self._next, total + 1))
-            messages = await self._client.get(f"/conversations/{self.front}/messages?message={numbers}")
+            messages = (await self._client.get(f"/conversations/{self.front}/messages?message={numbers}"))["items"]
         if first:
             self.past = [m["text"] for m in messages if m["source"] == "user"]
         for index, message in enumerate(messages):
@@ -291,20 +291,21 @@ class Session:
 
     async def _entitle(self, front: str, message: Json) -> tuple[str, str]:
         """本人以外の発言に見出しを付ける。本文が空なら metadata から補う。"""
-        metadata = dict[str, Any](message.get("metadata") or {})
+        metadata = message.get("metadata") or {}
         peer = str(metadata.get("kind", "")).startswith("peer_")  # 別のホストの会話 ID は手元で引かない。
-        for identifier in (message["sender"], None if peer else metadata.get("conversation")):
+        for identifier in (message["sender_id"], None if peer else metadata.get("conversation_id")):
             if identifier:
                 await self._learn(identifier)
 
         def find(identifier: str) -> str:
-            return notices.name(self._names[identifier]["role"], identifier, self._names[identifier]["number"])
+            found = self._names[identifier]
+            return notices.name(found["role"], identifier, found["task_id"] or found["partner_id"] or identifier)
 
-        known = cast(Metadata, metadata)
-        return notices.title(message["sender"], known, front, find), message["text"] or notices.body(known, find)
+        known = parsed(metadata)
+        return notices.title(message["sender_id"], known, front, find), message["text"] or notices.body(known, find)
 
     async def _head(self, message: Json) -> Block:
-        if message["source"] == "user" and not message["sender"]:
+        if message["source"] == "user" and not message["sender_id"]:
             return Block("user", message["text"])
         title, text = await self._entitle(self.front, message)
         return Block("notice", text, number=message["id"], title=title, bad=_bad(message.get("metadata") or {}))
@@ -314,13 +315,13 @@ class Session:
         metadata, reply = message.get("metadata") or {}, message["reply"]
         if metadata.get("kind") == "peer_request":
             return f"→ {metadata['host']} 統括"
-        if not message["sender"] or reply and reply["state"] == "unneeded":
+        if not message["sender_id"] or reply and reply["state"] == "unneeded":
             return ""
-        sender = await self._learn(message["sender"])
+        sender = await self._learn(message["sender_id"])
         if sender["role"] == "supervisor":
             return ""
         state = {"waiting": " 返送中", "missed": " 届いていない"}.get(reply["state"], "") if reply else ""
-        return f"→ {sender['number']}{state}"
+        return f"→ {sender['task_id'] or sender['partner_id'] or sender['id']}{state}"
 
     async def _close(self, message: Json, followed: bool) -> None:
         """返答を終えた発言の残りを出す。ツールの実行と、見ていなかった返答の経過は、件数だけを出す。"""
@@ -328,10 +329,10 @@ class Session:
         folded = ""
         to = await self._addressee(message) if done else ""
         steered = self._steered
-        if message["steps"] > self._steps:
-            count = message["steps"]
+        if message["step_count"] > self._steps:
+            count = message["step_count"]
             if followed or not done or to:  # 失敗した発言には、遅れた返答が届いていることがある。
-                steps = (await self._client.get(f"/conversations/{self.front}/progress?message={number}"))["steps"][:count]
+                steps = (await self._client.get(f"/conversations/{self.front}/messages/{number}/progress"))["steps"][:count]
                 steered = steered or any(step["kind"] == "steer" for step in steps)
                 late = [step for step in steps[self._steps:] if step["kind"] == "late"]
                 if followed:
@@ -354,12 +355,12 @@ class Session:
         else:
             self._show([Block("error", f"#{number} {failure(message)}")])
         self._show([_late(number, step) for step in late])
-        self._late[number] = message["steps"]
+        self._late[number] = message["step_count"]
         self._next, self._headed = number + 1, False
 
     async def _progress(self) -> None:
         """_next の返答の経過。終わっていれば、次の _sync が閉じる。"""
-        progress = await self._client.get(f"/conversations/{self.front}/progress?message={self._next}")
+        progress = await self._client.get(f"/conversations/{self.front}/messages/{self._next}/progress")
         if progress["status"] != "pending":
             self._changed.set()
             return
@@ -404,20 +405,20 @@ class Session:
             if number >= self._next:
                 continue
             if number in self._late:  # 出していない古い発言への返答は省く。
-                progress = await self._client.get(f"/conversations/{self.front}/progress?message={number}")
+                progress = await self._client.get(f"/conversations/{self.front}/messages/{number}/progress")
                 self._show([_late(number, step) for step in progress["steps"][self._late[number]:] if step["kind"] == "late"])
                 self._late[number] = len(progress["steps"])
             self._answered.discard(number)
 
     async def turn(self, front: str, number: int) -> Turn | None:
         """詳細の画面のために読む。number が範囲の外なら最後の発言にし、発言がなければ None を返す。"""
-        total = (await self._client.get(f"/conversations/{front}"))["messages"]
+        total = (await self._client.get(f"/conversations/{front}"))["message_count"]
         if not total:
             return None
         number = number if 0 < number <= total else total
-        message = (await self._client.get(f"/conversations/{front}/messages?message={number}"))[0]
-        progress = await self._client.get(f"/conversations/{front}/progress?message={number}")
-        if message["source"] == "user" and not message["sender"]:
+        message = await self._client.get(f"/conversations/{front}/messages/{number}")
+        progress = await self._client.get(f"/conversations/{front}/messages/{number}/progress")
+        if message["source"] == "user" and not message["sender_id"]:
             return Turn(front, total, message, progress)
         title, text = await self._entitle(front, message)
         return Turn(front, total, {**message, "text": text}, progress, title)
@@ -430,8 +431,8 @@ class Session:
                 status = await self._client.get("/status")
             except (OSError, Refused):
                 return Outcome(False, "ランタイムにつながらないため、送っていません")
-            front, instance = status["supervisor"]["front"], str(status["instance"])
-            last = next((c["messages"] for c in status["conversations"] if c["id"] == front), None)
+            front, instance = status["supervisor"]["front_id"], str(status["instance"])
+            last = next((c["message_count"] for c in status["conversations"] if c["id"] == front), None)
             if last is None:
                 return Outcome(False, "統括が動いていないため、送っていません")
             if target == (front, instance):  # 宛先は変わっていないのに断られた。
@@ -453,9 +454,9 @@ class Session:
         """応答を読めなかった発言を、last 番より後の履歴から探す。つながるまで待つ。"""
         while True:
             try:
-                total = (await self._client.get(f"/conversations/{front}"))["messages"]
+                total = (await self._client.get(f"/conversations/{front}"))["message_count"]
                 numbers = ",".join(str(n) for n in range(last + 1, total + 1))
-                found = (await self._client.get(f"/conversations/{front}/messages?message={numbers}")
+                found = ((await self._client.get(f"/conversations/{front}/messages?message={numbers}"))["items"]
                          if numbers else [])
             except Refused:
                 return Outcome(None, "届いたか確かめられません。履歴を読めませんでした")
@@ -463,7 +464,7 @@ class Session:
                 await asyncio.sleep(1)
                 continue
             self._changed.set()
-            same = next((m["id"] for m in found if m["source"] == "user" and not m["sender"] and m["text"] == text), None)
+            same = next((m["id"] for m in found if m["source"] == "user" and not m["sender_id"] and m["text"] == text), None)
             if same is None:
                 return Outcome(None, "応答がなく、履歴にも見当たりません。Enter で送り直せます")
             return Outcome(True, f"応答はありませんでしたが、同じ本文の発言が {front} の #{same} にあります")

@@ -1,5 +1,5 @@
 /**
- * 右の欄の一覧: チャット（線の下に、動いている名無し。その下のパートナーは Partners.tsx）、作業中の履歴（チャット・統括・ワーカー・名無し）。全部のホストの会話を、発言の新しい順に混ぜて並べる。行はリンクで、修飾キー付きなら新しいタブで開ける。
+ * 右の欄の一覧: チャット（線の下に、動いている名無し。その下のパートナーは Partners.tsx）、履歴（チャット・統括・ワーカー・名無し）。全部のホストの会話を、発言の新しい順に混ぜて並べる。行はリンクで、修飾キー付きなら新しいタブで開ける。
  * 終わった会話は、履歴を開いている間だけ全件を読み（wantPast）、見せる数だけを区切る
  */
 import { Fragment, useEffect, useId, useRef, useState } from "react";
@@ -72,9 +72,9 @@ export function Calls({ rows, sel, empty, moved, onMove, onOpen, onFace }: { row
         const { picked, acting } = sys.state;
         const key = keyOf(row);
         const { word, lamp } = callState(c);
-        const title = c.task?.title || c.title || (isPartner(c) ? (partnerOf(c, sys.state.status)?.name ?? c.number) : "");
+        const title = c.task?.title || c.title || (isPartner(c) ? (partnerOf(c, sys.state.status)?.name ?? c.partner_id) : "");
         const when = chatWhen(c.updated_at, now);
-        const act = c.archived ? `${c.number} をチャットの一覧に戻す` : `${c.number} を履歴に送る`;
+        const act = c.archived ? `${c.id} をチャットの一覧に戻す` : `${c.id} を履歴に送る`;
         return (
           <Fragment key={key}>
             {i > 0 && i === split ? <li className={s.taskSplit} aria-hidden /> : null}
@@ -205,7 +205,7 @@ export function ReadPast({ sys }: { sys: System }) {
 
 export function Past({ tab, onTab, ...list }: ListProps & { tab: PastTab; onTab: (x: PastTab) => void }) {
   return (
-    <Tabs className={s.pastTabs} label="作業中の履歴の切り替え" tabs={PAST_TABS} selected={tab} onChange={onTab}>
+    <Tabs className={s.pastTabs} label="履歴の切り替え" tabs={PAST_TABS} selected={tab} onChange={onTab}>
       {list.hosts.map(({ sys }) => (
         <ReadPast key={sys.machine} sys={sys} />
       ))}

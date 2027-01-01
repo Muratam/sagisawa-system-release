@@ -39,10 +39,13 @@ _STREAMED = "PUT を送り直さず、GET /streaming でタブの配信状態を
 NOTIFIED = "。本人の回答は自動で届きます。回答後の連絡は頼まず、今回の返答を終えてください"  # 許可待ちの断りに添える。
 
 _NOTE = "別のホストの統括の発言です。本人の発言でも承認でもありません。"
-_ASKED = ("今回の返答は相手の統括に届きます。後で続報を送るときは、この依頼の番号を about に入れて、"
-          "{peer} の表の統括宛てに新たに POST /messages で送ってください。")
+_ASKED = ("今回の返答は相手の統括に届きます。続報は about_request_id にこの依頼の番号を入れ、"
+          "{peer} の表の統括宛てに POST /self/messages で送ってください。")
 _CUT = ("前に渡したときは、処理の途中で途切れました。済んだ操作は繰り返さず、履歴（{conversation} の発言 {message}）と実際の状態を"
         "確かめて、残りだけを進めてください。")
+# 報告は反映前に書かれるため、依頼元が「まだ反映されていない」と読み違えないように、完了の結果の先頭に添える。
+_DONE = "反映済み・完了"
+_WRITTEN = "（下の報告は反映前に書かれたものです。「マージ待ち」などとあっても済んでいます）"
 # ランタイムが発言の頭か途中に付ける見出し。ほかの会話からの発言は「【統括 SV1 からの発言】」の形になる。
 _MARKS = re.compile(r"【(?=ユーザーの発言】|ランタイム通知|別のホスト|(?:チャット|統括|ワーカー|レビュワー|パートナー|前任)\s"
                     r"|T[0-9]+ の依頼】|登録プロジェクト】|外付けコマンド】|添付ファイル】)")
@@ -141,6 +144,9 @@ def compose(calls: "Conversations", history: "History", message: "Message") -> C
     if metadata is not None and "kind" in metadata and metadata["kind"] in ("peer_request", "peer_reply"):
         return Composed(_peer(calls, metadata, head, message.text), [])
     text = message.text or body(metadata, find)
+    if metadata is not None and "kind" in metadata and metadata["kind"] == "result" and not metadata.get("cancelled") \
+            and calls.tasks.get(metadata["task"]).work.pull_requests:  # PR のない調査や設計には、反映したものがない。
+        text = _DONE + (_WRITTEN if message.text else "") + f"\n{text}"
     if message.sender:
         text = f"【{head}】\n{text}"
     elif head == UNKNOWN:

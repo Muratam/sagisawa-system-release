@@ -10,6 +10,9 @@ interface IScreen
 
     /// <summary>この画面の窓に触れる作業役。会話ごとに作る。</summary>
     Doer Worker();
+
+    /// <summary>作業役が、操作の位置と種類を知らせた。どのスレッドからも起きる。作業の途中なので、受ける側はすぐに戻る。</summary>
+    event Action<Mark>? Marked;
 }
 
 /// <summary>触れる窓。Scope は部品を調べてよい窓、From はこの窓を開いた窓を、近い順に大元まで。どちらも窓口（Desk.cs）が、担当と同じ基準で決める。</summary>
@@ -58,5 +61,6 @@ sealed class Here : IScreen
     readonly Sights sights = new();
 
     public List<Sight> Look() => sights.Look();
-    public Doer Worker() => new Worker("work");
+    public Doer Worker() => new Worker("work", mark => Marked?.Invoke(mark.Deserialize<Mark>()!));
+    public event Action<Mark>? Marked;
 }

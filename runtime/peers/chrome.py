@@ -4,6 +4,6 @@ from .drive import Drive
 
 
 class Chrome(Drive):
-    name = "chrome"
+    name = place = "chrome"
     old, unsure = OLD, UNSURE
     roles = ["chat"]

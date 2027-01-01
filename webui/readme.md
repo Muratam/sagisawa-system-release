@@ -11,7 +11,7 @@
 | `stream/` | `stream.js` で公開する配信の視聴部品と `openStream`。型は `public.ts` |
 | `partner/` | `partner.js` で公開する、画面を持たないパートナーの会話。外に見せる型は `public.ts` |
 | `standalone/` | localhost の画面枠（`index.html`） |
-| `chrome/` | Chrome 拡張の画面。拡張の本体（`manifest.json`・権限の判定・緊急停止）は [runtime/chrome/extension/](../runtime/chrome/extension/)。画面の文言も本体の `_locales/ja/messages.json` から取り込む |
+| `chrome/` | Chrome 拡張の画面。拡張の本体（`manifest.json`・権限の判定・接続と停止）は [runtime/chrome/extension/](../runtime/chrome/extension/)。画面の文言も本体の `_locales/ja/messages.json` から取り込む |
 | `build/` | 2 つのビルド（`vite.web.ts`・`vite.chrome.ts`）に共通の設定 |
 
 ## 開発する
@@ -100,7 +100,7 @@ const stop = partner.subscribe(() => draw(partner.state)); // useSyncExternalSto
 - `status` または `soundBlocked` が変わると `statuschange` が起きる。要素に直接リスナーを付け、両プロパティを読む。音の自動再生が制限されると映像だけが出て `soundBlocked` が真になる。ページを 1 回押すかキーを打つと音が出る。
 - `connecting` は初回の接続中、`playing` は再生中。映像を表示するのは `playing` と、最後の映像を残す `reconnecting` の間だけ。ほかの状態では透明になる。
 - 合成ホストから終了の合図が届くと、その時点で切断と判断する。10 秒以上再生していた場合は切断を検知すると待たずに再接続を試す。短い接続や失敗が続く場合は 1 秒から倍々に最長 30 秒まで間隔を延ばす。`failed` は接続の拒否や失敗、`signed-out` は再ログインが必要な状態。`missing`（配信なし）の間は 5 秒ごとに試す。
-- 再接続時に、トレイで止めた配信は `410` で `failed`、破棄した配信は `404` で `missing` になり、最後の映像が消える。終了の合図が届かないと、[映像が十数秒残ることがある](../docs/streaming.md#停止破棄後に映像が消えるまで)。同じ名前で作り直すと自動で接続する。
+- 再接続時に、「PC操作」で合成を止めた配信は `410` で `failed`、破棄した配信は `404` で `missing` になり、最後の映像が消える。終了の合図が届かないと、[映像が十数秒残ることがある](../docs/streaming.md#停止破棄後に映像が消えるまで)。同じ名前で作り直すと自動で接続する。
 - H.264 を使えないブラウザでは、要素は理由を表示せずに再接続を繰り返す。配信側でエンコーダーがすべて使えなくなった場合は、すでに接続している画面に次の `PUT /streaming` まで最後の映像が残る。
 - `name` が空、`active` が偽、または DOM から外れると `closed` になり、視聴だけが終わる。接続を保って移すには同じ処理の中で戻すか `moveBefore` を使う。
 
@@ -126,8 +126,13 @@ function stopViewing() {
 | `api.ts` | 要求の組み立てと応答の型。`base.ts` の `BASE` が配置先のベースパス |
 | `feed.ts` | ホストごとの今の状態（`/overview`）。同じページの画面とパートナーで取得結果を共有する。初回は全体を読み、以後は変わった会話とタスクを番号ごとに更新する |
 | `session.ts` | 1 つのホストの会話の取得と操作。下書きの保存・添付の転送・送信結果の確認・再接続を含む。`partner` を渡すと、そのパートナーの今の会話だけを追う |
-| `hub.ts` | 本体の画面の状態。ホストごとのセッションをまとめ、画面の表示状態に合わせて更新間隔を変える |
+| `pc.ts` | 1 つのホストの PC操作（Chrome と Computer Use）の状態と操作。`/overview` の `instance` か `pc_revision` が変わると状態を読み直す。操作は自動で送り直さず、失敗と結果不明を区別する |
+| `hub.ts` | 本体の画面の状態。ホストごとのセッションと PC操作をまとめ、画面の表示状態に合わせて更新間隔を変える |
 | `model.ts` | 通信も画面も持たない判定 |
+
+## PC操作
+
+[「PC操作」](../docs/system-chat.md#pc操作を開く)の一覧と接続・停止は `system/Pc.tsx`、確認と裏の画面の終了のダイアログは `PcDialog.tsx`、対象ごとの状態・許可と担当の設定は `PcSettings.tsx` が受け持つ。「確認が要るもの」からも同じ確認画面を開く。依頼元の通知の番号を操作先の `asks[].request_ids` で照合し、回答には確認の `id` と `revision` を使う。設定は会話の場所に出し、開いている対象は `session.ts` の `picked` に `pcSettingsId()` の番号で持つ。
 
 ## 部品と CSS
 
@@ -146,6 +151,7 @@ function stopViewing() {
 
 - **Web 画面**（`env/webui/web/`）　`assets/` をそろえてから固定名の入口を置き換える。前の版の `assets/` は、使われなくなってから 7 日間残す。公開する入口は `vite.web.ts` の `PUBLIC` に加える。
 - **Chrome 拡張**（`runtime/chrome/extension/dist/`）　画面だけを、Chrome に読み込んだ拡張の中に置き、フォルダごと入れ替える。Git では無視する。worktree では、`npm run build:chrome` の後に、その worktree の `runtime/chrome/extension/` を Chrome に読み込んで試せる。
-  - 入口は拡張の `popup.html` と `popup.js`。**緊急停止はここに置き、React には移さない。** `dist/` がないか壊れていても押せるようにするため。
-  - 本体から取り込む `consent.js` などは、ビルドした時点のものが `popup.js` に入る。画面と本体は `chrome.storage` と `handover` の電文だけでつながるので、その形を変えるときは、片方だけが新しい間も動くか確かめる。`dist/version.json`（ビルドした本体の版）が今の本体と違う間は、画面での回答を会話に届けられないものとして扱い、許可待ちの `notify` を偽にする。
+  - 接続・停止、Chrome 自体の権限の取得、タブの配信許可を扱う。設定の変更や配信の停止は Web 画面で行う。更新時は[画面を作り直してから拡張を再読み込みする](../docs/chrome.md#更新する)。
+  - 入口は拡張の `popup.html` と `popup.js`。**状態と「接続」「停止」のヘッダはここに置き、React には移さない。** `dist/` がないか壊れていても止められるようにするため。
+  - 本体から取り込む `consent.js` などは、ビルドした時点のものが `popup.js` に入る。画面と本体は `chrome.storage` と `allow`（配信の許可）の電文だけでつながるので、その形を変えるときは、片方だけが新しい間も動くか確かめる。`dist/version.json`（ビルドした本体の版）が今の本体と違う間は、画面で配信を許可できないものとして扱い、尋ねずに `outdated` を返す。
 - **依存**（`env/webui/dependencies/`）　`package-lock.json` か Node.js の版が変わったときだけ、npm のレジストリから取得する。

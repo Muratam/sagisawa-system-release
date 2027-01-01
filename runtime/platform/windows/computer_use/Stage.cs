@@ -26,6 +26,7 @@ sealed class Stage
         public readonly IOutlet Outlet = outlet;
         public Canvas? Canvas;
         public long Due = Stopwatch.GetTimestamp();
+        public readonly Pointer Pointer = new();
     }
 
     readonly Served line;
@@ -85,6 +86,12 @@ sealed class Stage
         line.Read(request =>
         {
             var (id, operation, given) = (request.GetProperty("id").GetInt32(), request.GetProperty("operation").GetString(), request.GetProperty("arguments"));
+            if (operation == "mark")
+            {
+                var (source, mark, now) = (given.GetProperty("source").GetString()!, given.GetProperty("mark").Deserialize<Mark>()!, Now);
+                orders.Enqueue(() => Show(source, mark, now));  // 次のコマまでに取り込めばよいので、起こさない。
+                return;
+            }
             orders.Enqueue(() =>
             {
                 try
@@ -217,11 +224,25 @@ sealed class Stage
             if (fresh || (old.Width, old.Height, old.Fps) != (want.Width, want.Height, want.Fps))
                 output.Outlet.Use(gpu!, want.Width, want.Height, want.Fps);
             output.Outlet.Set(want.Viewers);
+            output.Pointer.Keep(source => Shows(want, source));
         }
         ears.Set(Groups(back: false), scene.Readable);
         far?.Set(Beyond());
         look = 0;  // 今の様子を、すぐに返す。
     }
+
+    /// <summary>操作が届いた。その窓を映している配信だけで見せる。</summary>
+    void Show(string source, Mark mark, double now)
+    {
+        foreach (var output in outputs.Values.Where(each => Shows(each.Want, source)))
+            output.Pointer.Take(source, mark, now);
+    }
+
+    /// <summary>載せてよい窓で、この配信が隠さずに映しているか。</summary>
+    bool Shows(WantStream want, string source) => scene.Windows.Any(each => each.Key == source) && want.Windows.Any(each => each.Visible && each.Source == source);
+
+    /// <summary>操作を見せる動きに使う時刻（ミリ秒）</summary>
+    static double Now => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
 
     static void Drop<T>(Dictionary<string, T> held, Func<string, bool> wanted) where T : IDisposable
     {
@@ -287,16 +308,16 @@ sealed class Stage
         var parts = want.Windows.Where(each => each.Visible).OrderBy(each => each.Z).ToList();
         if (parts.Any(part => scene.Windows.Any(each => each.Back && each.Key == part.Source)))
             far?.Look();
-        var layers = new List<Layer>();
+        var layers = new List<(string Source, Layer Layer)>();
         foreach (var part in parts)
         {
             var picture = near.TryGetValue(part.Source, out var window) ? window.Take(out _) : tabs.TryGetValue(part.Source, out var tab) ? tab.Take() : far?.Take(part.Source);
             if (picture is { } found)
-                layers.Add(new(found, new(part.Rect.X, part.Rect.Y, part.Rect.Width, part.Rect.Height), part.Fit));
+                layers.Add((part.Source, new(found, new(part.Rect.X, part.Rect.Y, part.Rect.Width, part.Rect.Height), part.Fit)));
         }
         try
         {
-            output.Canvas!.Draw(layers, ColorTranslator.FromHtml(want.Background));
+            output.Canvas!.Draw([.. layers.Select(each => each.Layer)], ColorTranslator.FromHtml(want.Background), output.Pointer.Draw(layers, Now));
             gpu!.Flush();
         }
         finally

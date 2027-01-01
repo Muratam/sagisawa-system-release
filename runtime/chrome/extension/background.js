@@ -1,20 +1,22 @@
-// ランタイムとの接続。Native Messaging Host（native/host.py）が、電文をそのままランタイムに流す。電文の形は connection.py にある。
+// AI の操作のための、ランタイムとの接続。本人の画面からの管理は、別の接続（manage.js）で受ける。Native Messaging Host（native/host.py）が、電文をそのままランタイムに流す。電文の形は connection.py にある。
 //
-// 本人の選択は storage.local の mode で、書き始めるのは画面（popup.js と webui/chrome/Connection.tsx）だけ。ランタイムからは、切る向き（off）にしか変わらない。
-//   on はつなぐ。off はつながない。stopped と released は、緊急停止とその解除をランタイムに伝えるまでの間で、伝えたら off になる。
-// 緊急停止はランタイムが覚え、すべてのプロファイルに効く。storage.session の stopped は、最後に聞いた控え。
+// 本人の選択は storage.local の mode で、"on" ならつなぎ、ほかは停止。このプロファイルだけに効き、Chrome を開き直しても残る。書くのは拡張の画面（popup.js）と、管理用の接続（manage.js）。
+// storage.local の stops は、前の版が残した緊急停止の回数。気づかないうちに緊急停止されていれば、ランタイムが stopped と断るので、停止にする。
 // 接続の様子は storage.session の state に書き、status.js が読んで画面とアイコンに出す。
 import { HOST } from "./host.js";
 import { abandon, forget, readLookups, reportAsks, settleAsks } from "./consent.js";
 import { endRecords, recheckRecords } from "./network.js";
 import { releaseAll } from "./dialogs.js";
 import { discard } from "./files.js";
+import { endGuides, recheckGuides } from "./guides.js";
+import { readProfile } from "./manage.js";
 import { answer } from "./operations.js";
 import { drawIcon, readStatus } from "./status.js";
-import { endStreams, haveOf, receiveWant, syncStreams } from "./stream.js";
+import { endStreams, haveOf, receiveWant, syncStreams, trace } from "./stream.js";
 import { endViews, recheckViews } from "./viewport.js";
 
 const ALARM = "connect";
+const GATHER = 100; // AI のポインターの動きを、まとめて知らせる間隔
 let port = null;
 let refused = false; // ほかのプロファイルがつながっている。
 let failures = 0;
@@ -49,48 +51,44 @@ async function tellStreams() {
   }
 }
 
+// AI がページを操作した（pointer.js）。クリックなどはすぐに、続く動きはまとめて知らせる。
+let gathering = null;
+chrome.runtime.onMessage.addListener(({ acted }, { tab }) => {
+  const when = acted && tab && trace(tab.id, acted);
+  if (when === "now") tellStreams();
+  else if (when) gathering ??= setTimeout(() => ((gathering = null), tellStreams()), GATHER);
+});
+
 // 本人の選択に、今の接続を合わせる。何度呼んでもよい。
 async function follow() {
+  const profile = await readProfile();
   const { mode, stops } = await chrome.storage.local.get({ mode: "off", stops: null });
   if (mode === "on") {
     chrome.alarms.create(ALARM, { periodInMinutes: 0.5 }); // つなぎ直す途中で Service Worker が止まっても、また始まるように。
-    if (!port) connect(stops);
+    if (!port) connect(stops, profile);
     return;
   }
   endRecords();
   endViews();
+  endGuides();
   endStreams();
   releaseAll();
   if (port) {
-    port.postMessage(mode === "stopped" ? { stop: true } : { bye: true });
+    port.postMessage({ bye: true });
     port.disconnect(); // こちらから切ると、onDisconnect は届かない。
     port = null;
     told = null;
     said.clear();
     discard();
   }
-  if (mode === "stopped") abandon();
+  abandon(); // endStreams より後に。先だと、待っていた配信が、確認が消えたとみて終わる。
   failures = 0;
-  if (mode === "off") {
-    chrome.alarms.clear(ALARM);
-    show("off");
-  } else {
-    await deliver(mode);
-  }
+  chrome.alarms.clear(ALARM);
+  show("off");
+  chrome.storage.local.remove("stops");
 }
 
-// 緊急停止は、届くまで繰り返す。解除は繰り返さない。後から届いて、別の緊急停止を解かないように。
-async function deliver(mode) {
-  const stop = mode === "stopped";
-  if (stop) chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
-  const reply = await chrome.runtime.sendNativeMessage(HOST, { stop }).catch(() => null);
-  if (reply) await chrome.storage.session.set({ stopped: reply.stopped });
-  else if (stop) return show("undelivered");
-  const now = await chrome.storage.local.get("mode");
-  if (now.mode === mode) await chrome.storage.local.set({ mode: "off" });
-}
-
-function connect(stops) {
+function connect(stops, profile) {
   const opened = (port = chrome.runtime.connectNative(HOST));
   refused = false;
   if (!failures) show("connecting"); // 繰り返す間は、前の理由を出しておく。
@@ -103,12 +101,13 @@ function connect(stops) {
     said.clear(); // 配信は続ける。ランタイムが戻らなければ、stream.js の期限でやめる。
     endRecords();
     endViews();
+    endGuides();
     releaseAll();
     discard();
     show(refused ? "busy" : "connecting", { detail: refused ? "" : detail });
     setTimeout(follow, Math.min(1000 * 2 ** failures++, 16000));
   });
-  opened.postMessage({ hello: chrome.runtime.getManifest().version, stops });
+  opened.postMessage({ hello: chrome.runtime.getManifest().version, stops, profile });
 }
 
 async function receive(opened, message) {
@@ -132,18 +131,12 @@ async function receive(opened, message) {
     tell();
     tellLookups();
   }
-  chrome.storage.session.set({ stopped: message.stopped });
-  // 緊急停止されたか、気づかないうちに解除まで済んでいたら、本人がまた「接続」を押すまでつながない。
-  if (message.refused === "stopped") {
-    endStreams(); // 確認から番号を外す前に。後だと、待っていた配信が、確認が消えたとみて終わる。
-    abandon();
-  }
-  chrome.storage.local.set(message.refused === "stopped" ? { mode: "off" } : { stops: message.stops });
+  if (message.refused === "stopped") chrome.storage.local.set({ mode: "off" });
 }
 
 chrome.runtime.onInstalled.addListener(follow);
 chrome.runtime.onStartup.addListener(follow);
-chrome.alarms.onAlarm.addListener(follow);
+chrome.alarms.onAlarm.addListener(({ name }) => name === ALARM && follow());
 chrome.storage.local.onChanged.addListener((changes) => changes.mode && follow());
 chrome.storage.local.onChanged.addListener((changes) => (changes.sites || changes.newcomer || changes.lookups) && settleAsks());
 chrome.permissions.onAdded.addListener(settleAsks);
@@ -154,12 +147,14 @@ chrome.storage.local.onChanged.addListener((changes) => (changes.sites || change
 chrome.permissions.onRemoved.addListener(recheckRecords);
 chrome.storage.local.onChanged.addListener((changes) => (changes.sites || changes.newcomer) && recheckViews());
 chrome.permissions.onRemoved.addListener(recheckViews);
+chrome.storage.local.onChanged.addListener((changes) => (changes.sites || changes.newcomer) && recheckGuides());
+chrome.permissions.onRemoved.addListener(recheckGuides);
 chrome.storage.session.onChanged.addListener((changes) => (changes.asks || changes.answers) && tell());
 chrome.storage.session.onChanged.addListener((changes) => (changes.casts || changes.veiled) && tellStreams());
 chrome.tabs.onRemoved.addListener((id) => forget(id));
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, documentId }) => forget(tabId, documentId, frameId));
 chrome.storage.local.onChanged.addListener((changes) => changes.mode && drawIcon());
-chrome.storage.session.onChanged.addListener((changes) => (changes.state || changes.stopped || changes.asks) && drawIcon());
+chrome.storage.session.onChanged.addListener((changes) => (changes.state || changes.asks) && drawIcon());
 
 // アイコンは Chrome が覚えていて、Service Worker が止まっても残るので、始まるたびに描き直す。前の接続が「接続中」のまま残っていれば、つなぎ直して改める。
 readStatus().then(({ now }) => (now === "connected" && !port ? follow() : drawIcon()));

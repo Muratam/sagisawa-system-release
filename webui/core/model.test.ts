@@ -6,17 +6,17 @@ import { KEEP, STARTABLE, addDraft, alertMark, alertsOf, archivable, arrived, ca
 const AT = "2026-12-26T00:00:00.000+00:00";
 const INST = "0123456789abcdef".repeat(2);
 const LINK = "00112233445566778899aabbccddeeff";
-const msg = (id: number, text: string, over: Partial<Message> = {}): Message => ({ id, source: "user", text, status: "completed", answer: "はい", received_at: AT, started_at: AT, finished_at: AT, reason: null, steps: 0, resets_at: null, sender: null, added: false, extra: false, reply: null, ...over });
-const chat: Call = { id: "C1", number: "C1", role: "chat", provider: "claude", running: true, messages: 1, resumable: false, model: "", effort: "", writable: true, updated_at: null, link: LINK, archived: false, title: null, ending: null, activity: "awake", waiting: [], bad: null, left: null, active_at: null, revision: 1, started: 1, settled: null, task: null };
-const sup = (over: Partial<Supervisor> = {}): Supervisor => ({ front: null, front_running: false, handover: null, handover_failed: false, start_failure: null, next_provider: null, ...over });
-const work = (stage: string, over: Partial<Work> = {}): Work => ({ stage, question: "", question_target: null, places: [], after: [], branch: "", ...over });
-const task = (number: string, over: Partial<Task> = {}): Task => ({ number, request: "依頼", short: null, supervisor: "SV1", completed: false, work: work("working"), delivered: false, progress: null, report: null, receiver: "", reopened: false, past: [], wanted: false, active_at: null, ...over });
-const file = (id: string, over: Partial<FileInfo> = {}): FileInfo => ({ id, conversation: "C1", source: "user", name: "a.txt", size: 1, type: "application/octet-stream", received: 1, ready: true, messages: [], ...over });
-const step = (id: number, over: Partial<Step> = {}): Step => ({ id, kind: "text", state: "done", at: "2026-12-26T00:00:00.000+00:00", ended_at: null, text: "", tool: "", background: false, returncode: null, job: null, ...over });
-const prog = (message: number, over: Partial<Progress> = {}): Progress => ({ conversation: "C1", message, status: "completed", draft: "", steps: [], omitted: 0, ...over });
-const detail = (number: number, over: Partial<JobDetail> = {}): JobDetail => ({ number, state: "running", returncode: null, description: "説明", command: "true", conversation: "C1", started_at: "2026-12-26T00:00:00.000+00:00", finished_at: null, size: 0, stopped_by: null, ...over });
-const job = (number: number, state: Job["state"]): Job => ({ number, state, conversation: "C1", description: "", started_at: AT });
-const able = { provider: "claude", http: true, login: true, tools: ["shell"], switch: "next" as const, images: true, steer: true };
+const msg = (id: number, text: string, over: Partial<Message> = {}): Message => ({ id, source: "user", text, status: "completed", answer: "はい", received_at: AT, started_at: AT, finished_at: AT, reason: null, step_count: 0, resets_at: null, sender_id: null, has_added: false, extra: false, reply: null, ...over });
+const chat: Call = { id: "C1", task_id: null, partner_id: null, role: "chat", provider: "claude", running: true, message_count: 1, resumable: false, model: "", effort: "", writable: true, updated_at: null, link: LINK, archived: false, title: null, ending: null, activity: "awake", waiting_message_ids: [], bad: null, left: null, active_at: null, changed_event_id: 1, started_event_id: 1, settled: null, task: null };
+const sup = (over: Partial<Supervisor> = {}): Supervisor => ({ front_id: null, front_running: false, handover: null, handover_failed: false, start_failure: null, next_provider: null, ...over });
+const work = (stage: string, over: Partial<Work> = {}): Work => ({ stage, question: "", question_target: null, places: [], after_task_ids: [], branch: "", ...over });
+const task = (number: string, over: Partial<Task> = {}): Task => ({ id: number, request: "依頼", short: null, supervisor_id: "SV1", completed: false, work: work("working"), delivered: false, progress: null, report: null, receiver_id: null, reopened: false, past: [], wanted: false, active_at: null, ...over });
+const file = (id: string, over: Partial<FileInfo> = {}): FileInfo => ({ id, conversation_id: "C1", source: "user", name: "a.txt", size: 1, type: "application/octet-stream", received: 1, ready: true, message_ids: [], ...over });
+const step = (id: number, over: Partial<Step> = {}): Step => ({ id, kind: "text", state: "done", at: "2026-12-26T00:00:00.000+00:00", ended_at: null, text: "", tool: "", background: false, returncode: null, job_id: null, ...over });
+const prog = (message: number, over: Partial<Progress> = {}): Progress => ({ conversation_id: "C1", message_id: message, status: "completed", draft: "", steps: [], omitted_count: 0, hidden_count: 0, ...over });
+const detail = (number: number, over: Partial<JobDetail> = {}): JobDetail => ({ id: number, state: "running", returncode: null, description: "説明", command: "true", conversation_id: "C1", started_at: "2026-12-26T00:00:00.000+00:00", finished_at: null, size: 0, stopped_by: null, ...over });
+const job = (number: number, state: Job["state"]): Job => ({ id: number, state, conversation_id: "C1", description: "", started_at: AT });
+const able = { provider: "claude", http: true, logged_in: true, tools: ["shell"], switch: "next" as const, accepts_images: true, steer: true };
 const opus = { id: "claude-opus-5-6", name: "Opus", efforts: ["low", "high"], resolved: "claude-opus-5-6", default: "high" };
 const choices = { models: [opus], model: opus.id, effort: "high" };
 const NEXT = "fedcba9876543210".repeat(2);
@@ -35,26 +35,26 @@ describe("書き込みにランタイムの識別子を付ける（再起動で�
 });
 
 describe("返答の宛先", () => {
-  const calls = [chat, { ...chat, id: "SV1", number: "SV1", role: "supervisor" }, { ...chat, id: "A7", number: "T149", role: "worker" }] as const;
+  const calls = [chat, { ...chat, id: "SV1", role: "supervisor" }, { ...chat, id: "A7", task_id: "T149", role: "worker" }] as const;
   const to = (over: Partial<Message> = {}) => replyTo(msg(1, "", over), calls);
   const system = { source: "system" } as const;
   const returned = { reply: { state: "returned" } } as const;
 
   it("別のホストの統括からの依頼への返答は、その統括宛て。返事への返答は相手に届かないので、本人宛て", () => {
-    const asked = { ...system, metadata: { kind: "peer_request", host: "desktop-pc", conversation: "SV3" } } as const;
+    const asked = { ...system, metadata: { kind: "peer_request", host: "desktop-pc", conversation_id: "SV3" } } as const;
     assert.equal(to(asked), "→ desktop-pc 統括");
     assert.equal(to({ ...asked, status: "pending", answer: null }), "→ desktop-pc 統括");
-    assert.equal(to({ ...system, metadata: { kind: "peer_reply", host: "desktop-pc", conversation: "SV3" } }), "");
+    assert.equal(to({ ...system, metadata: { kind: "peer_reply", host: "desktop-pc", conversation_id: "SV3" } }), "");
     assert.equal(to({ ...system, metadata: { kind: "peer_reply", host: "desktop-pc", failed: true } }), "");
   });
 
   it("本人の発言とランタイムの通知への返答は本人宛てで、ワーカーの報告とチャットの依頼への返答はその番号宛て", () => {
     assert.equal(to(), "");
-    assert.equal(to({ ...system, metadata: { kind: "report", task: "T149" } }), "");
-    assert.equal(to({ ...system, ...returned, sender: "A7" }), "→ T149");
-    assert.equal(to({ ...system, ...returned, sender: "C1" }), "→ C1");
-    assert.equal(to({ ...system, sender: "C1", reply: { state: "missed" } }), "→ C1 届いていない");
-    assert.equal(to({ ...system, sender: "SV1", reply: { state: "unneeded" } }), "");
+    assert.equal(to({ ...system, metadata: { kind: "report", task_id: "T149" } }), "");
+    assert.equal(to({ ...system, ...returned, sender_id: "A7" }), "→ T149");
+    assert.equal(to({ ...system, ...returned, sender_id: "C1" }), "→ C1");
+    assert.equal(to({ ...system, sender_id: "C1", reply: { state: "missed" } }), "→ C1 届いていない");
+    assert.equal(to({ ...system, sender_id: "SV1", reply: { state: "unneeded" } }), "");
   });
 });
 
@@ -63,7 +63,7 @@ it("添付の要求も、渡した識別子と宛先を持つ", () => {
   assert.deepEqual(posts.map((p) => [p.init.method, p.path, JSON.parse(p.init.body)]), [
     ["POST", "/conversations/SV1/attachments", { name: "a.txt", size: 3 }],
     ["PUT", "/attachments/f1/data", { offset: 0, data: "YWJj" }],
-    ["POST", "/conversations/SV1/messages", { text: "", files: ["f1"] }],
+    ["POST", "/conversations/SV1/messages", { text: "", file_ids: ["f1"] }],
   ]);
   for (const p of posts) assert.equal(p.init.headers["X-Sagisawa-Instance"], INST);
 });
@@ -98,24 +98,24 @@ it("新しいチャットの AI は、ランタイムが http と答えたとき
 });
 
 it("過去の統括を再開させないのは、表が動いているか交代の途中の間だけで、表自身・チャットと、表が止まったときの復旧は妨げない", () => {
-  const sv = { role: "supervisor", number: "SV1" };
-  const down = sup({ front: "SV2" });
-  const busy = [{ ...down, front_running: true }, { ...down, handover: { successor: "SV3", stage: "preparing" as const } }];
+  const sv = { ...chat, role: "supervisor", id: "SV1" };
+  const down = sup({ front_id: "SV2" });
+  const busy = [{ ...down, front_running: true }, { ...down, handover: { successor_id: "SV3", stage: "preparing" as const } }];
   for (const x of busy) {
     assert.equal(isReplaced(sv, x), true);
-    assert.equal(isReplaced({ ...sv, number: "SV2" }, x), false);
-    assert.equal(isReplaced({ role: "chat", number: "C1" }, x), false);
+    assert.equal(isReplaced({ ...sv, id: "SV2" }, x), false);
+    assert.equal(isReplaced(chat, x), false);
   }
   assert.equal(isReplaced(sv, down), false);
 });
 
 it("表が替わったら移すのは、前の表を表として開いている間だけで、後任の準備中と文を送っている途中は待つ", () => {
-  const calls = ["SV1", "SV2"].map((id) => ({ ...chat, id, number: id, role: "supervisor" }));
-  const at = (front: string | null, handover: Status["supervisor"]["handover"] = null) => ({ supervisor: { front, front_running: true, handover } }) as Status;
+  const calls = ["SV1", "SV2"].map((id) => ({ ...chat, id, role: "supervisor" }));
+  const at = (front: string | null, handover: Status["supervisor"]["handover"] = null) => ({ supervisor: { front_id: front, front_running: true, handover } }) as Status;
   const s = { status: at("SV2"), calls, lead: "SV1", onLead: true, sending: {} };
   const sent = (state: Sending["state"]) => ({ SV1: { text: "文", state, base: 1 } });
   assert.equal(nextLead(s), "SV2");
-  assert.equal(nextLead({ ...s, status: at("SV1", { successor: "SV2", stage: "noting" }) }), null);
+  assert.equal(nextLead({ ...s, status: at("SV1", { successor_id: "SV2", stage: "noting" }) }), null);
   assert.equal(nextLead({ ...s, onLead: false }), null);
   for (const status of [null, at(null)]) assert.equal(nextLead({ ...s, status }), null);
   assert.equal(nextLead({ ...s, calls: calls.slice(0, 1) }), null);
@@ -126,7 +126,7 @@ it("表が替わったら移すのは、前の表を表として開いている�
 describe("モデルとエフォート", () => {
   it("受付だけでは変わったことにせず、送った後の結果だけを見る", () => {
     const x = { model: "opus", effort: "", state: "accepted" as const, base: 5 };
-    const at = (event: number, ok: boolean, id = "C1") => [{ ...chat, id, settled: { event, ok } }];
+    const at = (event: number, ok: boolean, id = "C1") => [{ ...chat, id, settled: { event_id: event, ok } }];
     for (const calls of [[chat], at(5, true), at(6, true, "C2")]) assert.deepEqual(settleChanges({ C1: x }, calls), { C1: x });
     assert.equal(settleChanges({ C1: x }, at(6, true)).C1.state, "done");
     assert.equal(settleChanges({ C1: { ...x, state: "unknown" } }, at(6, false)).C1.state, "failed");
@@ -154,7 +154,7 @@ describe("モデルとエフォート", () => {
 describe("見る役で断られたら（403）隠す", () => {
   it("会話を外して書きかけは残し、続く別の失敗では表示を戻さない", () => {
     const texts = { drafts: { C1: "書きかけ" }, links: { C1: LINK } };
-    const s = { ...texts, error: null, hidden: false, status: { instance: INST, restarting: false, restarting_at: null, supervisor: sup() }, calls: [chat], tasks: [task("T1")], past: true, messages: [msg(1, "a")], progress: { 1: prog(1, { draft: "途中" }) }, files: [file("f1")], jobs: { 1: job(1, "running") }, details: { 1: detail(1) }, capabilities: [able], heads: { C1: { conversation: "C1", model: "opus", effort: "", current: null, models: null, choices } }, catalog: [], spot: { conversation: "C1", message: 1 }, tries: { 1: 1 } };
+    const s = { ...texts, error: null, hidden: false, status: { instance: INST, restarting: false, restarting_at: null, supervisor: sup(), partners: [], partners_failure: null, requests: [], user: null }, calls: [chat], tasks: [task("T1")], past: true, messages: [msg(1, "a")], progress: { 1: prog(1, { draft: "途中" }) }, files: [file("f1")], jobs: { 1: job(1, "running") }, details: { 1: detail(1) }, capabilities: [able], heads: { C1: { conversation_id: "C1", model: "opus", effort: "", effective: null, models: null, selection: choices } }, catalog: [], spot: { conversation: "C1", message: 1 }, tries: { 1: 1 } };
     assert.partialDeepStrictEqual(withError(s, new SystemError("", 0)), { hidden: false, calls: [chat] });
     const hidden = withError(s, new SystemError("", 403));
     for (const x of [hidden, withError(hidden, new SystemError("", 0)), withError(hidden, new SystemError("", 502))]) assert.partialDeepStrictEqual(x, { ...texts, hidden: true, status: null, calls: [], tasks: [], past: false, messages: null, progress: {}, files: null, jobs: {}, details: {}, capabilities: null, heads: {}, catalog: null, spot: null, tries: {} });
@@ -173,7 +173,7 @@ describe("ランタイムの再起動で番号が振り直されても、前の�
     for (const link of ["", LINK.slice(0, 31), LINK.toUpperCase()]) assert.equal(placeFound({ id: "C1", link }, [c]), false);
   });
   const OTHER = "ffeeddccbbaa99887766554433221100";
-  const lead = { ...chat, id: "SV1", number: "SV1", role: "supervisor", link: NEXT };
+  const lead = { ...chat, id: "SV1", role: "supervisor", link: NEXT };
   const mine = { ...chat, link: LINK };
   const open = { drafts: {}, sending: {} as Record<string, Sending>, later: {}, lead: null as string | null, links: { C1: LINK, SV1: NEXT } as Record<string, string>, picked: null as string | null, onLead: false };
   it("番号と識別子が同じ会話は、開いたまま、下書きと送り方を保つ。受け付けられていた文は、届いたか不明にする", () => {
@@ -236,17 +236,17 @@ describe("書きかけを読み込み直しても失わない", () => {
 });
 
 describe("タスクの段階と報告", () => {
-  const report = { number: "T1", supervisor: "SV1", text: "終わり", round: 1 };
+  const report = { supervisor_id: "SV1", text: "終わり", round: 1 };
   it("未配信の警告は、今の担当が受領するか差し戻すまで消さず、次の報告でまた出す", () => {
     const warn = (over: Partial<Task>) => taskState(task("T1", { report, ...over })).warn;
-    assert.deepEqual([warn({}), warn({ receiver: "" }), warn({ receiver: "SV1", supervisor: "SV2" }), warn({ receiver: "SV2", supervisor: "SV2" }), warn({ reopened: true })], [true, true, true, false, false]);
-    const next = { report: { ...report, round: 2 }, past: [{ report, delivered: false, receiver: "" }], reopened: false };
+    assert.deepEqual([warn({}), warn({ receiver_id: null }), warn({ receiver_id: "SV1", supervisor_id: "SV2" }), warn({ receiver_id: "SV2", supervisor_id: "SV2" }), warn({ reopened: true })], [true, true, true, false, false]);
+    const next = { report: { ...report, round: 2 }, past: [{ report, delivered: false, receiver_id: null }], reopened: false };
     assert.deepEqual([warn(next), warn({ ...next, delivered: true })], [true, false]);
   });
 });
 
 describe("操作できる条件", () => {
-  const status = { instance: INST, restarting: false, restarting_at: null, supervisor: sup() };
+  const status = { instance: INST, restarting: false, restarting_at: null, supervisor: sup(), partners: [], partners_failure: null, requests: [], user: null };
   const ready = { status, error: null };
   it("再起動待ちの間はできない", () => {
     const x = { ...ready, status: { ...status, restarting: true } };
@@ -280,9 +280,9 @@ describe("送信と操作の判定", () => {
   it("添付のある発言は、送った添付が全部付いた発言だけを届いたものとする", () => {
     const sent = { text: "", base: 1, files: ["f1", "f2"] };
     const list = [msg(1, ""), msg(2, "")];
-    assert.equal(arrived(list, sent, [file("f1", { messages: [2] }), file("f2")]), false);
+    assert.equal(arrived(list, sent, [file("f1", { message_ids: [2] }), file("f2")]), false);
     assert.equal(arrived(list, sent, null), false);
-    const files = [file("f1", { messages: [2] }), file("f2", { messages: [1, 2] })];
+    const files = [file("f1", { message_ids: [2] }), file("f2", { message_ids: [1, 2] })];
     assert.equal(arrived(list, sent, files), true);
     assert.deepEqual(filesOf(files, "user", 1).map((f) => f.id), ["f2"]);
   });
@@ -302,13 +302,13 @@ describe("送信と操作の判定", () => {
 it("追加指示の要求は、渡した識別子・会話・発言の番号を持つ", () => {
   const posts = [steerPost(INST, "SV1", 4, "追加")];
   assert.deepEqual(posts.map((p) => [p.init.method, p.path, JSON.parse(p.init.body)]), [
-    ["POST", "/conversations/SV1/steer", { message: 4, text: "追加" }],
+    ["POST", "/conversations/SV1/steer", { message_id: 4, text: "追加" }],
   ]);
   for (const p of posts) assert.equal(p.init.headers["X-Sagisawa-Instance"], INST);
 });
 
 describe("返答の経過と返答中の操作", () => {
-  const wait = (id: number, over: Partial<Message> = {}) => msg(id, "x", { status: "pending", answer: null, steps: 0, started_at: AT, ...over });
+  const wait = (id: number, over: Partial<Message> = {}) => msg(id, "x", { status: "pending", answer: null, step_count: 0, started_at: AT, ...over });
   it("返答中の発言は、AI に渡していて、経過も読めている先頭の 1 件だけ", () => {
     const live = { 2: prog(2, { status: "pending" }) };
     assert.equal(replying([msg(1, "a"), wait(2), wait(3, { started_at: null })], live), 2);
@@ -330,15 +330,15 @@ describe("返答の経過と返答中の操作", () => {
 });
 
 describe("タブの外で知らせる異常", () => {
-  const sv = { ...chat, id: "SV1", number: "SV1", role: "supervisor" };
-  const status = { instance: INST, restarting: false, supervisor: { front: "SV1", front_running: true } } as unknown as Status;
+  const sv = { ...chat, id: "SV1", role: "supervisor" };
+  const status = { instance: INST, restarting: false, supervisor: { front_id: "SV1", front_running: true }, partners: [], requests: [] } as unknown as Status;
   const base = { status, calls: [sv, chat], tasks: [] as Task[], error: null as SystemError | null, hidden: false };
   const failed = { ...sv, bad: "failed" as const };
   const report = { text: "秘密の報告" } as unknown as Task["report"];
   it("チャットや名無しの失敗・終了した会話・完了したタスクは異常に含めない", () => {
     assert.deepEqual(alertsOf(base), []);
     assert.deepEqual(alertsOf({ ...base, calls: [sv, { ...chat, bad: "failed" }] }), []);
-    assert.deepEqual(alertsOf({ ...base, calls: [sv, { ...chat, id: "AN1", number: "AN1", role: "anonymous", bad: "failed" }] }), []);
+    assert.deepEqual(alertsOf({ ...base, calls: [sv, { ...chat, id: "AN1", role: "anonymous", bad: "failed" }] }), []);
     assert.deepEqual(alertsOf({ ...base, calls: [{ ...failed, running: false }], tasks: [task("T1", { report, completed: true })] }), []);
     assert.deepEqual(alertsOf({ ...base, calls: [{ ...chat, role: "worker", running: false, ending: "failed" }] }), []);
     const all = alertsOf({ ...base, status: { ...status, supervisor: { ...status.supervisor, front_running: false, handover_failed: true } }, calls: [failed, chat], tasks: [task("T1", { report })] });
@@ -353,8 +353,8 @@ describe("タブの外で知らせる異常", () => {
 });
 
 describe("本人の対応待ちと、システムの異常・未処理", () => {
-  const sv = { ...chat, id: "SV1", number: "SV1", role: "supervisor" };
-  const status = { instance: INST, restarting: false, supervisor: { front: "SV1", front_running: true } } as unknown as Status;
+  const sv = { ...chat, id: "SV1", role: "supervisor" };
+  const status = { instance: INST, restarting: false, supervisor: { front_id: "SV1", front_running: true }, partners: [], requests: [] } as unknown as Status;
   const base = { status, calls: [sv, chat], tasks: [] as Task[], jobs: {} as Jobs, error: null as SystemError | null, hidden: false };
   const report = { text: "報告" } as unknown as Task["report"];
   const bad = "failed" as const;
@@ -370,10 +370,10 @@ describe("本人の対応待ちと、システムの異常・未処理", () => {
       task("T8", { report, delivered: true, work: work("working") }),
       task("T9", { work: work("waiting", { question: "どちら?", question_target: "user" }) }),
     ];
-    const worker = { ...chat, id: "A1", number: "T4", role: "worker" };
+    const worker = { ...chat, id: "A1", task_id: "T4", role: "worker" };
     const s = { ...base, calls: [{ ...sv, bad }, { ...chat, bad }, worker], tasks };
     const x = noticesOf(s)!;
-    const ids = (list: readonly Task[]) => list.map((t) => t.number);
+    const ids = (list: readonly Task[]) => list.map((t) => t.id);
     assert.deepEqual([x.alerts.map((a) => [a.kind, a.id]), x.chats.map((a) => [a.kind, a.id]), ids(x.questions), ids(x.reports), ids(x.unstarted), x.count], [[["call", "SV1"]], [["call", "C1"]], ["T2"], ["T1"], ["T3"], 5]);
     assert.equal(x.alerts.length + x.reports.length, alertsOf(s).length);
     // 本人宛ての質問だけが、本人の対応待ちに出る
@@ -383,17 +383,17 @@ describe("本人の対応待ちと、システムの異常・未処理", () => {
     const lost = asked({ bad: "unknown" });
     assert.deepEqual([noticesOf(lost)?.count, alertsOf(lost), alertMark(lost)], [1, [], ""]);
     // 名無しの失敗は、作ったプログラムが扱う
-    for (const running of [true, false]) assert.partialDeepStrictEqual(noticesOf({ ...base, calls: [sv, { ...chat, id: "AN1", number: "AN1", role: "anonymous", running, bad, left: { count: 1, first: msg(1, "a", { status: "failed" }) } }] }), { count: 0, unsure: 0 });
+    for (const running of [true, false]) assert.partialDeepStrictEqual(noticesOf({ ...base, calls: [sv, { ...chat, id: "AN1", role: "anonymous", running, bad, left: { count: 1, first: msg(1, "a", { status: "failed" }) } }] }), { count: 0, unsure: 0 });
     const three = { ...base, calls: [sv, { ...chat, bad }, { ...chat, bad, id: "C2", archived: true }, { ...chat, bad, id: "C10" }] };
     const order = three.calls.map((c) => c.id);
     const notices = noticesOf(three)!;
     assert.deepEqual(notices.chats.map((a) => a.id).sort(), ["C1", "C10"]);
     assert.equal(notices.count, 2);
     assert.deepEqual(three.calls.map((c) => c.id), order);
-    for (const s of [asked({ waiting: [2], bad }), asked({ bad, running: false }), asked({})]) assert.partialDeepStrictEqual(noticesOf(s), { count: 0 });
+    for (const s of [asked({ waiting_message_ids: [2], bad }), asked({ bad, running: false }), asked({})]) assert.partialDeepStrictEqual(noticesOf(s), { count: 0 });
   });
   it("開始待ちの依頼は、依存先が進んでいる間は数えず、依存先が取りやめになったら数える", () => {
-    const list = (stage: string) => noticesOf({ ...base, tasks: [task("T1", { completed: stage === "cancelled", work: work(stage) }), task("T2", { work: work("waiting", { after: ["T1"] }) })] })!.unstarted.map((t) => t.number);
+    const list = (stage: string) => noticesOf({ ...base, tasks: [task("T1", { completed: stage === "cancelled", work: work(stage) }), task("T2", { work: work("waiting", { after_task_ids: ["T1"] }) })] })!.unstarted.map((t) => t.id);
     assert.deepEqual([list("working"), list("cancelled"), list("done")], [[], ["T2"], ["T2"]]);
   });
   it("結果不明のコマンドだけを数える", () => {
@@ -402,7 +402,7 @@ describe("本人の対応待ちと、システムの異常・未処理", () => {
     assert.equal(notices.count, 2);
   });
   it("同じタスク・同じ役割の会話が後から起動か再開していれば、古いワーカーの発言を未処理と断定しない", () => {
-    const w = (id: string, started: number, over: Partial<Call> = {}): Call => ({ ...chat, id, number: "T1", role: "worker", running: false, started, left: { count: 1, first: msg(1, "a", { status: "failed" }) }, ...over });
+    const w = (id: string, started: number, over: Partial<Call> = {}): Call => ({ ...chat, id, task_id: "T1", role: "worker", running: false, started_event_id: started, left: { count: 1, first: msg(1, "a", { status: "failed" }) }, ...over });
     const see = (...calls: Call[]) => {
       const x = noticesOf({ ...base, calls, tasks: [task("T1", { work: work("working") })] })!;
       return [x.ended.map((e) => e.call.id), x.unsure];
@@ -414,14 +414,14 @@ describe("本人の対応待ちと、システムの異常・未処理", () => {
     assert.deepEqual(see(w("A1", 9), w("A2", 5, live)), [["A1"], 0]);
     assert.deepEqual(see(w("A1", 1), w("A2", 5)), [["A2"], 1]);
     // 役割かタスクが違えば別の仕事
-    for (const over of [{ role: "reviewer" }, { number: "T2" }]) assert.deepEqual(see(w("A1", 1), w("A2", 5, { ...live, ...over })), [["A1"], 0]);
+    for (const over of [{ role: "reviewer" }, { task_id: "T2" }]) assert.deepEqual(see(w("A1", 1), w("A2", 5, { ...live, ...over })), [["A1"], 0]);
   });
   it("発言の残る終了した会話のうち、片付いた会話と交代した統括は数えない", () => {
     const first = { id: 3, status: "failed" as const, reason: "closed", resets_at: null, received_at: AT, started_at: null };
-    const count = (call: Partial<Call>, tasks: Task[] = [], front = "SV1") => noticesOf({ ...base, status: { ...status, supervisor: { ...status.supervisor, front } }, calls: [{ ...chat, running: false, left: { count: 2, first }, ...call }], tasks })!.ended.length;
-    assert.deepEqual([count({}), count({ left: null }), count({ archived: true }), count({ running: true }), count({ waiting: [4] })], [1, 0, 0, 0, 0]);
+    const count = (call: Partial<Call>, tasks: Task[] = [], front = "SV1") => noticesOf({ ...base, status: { ...status, supervisor: { ...status.supervisor, front_id: front } }, calls: [{ ...chat, running: false, left: { count: 2, first }, ...call }], tasks })!.ended.length;
+    assert.deepEqual([count({}), count({ left: null }), count({ archived: true }), count({ running: true }), count({ waiting_message_ids: [4] })], [1, 0, 0, 0, 0]);
     assert.deepEqual([count({ role: "supervisor" }), count({ role: "supervisor" }, [], "C1")], [0, 1]);
-    assert.deepEqual([count({ role: "worker", number: "T1" }, [task("T1")]), count({ role: "worker", number: "T1" }, [task("T1", { completed: true })])], [1, 0]);
+    assert.deepEqual([count({ role: "worker", task_id: "T1" }, [task("T1")]), count({ role: "worker", task_id: "T1" }, [task("T1", { completed: true })])], [1, 0]);
   });
   it("判断待ちの宛先は記録の値だけで決め、null と知らない値は不明、質問が無いか終わったタスクは宛先が残っていても出さない", () => {
     const of = (over: Partial<Work>, o: Partial<Task> = {}) => questionTarget(task("T1", { work: work("working", over), ...o }));

@@ -1,5 +1,7 @@
-"""発言の付加情報。保存と送信には同じ形の JSON を使い、空なら省く。source・sender・reply で分かることは含めない。"""
-from typing import Literal, NotRequired, TypedDict, final
+"""発言の付加情報。空なら省く。API には、参照先の名前に _id を付けるなどした形（shown）で出す。source・sender・reply で分かることは含めない。"""
+from typing import Literal, NotRequired, TypedDict, cast, final
+
+from .shape import Shape, inverse, rename
 
 # 交代や再起動で引き継ぐ発言を key で見分ける。覚え書きの依頼だけはほかの交代通知や概要と分け、起動通知は中断しても後任に渡さない。
 HANDOVER, NOTE, BOOT = "handover", "note", "boot"
@@ -117,7 +119,7 @@ class PeerReplied(TypedDict):
 
 @final
 class Permitted(TypedDict):
-    """Chrome か computer_use で、本人が確認の画面で答えた。host は操作先、target はサイトかアプリ（タブの一覧と閲覧履歴なら Chrome）。項目は GET /requests と同じ。"""
+    """Chrome か computer_use で、本人が確認の画面で答えた。host は操作先、target はサイトかアプリ（タブの一覧と閲覧履歴なら Chrome）。項目は、target のほかは GET /permission-requests と同じ。"""
     kind: Literal["permission"]
     request: str
     feature: Literal["chrome", "computer_use"]
@@ -137,6 +139,22 @@ Metadata = Talk | Notice
 class Response(TypedDict):
     """AI が自分の返答に付ける印。"""
     needs_user: Literal[True]
+
+
+_IDS = {name: f"{name}_id" for name in ("conversation", "message", "task", "job", "request", "successor")}
+_SHAPE: Shape = {**_IDS, "unheard": "unheard_message_ids", "notes": ("notes", _IDS), "cut": ("interrupted_message", _IDS), "target": "target_name"}
+
+
+def shown(metadata: Metadata) -> dict[str, object]:
+    """API に出す形。保存の形は変えない。reply の failed だけは真偽でなく理由なので、名前を分ける。"""
+    reply = "kind" in metadata and metadata["kind"] == "reply"
+    result: dict[str, object] = rename(metadata, {**_SHAPE, **({"failed": "failure"} if reply else {})})
+    return result
+
+
+def parsed(found: dict[str, object]) -> Metadata:
+    """API で読んだもの（shown の結果）を、保存と内部の形に戻す。"""
+    return cast(Metadata, rename(found, {**inverse(_SHAPE), "failure": "failed"}))
 
 
 def key(metadata: Metadata | None) -> str | None:

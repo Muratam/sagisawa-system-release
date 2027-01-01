@@ -29,7 +29,7 @@ class Catalog(Checks):
 
     def _detail(self, provider: str) -> dict[str, object]:
         saved = self._saved.get(provider, {})
-        return dict(provider=provider, models=saved.get("models"), choices=self._choices(provider, self._known(provider)),
+        return dict(provider=provider, models=saved.get("models"), selection=self._choices(provider, self._known(provider)),
                     fetched_at=saved.get("fetched_at"),
                     checking=provider in self._threads, failed=not self._tried.get(provider, (True, 0))[0])
 

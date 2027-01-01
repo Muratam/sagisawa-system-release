@@ -11,7 +11,7 @@ from pathlib import Path
 from runtime import platform
 
 # 認証か封の形を変えたときだけ増やす。違う版とはつながらない。種類や項目を足すときは増やさない。
-VERSION = 1
+VERSION = 2  # API の形の変更を含む。中継する応答を読み違えないように、版の違う相手とはつながない。
 _SIZE = 32  # HMAC-SHA256 の長さ
 
 

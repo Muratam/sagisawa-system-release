@@ -132,7 +132,7 @@ class Book:
     def add(self, peer: str, sender: str, text: str, about: str = "") -> Sent:
         """保存だけをして戻る。"""
         if about and self.first(peer, about) is None:
-            raise ValueError(f"about は、{peer} との依頼の番号で指定してください")
+            raise ValueError(f"about_request_id には {peer} とやり取りした依頼の番号を指定してください")
         record = Sent(uuid4().hex, peer, sender, text, now(), about=about)
         if len(encode(self._request(record))) > _ROOM:
             raise TooLarge("別のホストへの本文は、約 1 MiB までです")

@@ -40,10 +40,12 @@ localhost のポートは [`config/system.toml`](../../examples/system.toml) の
 | `api/peers/<名前>/v1/…` | 別のホストのランタイム |
 
 - [映像と音声の配信](../../docs/api.md#映像と音声の配信)では `GET streaming`、`POST streaming/connect`、`POST streaming/destroy` を中継する。
-- **ランタイムへの中継は `ROUTES` にある操作に限る。** ランタイムに経路を足しても、ここに書くまで `404`。項目の過不足や形式の誤りは `400`。クエリの `host` は断る。
+- **ランタイムへの中継は `ROUTES` にある操作に限る。** `pc/…` は [管理の経路](../pc/operations.py)の `READS` と `WRITES` から生成し、それ以外は個別に登録する。未登録の経路は `404`。項目の過不足や形式の誤りは `400`。クエリの `host` は断る。
 - 書き込みには、操作先の `GET overview` か `GET status` で得た `instance` を `X-Sagisawa-Instance` に付ける。本文は 256 KiB までの JSON。
 - 別のホストに送る前の切断は、書き込みなら `424`（未送信）、読み取りなら `503`。送った後の切断と、応答がないときは `504`。同時に待つのは 12 件までで、超えたらすぐ `424` か `503` を返す。
 - 1 KiB 以上の `GET` の応答は、ブラウザが受け取れるなら gzip にする。添付の中身は圧縮しない。
+
+[「PC操作」](../../docs/system-chat.md#pc操作を開く)は `api/v1/pc/…`、直接つながるホストには `api/peers/<名前>/v1/pc/…` を使う。本人の操作として中継し、会話向けの `/chrome/…` や `/computer-use/…` とは経路を分ける。確認への回答は操作先の `pc/asks/{id}/answer` に送る。依頼元の許可待ちを取り消しても、会話への通知が止まるだけで、操作先への回答にはならない。
 
 ### 成果物のフォルダ
 

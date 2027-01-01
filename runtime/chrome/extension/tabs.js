@@ -3,7 +3,7 @@
 // 持ち主ごとに、グループ（group）と、その会話が開いたタブ（tabs）の Chrome での番号と、画面に出す名前（who）を storage.session に残す。Chrome を終えるか、
 // 拡張を読み込み直すと消えるので、番号が別のタブを指すようになった後に、前の所有が戻ることはない。
 // 会話には、tabs の何番目かを番号として渡す。Chrome での番号は、メモリの節約で破棄されると変わるため。tabs からは何も除かない。
-// ほかに渡したタブの所は null にする（handover.js）。
+// ほかに渡ったタブの所は null にする。担当は、タブが今入っているグループで決まり、記録を後から合わせる（handover.js）。
 // 会話が使えるのは、自分で開いたか、自分の click で開いたか、渡されて、今も自分のグループの中にあるタブだけ。操作のたびに find で確かめる。
 
 import "./address.js";
@@ -11,15 +11,15 @@ import { lookUp } from "./consent.js";
 import { dialogOn, leaving, untilDialog } from "./dialogs.js";
 import { inTurn, Refused } from "./turns.js";
 
+// グループか記録を変える仕事の順番。両方がそろうまでを 1 つにして、途中を handover.js に見せない。すぐに終わることだけを行い、中で会話の操作を待たない。
+export const arrange = (work) => inTurn("groups", work);
+
 chrome.tabs.onReplaced.addListener(async (added, removed) => {
-  for (const [name, { tabs }] of Object.entries(await chrome.storage.session.get())) {
-    if (!tabs?.includes(removed)) continue;
-    const owner = name.slice(PREFIX.length);
-    await inTurn(owner, async () => {
-      const saved = await load(owner);
-      await save(owner, { ...saved, tabs: saved.tabs.map((id) => (id === removed ? added : id)) });
-    });
-  }
+  await arrange(async () => {
+    for (const { owner, ...saved } of await owners()) {
+      if (saved.tabs.includes(removed)) await save(owner, { ...saved, tabs: saved.tabs.map((id) => (id === removed ? added : id)) });
+    }
+  });
 });
 
 export const tabs = {
@@ -41,13 +41,14 @@ export const tabs = {
     const target = URL.parse(url);
     if (!["http:", "https:"].includes(target?.protocol)) throw new Refused("url");
     if (url.includes("***")) throw new Refused("masked");
-    const { group: old } = await find(owner);
-    const { id, windowId } = await create(target.href, old?.windowId);
-    const group = await gather([id], windowId, old);
-    const tabs = [...(await load(owner)).tabs, id];
-    await save(owner, { group, tabs, who });
-    await chrome.tabGroups.update(group, { title });
-    return describe({ ...(await chrome.tabs.get(id)), number: tabs.length });
+    const { id, windowId } = await create(target.href, (await find(owner)).group?.windowId);
+    return arrange(async () => {
+      const group = await gather([id], windowId, (await find(owner)).group);
+      const tabs = [...(await load(owner)).tabs, id];
+      await save(owner, { group, tabs, who });
+      await chrome.tabGroups.update(group, { title });
+      return describe({ ...(await chrome.tabs.get(id)), number: tabs.length });
+    });
   },
 
   async close(owner, { tab }) {
@@ -80,17 +81,25 @@ async function find(owner) {
   return { group, tabs };
 }
 
-// 普通のウインドウの全部のタブ。シークレットは除く。番号は、この会話が使えるタブにだけ付ける。holder は担当の会話で、持ち主はランタイムが読める形に直す。
-async function everyTab(owner) {
-  const [windows, all, groups, held, mine] = await Promise.all([chrome.windows.getAll({ windowTypes: ["normal"] }), chrome.tabs.query({ windowType: "normal" }), chrome.tabGroups.query({}), grouped(), find(owner)]);
+// 普通のウインドウの全部のタブと、担当の会話（holder）。シークレットは除く。
+export async function survey() {
+  const [all, held] = await Promise.all([chrome.tabs.query({ windowType: "normal" }), grouped()]);
   return all.filter(({ incognito }) => !incognito).map((tab) => {
-    const group = groups.find(({ id }) => id === tab.groupId);
     const holder = held.find(({ ids }) => ids.includes(tab.id));
+    return { ...tab, holder: holder ? { owner: holder.owner, who: holder.who } : null };
+  });
+}
+
+// 会話に返す全タブ一覧。番号は、この会話が使えるタブにだけ付ける。holder の持ち主は、ランタイムが読める形に直す。
+async function everyTab(owner) {
+  const [windows, all, groups, mine] = await Promise.all([chrome.windows.getAll({ windowTypes: ["normal"] }), survey(), chrome.tabGroups.query({}), find(owner)]);
+  return all.map((tab) => {
+    const group = groups.find(({ id }) => id === tab.groupId);
     return {
       ...describe({ ...tab, number: mine.tabs.find(({ id }) => id === tab.id)?.number ?? null }),
       window: tab.windowId, index: tab.index, focused: windows.some(({ id, focused }) => id === tab.windowId && focused), pinned: tab.pinned, audible: tab.audible ?? false, muted: tab.mutedInfo?.muted ?? false,
       group: group ? { title: maskText(group.title ?? ""), color: group.color, collapsed: group.collapsed } : null,
-      holder: holder ? { owner: holder.owner, who: holder.who } : null,
+      holder: tab.holder,
     };
   });
 }
@@ -108,7 +117,7 @@ const gather = (ids, windowId, group) => chrome.tabs.group({ tabIds: ids, ...(gr
 export const whoIs = async (owner) => (await load(owner)).who;
 
 // click が開いたタブ（ids）を、この会話のグループに加える。前に出たら、本人が見ていたタブ（seen）に戻す。
-export const adopt = (owner, ids, seen) => inTurn(owner, async () => {
+export const adopt = (owner, ids, seen) => arrange(async () => {
   const saved = await load(owner);
   let { group } = await find(owner); // 押したタブが閉じて、グループがなくなっていることがある。
   const found = [];
@@ -118,63 +127,68 @@ export const adopt = (owner, ids, seen) => inTurn(owner, async () => {
     saved.group = await gather([id], tab.windowId, group);
     group = { id: saved.group };
     if (tab.active && seen) await chrome.tabs.update(seen, { active: true }).catch(() => {});
-    saved.tabs.push(id);
-    found.push(describe({ ...tab, active: false, number: saved.tabs.length }));
+    if (!saved.tabs.includes(id)) saved.tabs.push(id); // Chrome が先に同じグループに入れ、handover.js が加えていることがある。
+    found.push(describe({ ...tab, active: false, number: saved.tabs.indexOf(id) + 1 }));
   }
   await save(owner, saved);
   return found;
 });
 
-// --- 引き渡し（handover.js） ---
+// --- 担当（handover.js） ---
 
 // 会話ごと、タブごとの操作の順番（inTurn の key）
 export const turnOf = (owner, number) => `${owner} ${number}`;
 
-const owners = async () => Object.entries(await chrome.storage.session.get()).filter(([name]) => name.startsWith(PREFIX)).map(([name, { tabs }]) => ({ owner: name.slice(PREFIX.length), tabs }));
+// すべての会話の記録
+export const owners = async () => Object.entries(await chrome.storage.session.get()).filter(([name]) => name.startsWith(PREFIX)).map(([name, saved]) => ({ owner: name.slice(PREFIX.length), ...saved }));
 
-// ids のどれかを持つ会話と、その番号。グループの外に出されたタブも、戻せば使えるので含める。
-export const holders = async (ids) =>
-  (await owners()).map(({ owner, tabs }) => ({ owner, numbers: ids.map((id) => tabs.indexOf(id) + 1).filter(Boolean) })).filter(({ numbers }) => numbers.length);
+// ids のうち今あるタブの、今入っているグループの会話（now。管理しているグループの外なら null）と、記録のうえで持っている会話（held）とその番号
+export async function places(ids) {
+  const all = await owners();
+  return (await chrome.tabs.query({})).filter(({ id }) => ids.includes(id)).map(({ id, groupId }) => ({
+    id, now: all.find(({ group }) => group === groupId)?.owner ?? null,
+    held: all.filter(({ tabs }) => tabs.includes(id)).map(({ owner, tabs }) => ({ owner, number: tabs.indexOf(id) + 1 })),
+  }));
+}
 
-// 今グループのある会話の、持ち主と名前（who）とグループの題（title）と、使えるタブの Chrome での番号
-export async function grouped() {
-  const all = await Promise.all((await owners()).map(async ({ owner }) => ({ owner, who: await whoIs(owner), ...(await find(owner)) })));
-  return all.filter(({ group }) => group).map(({ owner, who, group, tabs }) => ({ owner, who, title: group.title, ids: tabs.map(({ id }) => id) }));
+// 今のグループと記録が違うもの
+export const strays = async (ids) => (await places(ids)).filter(({ now, held }) => held.length !== (now ? 1 : 0) || (now && held[0].owner !== now));
+
+// 今グループのある会話の、持ち主と名前（who）と、使えるタブの Chrome での番号
+async function grouped() {
+  const all = await Promise.all((await owners()).map(async ({ owner, who }) => ({ owner, who, ...(await find(owner)) })));
+  return all.filter(({ group }) => group).map(({ owner, who, tabs }) => ({ owner, who, ids: tabs.map(({ id }) => id) }));
 }
 
 // ids を to（{ owner, who, title }）のグループに入れる。to が null なら、グループの外に出す。できなければ、どれも動かさない。
-export async function regroup(ids, to) {
+export const regroup = (ids, to) => arrange(async () => {
   const moved = (work) => work.catch(() => { throw new Refused("unmoved"); });
   if (!to) return moved(chrome.tabs.ungroup(ids));
-  return inTurn(to.owner, async () => {
-    const { group: old } = await find(to.owner);
-    const { windowId } = await moved(chrome.tabs.get(ids[0]));
-    const group = await moved(gather(ids, windowId, old));
-    await save(to.owner, { ...(await load(to.owner)), group, who: to.who });
-    await chrome.tabGroups.update(group, { title: to.title });
-  });
+  const { group: old } = await find(to.owner);
+  const { windowId } = await moved(chrome.tabs.get(ids[0]));
+  const group = await moved(gather(ids, windowId, old));
+  await save(to.owner, { ...(await load(to.owner)), group, who: to.who });
+  await chrome.tabGroups.update(group, { title: to.title });
+});
+
+// 記録を、今のグループに合わせる。arrange の中で呼ぶ。
+export async function record(found) {
+  const changed = {};
+  const edit = async (owner) => (changed[PREFIX + owner] ??= await load(owner));
+  for (const { id, now, held } of found) {
+    for (const { owner } of held) {
+      if (owner === now) continue;
+      const saved = await edit(owner);
+      saved.tabs = saved.tabs.map((each) => (each === id ? null : each));
+      changed[LEFT + id] = Date.now();
+    }
+    if (now && !held.some(({ owner }) => owner === now)) (await edit(now)).tabs.push(id);
+  }
+  await chrome.storage.session.set(changed);
 }
 
-// ids を今の会話から除き、to に加える。戻り値は、to での番号（ids の順）。
-export async function reassign(ids, to) {
-  const from = (await holders(ids)).map(({ owner }) => owner);
-  return inTurn([...new Set([...from, ...(to ? [to.owner] : [])])], async () => {
-    const changed = {};
-    for (const owner of from) {
-      const saved = await load(owner);
-      changed[PREFIX + owner] = { ...saved, tabs: saved.tabs.map((id) => (ids.includes(id) ? null : id)) };
-      for (const id of ids) if (saved.tabs.includes(id)) changed[LEFT + id] = Date.now();
-    }
-    let numbers = [];
-    if (to) {
-      const saved = changed[PREFIX + to.owner] ?? (await load(to.owner));
-      changed[PREFIX + to.owner] = { ...saved, tabs: [...saved.tabs, ...ids] };
-      numbers = ids.map((_, at) => saved.tabs.length + at + 1);
-    }
-    await chrome.storage.session.set(changed);
-    return numbers;
-  });
-}
+// 会話に渡す、このタブの番号。持っていなければ null
+export const numberIn = async (owner, id) => (await load(owner)).tabs.indexOf(id) + 1 || null;
 
 // 会話が最後にこのタブを手放した時刻。なければ 0
 const LEFT = "left:";

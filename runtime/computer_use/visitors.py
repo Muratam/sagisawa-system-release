@@ -34,13 +34,13 @@ class Visitors:
         for host in {owner.host for owner in owners}:
             numbers = ",".join(sorted({owner.conversation for owner in owners if owner.host == host}))
             with suppress(Failed):
-                started[host] = self._read(host, f"/api/v1/conversations?id={numbers}", due)
+                started[host] = self._read(host, f"/api/v1/conversations?ids={numbers}", due)
         for host, wait in started.items():
             with suppress(Failed):
                 code, data = wait()
                 if code == 200:
                     self._settle([owner for owner in owners if owner.host == host],
-                                 {(each["id"], each["link"]) for each in json.loads(data) if each["running"]})
+                                 {(each["id"], each["link"]) for each in json.loads(data)["items"] if each["running"]})
         with self._lock:
             return [owner for owner, at in self._seen.items() if monotonic() - at < _AWAY], list(self._seen)
 

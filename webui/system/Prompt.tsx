@@ -314,7 +314,7 @@ export function Added({ id, message, read, ...keep }: { id: string; message: num
   const load = useCallback(() => read(id, message), [id, message, read]);
   return (
     <Lazy it={ADDED} read={load} {...keep}>
-      {(x) => x.texts.map((text, i) => <pre key={i} className={s.output}>{text}</pre>)}
+      {(x) => x.map((text, i) => <pre key={i} className={s.output}>{text}</pre>)}
     </Lazy>
   );
 }

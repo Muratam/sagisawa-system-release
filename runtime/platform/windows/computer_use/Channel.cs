@@ -5,8 +5,8 @@ using ComputerUse.Media;
 
 namespace ComputerUse;
 
-/// <summary>本人がトレイで選んだ状態。電文では小文字で書く。</summary>
-enum Choice { Off, Connected, Stopped }
+/// <summary>本人が選んだ状態。Off は停止。電文では小文字で書く。</summary>
+enum Choice { Off, Connected }
 
 /// <summary>ランタイムとの接続。電文の形は runtime/computer_use/connection.py にある。</summary>
 sealed class Channel : IDisposable
@@ -17,7 +17,7 @@ sealed class Channel : IDisposable
 
     readonly NetworkStream stream;
     readonly StreamReader reader;
-    readonly BlockingCollection<byte[]> outgoing = [];  // 書くのは専用のスレッド。ランタイムが固まって読まなくても、緊急停止と許可の画面を待たせない。
+    readonly BlockingCollection<byte[]> outgoing = [];  // 書くのは専用のスレッド。ランタイムが固まって読まなくても、停止を待たせない。
     readonly int limit;
     readonly Dictionary<string, string> unreadable = [];  // 管理するホスト → 最後の want を読めなかった理由。読むスレッドだけが使う。
     volatile Choice choice;
@@ -25,8 +25,6 @@ sealed class Channel : IDisposable
     public string Address { get; }
     public string Name { get; }
     public Choice Choice => choice;
-    /// <summary>操作を受け付ける別のホストの名前</summary>
-    public string[] Peers { get; }
     /// <summary>前に Keep で預けたもの。なければ null。</summary>
     public Decisions? Permits { get; }
 
@@ -41,15 +39,14 @@ sealed class Channel : IDisposable
         Name = first.GetProperty("name").GetString()!;
         choice = Enum.Parse<Choice>(first.GetProperty("choice").GetString()!, ignoreCase: true);
         limit = first.GetProperty("limit").GetInt32();
-        Peers = first.GetProperty("peers").Deserialize<string[]>()!;
         Permits = first.GetProperty("permits").Deserialize<Decisions>(Names);
     }
 
     /// <summary>
-    /// 要求を受け付け始める。operations は、本人が接続している間だけ呼ぶ。standing は、いつでも呼ぶ。accept には、配信の want を、届いた順に、管理するホストの名前と渡す。
+    /// 要求を受け付け始める。operations は、本人が接続している間だけ呼ぶ。standing は、いつでも呼ぶ。manage は本人の画面からの管理（Manage.cs）で、電文の manage だけが呼び、いつでも動く。accept には、配信の want を、届いた順に、管理するホストの名前と渡す。
     /// alive は、画面が動いていることを確かめ、動いている会話と、終わったと分かっていない会話の一覧を受け取る。固まっていれば戻らない。ended は切れたときに 1 度呼ぶ。
     /// </summary>
-    public void Start(Dictionary<string, Func<JsonElement, object?>> operations, Dictionary<string, Func<JsonElement, object?>> standing, Action<string, Want> accept, Action<HashSet<string>, HashSet<string>> alive, Action ended)
+    public void Start(Dictionary<string, Func<JsonElement, object?>> operations, Dictionary<string, Func<JsonElement, object?>> standing, Func<string, JsonElement, object> manage, Action<string, Want> accept, Action<HashSet<string>, HashSet<string>> alive, Action ended)
     {
         new Thread(Write) { IsBackground = true }.Start();
         new Thread(() =>
@@ -61,6 +58,8 @@ sealed class Channel : IDisposable
                     var request = JsonDocument.Parse(line).RootElement;
                     if (request.TryGetProperty("stream", out var stream))
                         Take(stream, accept);
+                    else if (request.TryGetProperty("manage", out var name))
+                        new Thread(() => Answer(request, given => manage(name.GetString()!, given))) { IsBackground = true }.Start();  // 会話の操作が詰まっていても、停止を待たせない。
                     else
                         Task.Run(() => Answer(request, operations, standing, alive));
                 }
@@ -98,6 +97,9 @@ sealed class Channel : IDisposable
         Send(JsonSerializer.SerializeToUtf8Bytes(new { choice = chosen.ToString().ToLowerInvariant() }));
     }
 
+    /// <summary>本人の画面に見せる、今の姿の全部。</summary>
+    public void State(object state) => Send(JsonSerializer.SerializeToUtf8Bytes(new { state }, Names));
+
     /// <summary>許可の設定を預け、次の起動で受け取る。asks は、番号のある依頼の全部。</summary>
     public void Keep(Decisions permits, List<Asked> asks) => Send(JsonSerializer.SerializeToUtf8Bytes(new { permits, asks }, Names));
 
@@ -106,12 +108,10 @@ sealed class Channel : IDisposable
 
     void Answer(JsonElement request, Dictionary<string, Func<JsonElement, object?>> operations, Dictionary<string, Func<JsonElement, object?>> standing, Action<HashSet<string>, HashSet<string>> alive)
     {
-        var id = request.GetProperty("id").GetInt32();
         var name = request.GetProperty("operation").GetString()!;
-        var arguments = request.GetProperty("arguments");
-        HashSet<string> Owners(string name) => [.. arguments.GetProperty(name).EnumerateArray().Select(each => each.GetString()!)];
-        var answer = Reply.Of(id, () =>
+        Answer(request, arguments =>
         {
+            HashSet<string> Owners(string name) => [.. arguments.GetProperty(name).EnumerateArray().Select(each => each.GetString()!)];
             if (name == Ping)
                 alive(Owners("present"), Owners("known"));
             else if (standing.TryGetValue(name, out var always))
@@ -121,7 +121,13 @@ sealed class Channel : IDisposable
             else
                 return operations.TryGetValue(name, out var run) ? run(arguments) : throw new Refused("unknown");
             return null;
-        }, Names);
+        });
+    }
+
+    void Answer(JsonElement request, Func<JsonElement, object?> run)
+    {
+        var id = request.GetProperty("id").GetInt32();
+        var answer = Reply.Of(id, () => run(request.GetProperty("arguments")), Names);
         Send(answer.Length <= limit ? answer : Reply.Refuse(id, new("large", outcome: Outcome.Unknown), Names));
     }
 

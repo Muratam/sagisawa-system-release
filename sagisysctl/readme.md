@@ -31,7 +31,7 @@
 
 どちらも閲覧範囲は検査しない。**`[files_policy]` の `exclude` に指定した場所が 1 件でも存在しないと、`install` が成功しても、そのホストのファイル閲覧はすべて止まる。**
 
-設置や設定変更の後は、そのホストの会話から [`runtime_api /files/roots`](../docs/files.md#設定の確認) を実行する。まず全体の `failure`、次に `roots` 内の各登録の `failure` がすべて `null` であることを確かめる。
+設置や設定変更の後は、そのホストの会話から [`runtime_api /files/roots`](../docs/files.md#設定の確認) を実行する。まず全体の `failure`、次に `items` 内の各登録の `failure` がすべて `null` であることを確かめる。
 
 ### 登録や起動に失敗したとき
 

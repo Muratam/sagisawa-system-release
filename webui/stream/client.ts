@@ -60,7 +60,7 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 /** 1 回つなぐ。起動識別子は毎回読むので、管理ホストが再起動していても続けられる */
 async function dial({ name, host }: StreamOptions, signal: AbortSignal): Promise<RTCPeerConnection> {
   const { instance } = await getStatus(host && host !== (await getPeers(signal)).name ? host : "");
-  const { ice } = await connectStream(instance, name, null, signal);
+  const { ice_servers: ice } = await connectStream(instance, name, null, signal);
   signal.throwIfAborted();
   const pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: "max-bundle" });
   try {

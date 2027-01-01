@@ -49,7 +49,7 @@ async function enter(owner, given, turn, needs) {
   return { tab, from, seat };
 }
 
-const FILES = ["address.js", "elements.js", "page.js", "receive.js", "embed.js", "measure.js", "notice.js"];
+const FILES = ["address.js", "elements.js", "stage.js", "pointer.js", "glow.js", "page.js", "receive.js", "embed.js", "motion.js", "sights.js", "guide.js", "measure.js", "notice.js"];
 async function inject(options, turn) {
   const { result, dialog } = await untilDialog(options.target.tabId, within(chrome.scripting.executeScript(options), Math.min(turn.due, Date.now() + 15000), "stuck"));
   if (dialog) throw new Refused("dialog", { dialog });
@@ -131,6 +131,15 @@ async function read(owner, operation, given, turn) {
   }
 }
 
+// 撮る間だけ隠したものを戻す。撮影が時間切れでも戻せるように、期限を別に取る。
+function unveilPage(owner, { tab }, turn) {
+  const due = Date.now() + 1000;
+  const check = async () => {
+    if (Date.now() > due) throw new Refused("late");
+  };
+  return read(owner, "veil", { tab, on: false }, { ...turn, due, check }).catch(() => {});
+}
+
 // 開発者向けの読み取り。ページには何も入れないので、読み込みの途中や、エラーのページでも読める。途中でページが移ったら、新しいページで読む。
 const inspect = (work) => async (owner, given, turn) => {
   for (;;) {
@@ -191,7 +200,7 @@ const move = (go) => async (owner, given, turn) => {
   const tab = await own(owner, given.tab);
   refuseStopped(tab.id);
   return leaving(tab, async () => {
-    await turn.check(); // 調べる間に、切断・緊急停止されたかもしれない。
+    await turn.check(); // 調べる間に、停止されたかもしれない。
     await untilDialog(tab.id, within(go(tab.id, given), until(given, turn, LOAD), "pending"));
     return settle(owner, given, turn).catch(() => { throw new Refused("pending"); }); // もう移り始めている。途中でほかに渡されたときなど。
   });
@@ -384,7 +393,7 @@ export const pages = {
     if (!given.reset && !width && ["height", "scale", "mobile"].some((name) => name in given)) throw new Refused("size");
     if (given.reset || width) {
       await debug.attached(tabId, async () => {
-        await turn.check(); // 読み込みとつなぐのを待つ間に、切断・緊急停止されたかもしれない。
+        await turn.check(); // 読み込みとつなぐのを待つ間に、停止されたかもしれない。
         if (!given.reset) await resize(tabId, owner, given, url, turn.due);
         await sleep(SETTLE);
       });
@@ -555,13 +564,14 @@ export const pages = {
     const { tabId, above } = await reach(owner, given, turn, "read");
     if (above.length) throw new Refused("unframed");
     return debug.attached(tabId, async (send) => {
-      const frame = await read(owner, "frame", given, turn);
-      const from = given.offset ?? 0;
-      const [width, height] = [Math.min(frame.width, MAX_SIDE), Math.min(frame.height - from, MAX_SIDE)].map(Math.round);
-      if (height <= 0) throw new Refused("range", { total: Math.round(frame.height) });
-      await sleep(200); // 裏のタブが描き終わるまで
-      const unveil = await veilFrames(tabId, owner, turn);
+      let unveil = () => {};
       try {
+        const frame = await read(owner, "frame", { ...given, shoot: true }, turn);
+        const from = given.offset ?? 0;
+        const [width, height] = [Math.min(frame.width, MAX_SIDE), Math.min(frame.height - from, MAX_SIDE)].map(Math.round);
+        if (height <= 0) throw new Refused("range", { total: Math.round(frame.height) });
+        await sleep(200); // 裏のタブが描き終わるまで
+        unveil = await veilFrames(tabId, owner, turn);
         await read(owner, "veil", { tab: given.tab, on: true }, turn);
         for (const [format, scale] of [["png", 1], ["jpeg", 1], ["jpeg", 0.5]]) {
           const clip = { x: frame.x, y: frame.y + from, width, height, scale: scale / frame.ratio };
@@ -574,7 +584,7 @@ export const pages = {
         throw new Refused("heavy");
       } finally {
         await unveil();
-        await read(owner, "veil", { tab: given.tab, on: false }, turn).catch(() => {});
+        await unveilPage(owner, given, turn);
       }
     });
   },
@@ -590,7 +600,7 @@ export const pages = {
         return { image: data, format: "pdf" };
       } finally {
         await unveil();
-        await read(owner, "veil", { tab: given.tab, on: false }, turn).catch(() => {});
+        await unveilPage(owner, given, turn);
       }
     });
   },

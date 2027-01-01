@@ -3,7 +3,7 @@
   "name": "__MSG_name__",
   "description": "__MSG_description__",
   "default_locale": "ja",
-  "version": "0.9.0",
+  "version": "0.13.0",
   "minimum_chrome_version": "126",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnp0/fpsMF8m9w6CIQWgSKsWyBnpJsbNSve/CTJds/S1nQzvPZm2uRiFkZ+R54v+UPfQqkmSiKR9A1ov1TR0Z+DJJgnlg/k0alFPYrIouo0oCpJY3lVnaJZHiTA6cG0/7SAmahNVC2Yjt6zBTZPzMyfkJqukcpdYvDNFTbkrhdqILVxQHbJV/979p1i/PErK15iLTvZv/v59or/Df4KCSXYT/iXnkqwRYn2CFx4HcFUXqBbji06k2cWr9/1echjKtP2o2OsqU5tdA3W8T08grZnXWTdYgPS8mxVfjoGhcrsDjmMbD/I81GIw9WVWwuQFC/i0U+er2YfeuAbkwltbElQIDAQAB",
   "permissions": ["alarms", "debugger", "downloads", "nativeMessaging", "offscreen", "scripting", "storage", "tabCapture", "tabGroups", "tabs", "webNavigation"],

@@ -58,7 +58,7 @@ function Opened({ src, number, active, origin }: { src: JobSource; number: numbe
   const state = stateOf(number, jobs, details);
   return (
     <>
-      {origin && job ? <p className={s.note}>起動元 {job.conversation ? <CallLink id={job.conversation} calls={calls} onPick={onPick} /> : "ランタイムか不明"}</p> : null}
+      {origin && job ? <p className={s.note}>起動元 {job.conversation_id ? <CallLink id={job.conversation_id} calls={calls} onPick={onPick} /> : "ランタイム、または記録なし"}</p> : null}
       <h4>入力</h4>
       {job ? (
         job.command === null ? <p className={s.note}>入力の記録が無い</p> : <pre className={`${s.output} ${s.input}`}>{job.command}</pre>

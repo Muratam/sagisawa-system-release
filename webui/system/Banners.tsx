@@ -88,9 +88,9 @@ export function Notices({ sys, onPick }: { sys: System; onPick: (id: string) => 
       ) : null}
       {stray.map((c) => (
         <div key={c.id} className={s.banner} role="status">
-          <p>前の統括 {c.number} に送った文が届いたか不明。</p>
+          <p>前の統括 {c.id} に送った文が届いたか不明。</p>
           <button type="button" onClick={() => onPick(c.id)}>
-            {c.number} を開いて確認
+            {c.id} を開いて確認
           </button>
         </div>
       ))}

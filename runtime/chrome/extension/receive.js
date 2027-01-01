@@ -70,6 +70,7 @@ Object.assign(operations, {
     }
     const files = given.files.map(({ name, type, hash }) => new File(held.get(hash)?.parts ?? [], name, { type }));
     held.clear();
+    show("attach", entry.el);
     if (how === "drop") {
       drag(el, "dragenter", files);
       drag(el, "dragover", files);

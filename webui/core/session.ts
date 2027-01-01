@@ -1,7 +1,7 @@
 /**
  * 1 つのホストの会話の取得と操作（画面を持たない）。
  * ホストの数だけ使い、状態・識別子・書きかけ・添付・進行中の要求を、ホストの間で混ぜない。番号（C1 など）はホストごとに別なので、いつもこの単位の中で使う
- * - 取得: ランタイムの今の状態（/overview）は、同じホストのほかの画面と分け合う（feed.ts）。会話を開いているホスト（open）は短い間隔で読み、開いているものの中身は、その会話の revision が増えたときだけ読み直す
+ * - 取得: ランタイムの今の状態（/overview）は、同じホストのほかの画面と分け合う（feed.ts）。会話を開いているホスト（open）は短い間隔で読み、開いているものの中身は、その会話の changed_event_id が増えたときだけ読み直す
  * - 全体に入らない会話は、要るものだけを番号で読む（feed の fill）: リンク・書きかけの宛先・開いた会話に名前の出る相手・コマンドの起動元。全部を読むのは、履歴を開いている間だけ（wantPast）。どちらも、全体が届いたら読み直す
  * - 途中で失敗しても、読めた所までは残し、次はその続きから読む
  * - 一覧だけ: ほかのホストは、右の欄が見えている間（list）、欄に出す分だけを少し長い間隔で読む。開いているものの中身・経過・ファイルは読まず、何も開かない
@@ -51,12 +51,21 @@ const SOON_MS = 5000;
 /** 開いたときに経過も読む、追加指示か遅れた返答のある発言の数（新しい順）。前のものは、押して開いたときに読む */
 const MARKED = 10;
 
-/** 番号の無い画面（URL には出さない）: 新しい会話・確認が要るもの（TURNS）・システムの異常・未処理（NOTICES） */
+/** 番号の無い画面（URL には出さない）: 新しい会話・確認が要るもの（TURNS）・システムの異常・未処理（NOTICES）・PC 操作の設定（pcSettingsId） */
 export { FIRST, NEW };
 export const TURNS = "turns";
 export const NOTICES = "notices";
-/** 全部のホストの分をまとめて出す画面か */
-export const isBoard = (id: string | null): boolean => id === TURNS || id === NOTICES;
+/** PC 操作の対象: Chrome と Computer Use（裏の画面を含む） */
+export type PcFeature = "chrome" | "apps";
+/** PC 操作の設定の画面。操作先のホスト（このホストなら ""）と対象、Chrome ならプロファイル（番号が分からなければ ""）を含む */
+export const pcSettingsId = (machine: string, feature: PcFeature, profile = "") => `pc:${machine}/${feature}/${profile}`;
+/** PC 操作の設定の画面なら、その操作先と対象 */
+export function pcSettingsOf(id: string | null): { machine: string; feature: PcFeature; profile: string } | null {
+  const [, machine, feature, profile] = /^pc:([^/]*)\/(chrome|apps)\/(.*)$/.exec(id ?? "") ?? [];
+  return machine === undefined ? null : { machine, feature: feature as PcFeature, profile };
+}
+/** 会話を開いていないホストの分も出す画面か */
+export const isBoard = (id: string | null): boolean => id === TURNS || id === NOTICES || !!pcSettingsOf(id);
 /** チャットのアーカイブと解除の、操作の対象としての名前（会話の再開と分ける） */
 export const archiveId = (id: string) => `archive:${id}`;
 /** 許可の確認の取り消しの、操作の対象としての名前 */
@@ -72,7 +81,6 @@ export type Level = "watch" | "list" | "open";
 export type NewDraft = { text: string; files: readonly File[]; provider: Provider };
 /** 一覧の詳細を一度に読む数 */
 const BATCH = 6;
-const PAGES: readonly (string | null)[] = [NEW, TURNS, NOTICES];
 
 const SAVED = "sagisawa-system-drafts";
 
@@ -94,7 +102,7 @@ export type SystemState = {
   cut: boolean;
   /** 見る役で断られた（403）。本人として全部読み直せるまで、どの内容も書きかけも出さない */
   hidden: boolean;
-  /** 開いているもの（会話の id・PAGES） */
+  /** 開いているもの（会話の id か、番号の無い画面） */
   picked: string | null;
   /** 最後に表として開いた統括。ほかのものを開いている間も残し、次に表を開くときの書きかけの移し元にする */
   lead: string | null;
@@ -195,7 +203,7 @@ function renew(s: SystemState, calls: readonly Call[], fallback: string | null |
     ...(call ? { messages: s.messages, progress: s.progress, files: s.files, spot: s.spot } : {}),
     missing: only(s.missing),
     // 開いている行の中身を消さない。実行中だったものは、この後で読み直す（staleJobs）
-    details: Object.fromEntries(Object.entries(s.details).filter(([, x]) => (x.conversation ? kept(x.conversation) : stored))),
+    details: Object.fromEntries(Object.entries(s.details).filter(([, x]) => (x.conversation_id ? kept(x.conversation_id) : stored))),
   };
 }
 /** 短い知らせの種類。文を出さないパートナー（createPartner）は、これで見分ける。refused と steer-refused は断られた発言と追加指示、renewed はつなぎ直したので届けなかったもの */
@@ -224,7 +232,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
   const visited = new Set<string>();
   // 起動できて、一覧に出たら開く会話。from は起動した画面で、そこから移っていたら開かない
   let opening: { from: string | null; id: string } | null = null;
-  // 開いているものの URL での場所（表の統括と PAGES は null）と、URL から来て、まだ開いていない場所
+  // 開いているものの URL での場所（表の統括と、番号の無い画面は null）と、URL から来て、まだ開いていない場所
   let placed: Place | null = null;
   let wanted: Place | null = null;
   let restored = false;
@@ -301,7 +309,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
 
   /** 開いたものを URL に知らせる */
   const moved = (id: string | null, replace = false) => {
-    const at = id && !PAGES.includes(id) && id !== now.status?.supervisor.front ? placeOf(id, now.calls) : null;
+    const at = id && id !== now.status?.supervisor.front_id ? placeOf(id, now.calls) : null;
     if (samePlace(placed, at)) return;
     placed = at;
     onAt(at, replace);
@@ -440,14 +448,14 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
     const renewed = instance !== null ? instance !== inst : !!saved && saved.instance !== inst;
     const s = now;
     const texts = [s, ...(saved ? [saved] : [])].flatMap((x) => [x.lead, ...Object.keys({ ...x.drafts, ...x.sending, ...x.later })]);
-    const origins = [...wantedJobs.values()].flat().map((n) => s.details[n]?.conversation);
+    const origins = [...wantedJobs.values()].flat().map((n) => s.details[n]?.conversation_id);
     // 会話が新しくなったパートナー
-    const swaps = (s.status?.partners ?? []).flatMap(({ id, conversation: from }) => {
-      const to = status.partners?.find((p) => p.id === id)?.conversation;
+    const swaps = (s.status?.partners ?? []).flatMap(({ id, conversation_id: from }) => {
+      const to = status.partners.find((p) => p.id === id)?.conversation_id;
       return from && to && from !== to ? [{ from, to }] : [];
     });
     if (pastBy.size) await feed.all();
-    else await feed.fill([s.picked, ...visited, wanted?.id, sheet, tuning, opening?.id, ...(status.partners ?? []).map((p) => p.conversation), ...(status.requests ?? []).map((x) => x.conversation), ...texts, ...Object.keys(s.missing), ...attachedNow().map((x) => x.to), ...origins]);
+    else await feed.fill([s.picked, ...visited, wanted?.id, sheet, tuning, opening?.id, ...status.partners.map((p) => p.conversation_id), ...status.requests.map((x) => x.conversation_id), ...texts, ...Object.keys(s.missing), ...attachedNow().map((x) => x.to), ...origins]);
     const got = feed.now();
     if (!alive() || got?.epoch !== epoch) return null;
     const { calls, tasks, jobs, past } = got;
@@ -455,7 +463,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
     restored = true;
     instance = inst;
     // 宛先の無くなった文を移す会話
-    const fallback = partner ? status.partners?.find((p) => p.id === partner)?.conversation : status.supervisor.front;
+    const fallback = partner ? status.partners.find((p) => p.id === partner)?.conversation_id : status.supervisor.front_id;
     // 会話の識別子の付いた URL は再起動の後も使えるので、開くときに確かめる
     if (renewed && (again || (!saved && !wanted?.link))) wanted = null;
     update((old) => {
@@ -491,7 +499,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
   const arrange = () => {
     const { calls, status } = now;
     if (partner) {
-      const id = status?.partners?.find((p) => p.id === partner)?.conversation ?? null;
+      const id = status?.partners.find((p) => p.id === partner)?.conversation_id ?? null;
       if (id !== now.picked) show(id);
       return gather();
     }
@@ -511,7 +519,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
       if (now.picked === at.id && found) return update((s) => ({ ...s, onLead: false }));
       show(found ? at.id : null, found ? null : at.id);
     }
-    const front = nextLead(now) ?? (now.picked === null && !now.gone ? status?.supervisor.front : null);
+    const front = nextLead(now) ?? (now.picked === null && !now.gone ? status?.supervisor.front_id : null);
     if (front && calls.some((c) => c.id === front)) openFront(front);
   };
 
@@ -519,7 +527,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
   const readTalk = async (inst: string, id: string, alive: () => boolean): Promise<void> => {
     const call = now.calls.find((c) => c.id === id);
     if (!call) return;
-    const at = `${id}/${call.revision}`;
+    const at = `${id}/${call.changed_event_id}`;
     let { messages, progress, files } = now;
     let askedAt = 0;
     const steer = now.sending[id]?.steer;
@@ -556,7 +564,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
       return { ...s, messages, progress, files, sending: here ? without(s.sending, id) : s.sending };
     });
     // 発言に付いた添付は、入力欄に戻さない
-    drop((x) => !!files?.some((f) => f.id === x.id && f.messages.length));
+    drop((x) => !!files?.some((f) => f.id === x.id && f.message_ids.length));
   };
 
   /** モデルの候補と、会話の設定と使用量を読む */
@@ -588,10 +596,10 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
     const read = new Map<string, number>();
     for (const c of s.calls) {
       if (c.running ? c.role !== "supervisor" && !isPartner(c) && c.id !== sheet : c.id !== tuning) continue;
-      if (heads[c.id]?.models?.length && !c.waiting.length && headAt.get(c.id) === c.revision) continue;
+      if (heads[c.id]?.models?.length && !c.waiting_message_ids.length && headAt.get(c.id) === c.changed_event_id) continue;
       try {
         heads = { ...heads, [c.id]: await getSettings(inst, c.id) };
-        read.set(c.id, c.revision);
+        read.set(c.id, c.changed_event_id);
       } catch (e) {
         // 読めなければ前の値のままにし、次の読み込みでまた読む。ほかの表示は待たせない
         const err = asError(e);
@@ -690,12 +698,12 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
         const found = got.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
         const missed = list.filter((_, i) => got[i].status === "rejected");
         // 起動元の名前を出すため。読めなければ番号で出し、次の読み込みでまた読む
-        const origins = await feed.fill(found.map((d) => d.conversation)).catch(() => []);
+        const origins = await feed.fill(found.map((d) => d.conversation_id)).catch(() => []);
         if (!alive()) return;
         update((x) => {
-          const tries = Object.fromEntries(Object.entries(x.tries).filter(([n]) => !found.some((d) => d.number === Number(n))));
+          const tries = Object.fromEntries(Object.entries(x.tries).filter(([n]) => !found.some((d) => d.id === Number(n))));
           for (const n of missed) tries[n] = (x.tries[n] ?? 0) + 1;
-          return { ...x, tries, calls: origins.length ? mergeCalls(origins, x.calls) : x.calls, details: { ...x.details, ...Object.fromEntries(found.map((d) => [d.number, d])) } };
+          return { ...x, tries, calls: origins.length ? mergeCalls(origins, x.calls) : x.calls, details: { ...x.details, ...Object.fromEntries(found.map((d) => [d.id, d])) } };
         });
       }
     } finally {
@@ -744,7 +752,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
       const s = now;
       const open = level === "open";
       // 一覧だけのときは、ここで頼んで結果を待っているものだけを急ぐ
-      const wait = Object.values(s.changes).some(changing) || s.catalog?.some((x) => x.checking && x.provider === choosing(s)) || (open && (s.calls.some((c) => c.waiting.length) || s.status?.restarting || s.status?.supervisor.handover)) || s.status?.partners?.some((p) => p.starting);
+      const wait = Object.values(s.changes).some(changing) || s.catalog?.some((x) => x.checking && x.provider === choosing(s)) || (open && (s.calls.some((c) => c.waiting_message_ids.length) || s.status?.restarting || s.status?.supervisor.handover)) || s.status?.partners.some((p) => p.starting);
       // 見る役（403）とログイン切れは、待っていても直らない
       const away = document.hidden || s.hidden || s.error?.relogin ? HIDDEN_MS : WATCH_MS;
       // 切れた直後は短い間隔で読み、短い再起動なら知らせを出す前につながるようにする
@@ -848,7 +856,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
     // 起動を待っていた会話があっても、自分で選んだものを優先する
     opening = null;
     const s = now;
-    const front = s.status?.supervisor.front === id;
+    const front = s.status?.supervisor.front_id === id;
     // リンクから開いていた表も、選び直したら表として開く
     if (s.picked === id && (!front || s.onLead)) return;
     if (front) openFront(id);
@@ -859,7 +867,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
 
   const showFront = () => {
     const s = now;
-    const front = s.status?.supervisor.front;
+    const front = s.status?.supervisor.front_id;
     wanted = null;
     if (front && s.calls.some((c) => c.id === front)) openFront(front);
     else show(null);
@@ -1059,12 +1067,12 @@ const deliver = async (id: string, base: number, what: string, run: (at: string,
       "この会話が動いているかを確認する",
       async (at) => {
         const call = await resumeCall(at, id, choice);
-        if (instance === at) update((s) => ({ ...s, resumed: { ...s.resumed, [id]: call.messages }, changes: without(s.changes, id) }));
+        if (instance === at) update((s) => ({ ...s, resumed: { ...s.resumed, [id]: call.message_count }, changes: without(s.changes, id) }));
       },
     );
     // 過去の統括を再開して表にしたら、表として開き直す
     const s = now;
-    if (s.picked === id && !s.onLead && s.status?.supervisor.front === id) home();
+    if (s.picked === id && !s.onLead && s.status?.supervisor.front_id === id) home();
   };
 
   /** パートナーの新しい会話を始める。用意ができると、開いている画面と書きかけは新しい会話へ移る（readList）。前の会話は履歴に残る */

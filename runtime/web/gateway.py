@@ -13,8 +13,11 @@ from email.message import Message
 from http.client import HTTPConnection, HTTPException, HTTPResponse, IncompleteRead
 
 from runtime import platform
+from runtime.arguments import Fields as Rules
+from runtime.arguments import fits
 from runtime.client import INSTANCE_HEADER
 from runtime.config import HERE
+from runtime.pc import operations as pc
 
 type Body = dict[str, object]
 type Check = Callable[[object], object]
@@ -97,12 +100,12 @@ def _start_fields(body: Body) -> Fields:
 
 
 def _message_fields(body: Body) -> Fields:
-    # 添付があれば本文は空でもよい。files は省略できるが、空の配列は送れない。
-    return {"text": _string, "files": _file_ids} if "files" in body else {"text": _text}
+    # 添付があれば本文は空でもよい。file_ids は省略できるが、空の配列は送れない。
+    return {"text": _string, "file_ids": _file_ids} if "file_ids" in body else {"text": _text}
 
 
 def _watch_fields(body: Body) -> Fields:
-    """offer は、候補の接続先（ice）だけを聞くときに省く。"""
+    """offer は、候補の接続先（ice_servers）だけを聞くときに省く。"""
     return {"name": _match(STREAM), **({"offer": _text} if "offer" in body else {})}
 
 
@@ -110,26 +113,44 @@ def _refresh_fields(body: Body) -> Fields:
     return {"provider": PROVIDER, **({"refresh": _flag} if "refresh" in body else {})}
 
 
+def _asked(rules: Rules) -> str:
+    """PC 操作の管理の GET が受け付けるクエリ。"""
+    return "&".join(f"{name}=(?:{'|'.join(rule['enum']) if 'enum' in rule else rule['pattern'].strip('^$')})" for name, rule in rules.items())
+
+
+def _checked(rules: Rules) -> Fields:
+    def check(rule: Mapping[str, object]) -> Check:
+        return lambda value: fits(value, rule)
+
+    return {name: check(rule) for name, rule in rules.items()}
+
+
+def _pc(method: str) -> tuple[tuple[str, Rule], ...]:
+    """PC 操作の管理（runtime/pc/operations.py）は、どの経路も本人の画面のためのものなので、すべて通す。"""
+    return tuple(("pc/" + route.replace("{id}", pc.ID), _checked(rules)) for route, (each, _, rules) in pc.WRITES.items() if each == method)
+
+
 # 通す経路の全部。GET は許すクエリの形（"" はクエリなしだけ）、POST・PUT は本文の項目と検査（過不足は 400）。
 # タスクは一覧を読むだけで、作成・変更・割り当て・完了などの操作と変更前の依頼文は通さない。会話の終了・コマンドの停止・チャット以外の起動
 # （名無しの POST conversations/anonymous も）は、誤って操作しないように通さない。統括の交代・裏の指定・概要の再送、作業場所の一覧、ランタイムの
-# restart・stop、SSE と、会話のコマンド専用の POST attachments（サーバーのパスを受け取る）も通さない。
+# restart・stop、SSE と、会話のコマンド専用の POST self/attachments（サーバーのパスを受け取る）も通さない。
 # ランタイムに経路が増えても、ここに書くまで届かない。
 GET_ROUTES = (
     (r"status|tasks|capabilities|models|limits|host-metrics", ""),
-    (r"conversations", rf"id={CALL_ID}(?:,{CALL_ID}){{0,{MAX_CALLS - 1}}}"),
-    (rf"{CALL}/(?:messages|attachments|settings|prompt)|{JOB}|{FILE}", ""),
-    (rf"{CALL}/(?:progress|added)", r"message=[1-9][0-9]{0,18}"),
-    # ツールの入出力の記録。長い文字列は blob で分けて読む。details は経過に並ばなかった分の一覧。
-    (rf"{CALL}/detail", rf"(?:message={NUMBER}&step={NUMBER}|blob=[0-9a-f]{{64}})&offset=[0-9]{{1,18}}"),
-    (rf"{CALL}/details", rf"message={NUMBER}&after=[0-9]{{1,18}}"),
+    (r"conversations", rf"ids={CALL_ID}(?:,{CALL_ID}){{0,{MAX_CALLS - 1}}}"),
+    (rf"{CALL}/(?:messages|attachments|settings|prompt|progress)|{JOB}|{FILE}", ""),
+    (rf"{CALL}/messages/{NUMBER}/(?:progress|added)", ""),
+    # ツールの入出力の記録。長い文字列は blobs で分けて読む。steps は経過に並ばなかった分の一覧。
+    (rf"{CALL}/(?:messages/{NUMBER}/steps/{NUMBER}/data|blobs/[0-9a-f]{{64}})", r"offset=[0-9]{1,18}"),
+    (rf"{CALL}/messages/{NUMBER}/steps", r"after=[0-9]{1,18}"),
     # 今の状態の全体（クエリなし）か、その番号の後に変わった分。
     (r"events|overview", r"after=[0-9]{1,19}"),
     (rf"{JOB}/output|{FILE}/data", r"offset=[0-9]{1,19}"),
     (rf"{PARTNER}/icon|user/icon", ""),
     (r"streaming", ""),
+    *((f"pc/{route}", _asked(rules)) for route, (_, rules) in pc.READS.items()),
 )
-POST_ROUTES = (
+POST_ROUTES = tuple[tuple[str, Rule], ...]((
     (r"conversations", _start_fields),
     # 控えが無いか古いときだけ、会話を作らずに候補の取得を始める。refresh は取得し直す指定。
     # 利用枠も同じ形。会話を作らず、発言も送らない。取得の間隔はランタイムが決める。
@@ -137,24 +158,26 @@ POST_ROUTES = (
     (rf"{CALL}/messages", _message_fields),
     (rf"{CALL}/attachments", {"name": _text, "size": _count}),
     (rf"{CALL}/resume", _choice_fields),
-    # message は処理中の発言の番号。違えばランタイムが何もせず 409 を返す。
-    (rf"{CALL}/steer", {"message": _number, "text": _text}),
+    # message_id は処理中の発言の番号。違えばランタイムが何もせず 409 を返す。
+    (rf"{CALL}/steer", {"message_id": _number, "text": _text}),
     # パートナーの新しい会話を始める。前の会話は履歴に残る。
     (rf"{PARTNER}/conversation", dict[str, Check]()),
-    # 操作の許可待ちを取り消す。許可の設定は変わらない。許可と拒否は、操作先の画面だけで受け付ける。
-    (r"requests/[0-9a-f]{32}/cancel", dict[str, Check]()),
+    # 操作の許可待ちを取り消す。許可の設定は変わらない。許可と拒否は、pc/asks で操作先に頼む。
+    (r"permission-requests/[0-9a-f]{32}/cancel", dict[str, Check]()),
     # 配信を見る・止める。作る・変えるのは会話だけ。
     (r"streaming/connect", _watch_fields),
     (r"streaming/destroy", {"name": _match(STREAM)}),
-)
-PUT_ROUTES = (
+    *_pc("POST"),
+))
+PUT_ROUTES = tuple[tuple[str, Rule], ...]((
     (rf"{FILE}/data", {"offset": _count, "data": _text}),
     (rf"{CALL}/settings", CHOICE),
     # 相談の一覧での印だけ。停止も削除もしない。相談かどうかはランタイムが確かめる。
     (rf"{CALL}/archive", {"archived": _flag}),
     # 次の交代で起動する統括の AI を選ぶだけ。起動も交代も始めない。
     (r"supervisor/next", {"provider": PROVIDER}),
-)
+    *_pc("PUT"),
+))
 ROUTES = dict[str, tuple[tuple[str, Rule], ...]](GET=GET_ROUTES, POST=POST_ROUTES, PUT=PUT_ROUTES)
 
 
@@ -284,7 +307,7 @@ def peers() -> dict[str, object]:
     try:
         found = json.loads(data) if status == 200 else {}
         return {"name": found.get("name"),
-                "peers": [{name: peer.get(name) for name in ("name", "connected", "off", "disconnected_at", "failure")}
-                          for peer in found.get("peers", [])]}
+                "items": [{name: peer.get(name) for name in ("name", "connected", "off", "disconnected_at", "failure")}
+                          for peer in found.get("items", [])]}
     except (ValueError, TypeError, AttributeError):
         raise Refused(503, UNREACHABLE) from None

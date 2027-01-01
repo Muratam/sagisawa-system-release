@@ -1,19 +1,22 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Windows.Win32;
+using Windows.Win32.Foundation;
 
 namespace ComputerUse;
 
 /// <summary>
-/// 裏の画面（子セッション）を、窓口から使う側。開くのは、本人がトレイで選んだときだけ。
+/// 裏の画面（子セッション）を、窓口から使う側。開くのは、本人が管理の画面で選んだときだけ（Manage.cs）。
 /// 表示の窓（View.cs）は別のプロセスで、この操作プログラムやランタイムが終わっても残る。次の窓口は、そこにつなぎ直すので、サインインし直さずに済む。
 /// 中の操作役（Hand.cs）は窓口ごとに起動し直し、いつも窓口と同じ版で動かす。
 /// </summary>
 sealed class Back : IScreen, IDisposable
 {
-    /// <summary>Closed は開いていない、Signing は本人のサインインを待っている、Starting は操作役を起動している、Open は使える。Waiting は、操作役を起動できないまま本人が切断したので、接続するまで休んでいる。Failed は、続けて起動できず、やめた。Outdated は、前の版の表示の窓が残っていて話が通じない。Stuck は、押したままのボタンやキーを離せず、入力を止めている。後の 3 つは、本人の対処が要る。</summary>
+    /// <summary>Closed は開いていない、Signing は本人のサインインを待っている、Starting は操作役を起動している、Open は使える。Waiting は、操作役を起動できないまま本人が停止したので、接続するまで休んでいる。Failed は、続けて起動できず、やめた。Outdated は、前の版の表示の窓が残っていて話が通じない。Stuck は、押したままのボタンやキーを離せず、入力を止めている。後の 3 つは、本人の対処が要る。</summary>
     [JsonConverter(typeof(StageNames))]
     public enum Stage { Closed, Signing, Starting, Open, Waiting, Failed, Outdated, Stuck }
 
@@ -23,24 +26,32 @@ sealed class Back : IScreen, IDisposable
     const int Answer = 5000;  // 操作役の応答を待つ時間（ミリ秒）。過ぎたら、起動し直す。
     const int Patience = 3 * 60 * 1000;  // 操作役が続けて動かないとき、起動し直す時間（ミリ秒）。サインインの直後は、中の準備が終わるまで待つ。
     const int Steady = 60 * 1000;  // これだけ動き続けたら（ミリ秒）、Patience を数え直す。
+    const int Moving = 3000;  // 指示のとおりになるのを待つ時間（ミリ秒）。過ぎても続き、なったときに Changed で伝わる。
 
     readonly string pipe;  // 表示の窓とのパイプの名前。一時的なタスクの名前にも使う。
     readonly Func<bool> connected;
     readonly Action alive;
     readonly AutoResetEvent wanted = new(false), resumed = new(false);
-    readonly CancellationTokenSource ended = new();
+    readonly CancellationTokenSource closing = new();
     volatile Link? hand;
     Stream? view;
     int count;
     string why = "";  // 最後に操作役を起動できなかった理由
+    bool? visible;
+    bool asking, quits;  // 表示の窓が、終えてよいかを本人に尋ねている。確かめずに終える指示を受けられる。
+    string? ended;  // 本人が終えたのではなく閉じたときの理由
+    readonly Lock ordering = new();
 
-    /// <summary>どのスレッドからも起きる。</summary>
+    /// <summary>State・Visible・Detail のどれかが変わった。どのスレッドからも起きる。</summary>
     public event Action? Changed;
 
-    /// <summary>本人が開くことを選んだのに、表示の窓とつながらなかった。どのスレッドからも起きる。</summary>
-    public event Action? Vanished;
-
     public Stage State { get; private set; }
+
+    /// <summary>表示の窓が見えているか。分からなければ null。</summary>
+    public bool? Visible => State != Stage.Closed ? visible : false;
+
+    /// <summary>本人に見せる説明。Failed と、開けなかったか途中で閉じた Closed の理由か、PC の画面で確認を待っていること。</summary>
+    public string? Detail => State switch { Stage.Closed => ended, _ when asking => Texts.BackAsking, Stage.Failed => why, _ => null };
 
     /// <summary>address は、このランタイムに決まった場所。別のランタイムの表示の窓と取り違えない。connected は、本人が接続しているか。alive は、トレイが動いていれば戻り、固まっていれば戻らない。</summary>
     public Back(string address, Func<bool> connected, Action alive)
@@ -50,13 +61,51 @@ sealed class Back : IScreen, IDisposable
         new Thread(Run) { IsBackground = true }.Start();
     }
 
-    /// <summary>本人が、開くことを選んだ。表示の窓を起動できなければ IOException。</summary>
-    public void Open()
+    /// <summary>本人の指示。サインインは待たない。from は、終えてよい今の状態。サインインを待つ間に終えると、つなぐのをやめるだけで、前から中にあるアプリは残る。</summary>
+    public void Order(string order, Stage[] from)
+    {
+        using var one = ordering.EnterScope();  // 出すのと隠すのは、切り替える指示しかない。重ねて送ると、元に戻る。
+        if (order == "open")
+            Open();
+        else if (order is not ("show" or "hide" or "quit"))
+            throw new Refused("unknown");
+        else if (State == Stage.Closed)
+            throw new Refused("state");
+        else if (order == "quit")
+        {
+            var now = State;
+            if (!from.Contains(now))
+                throw new Refused("state");
+            var cancel = quits && now == Stage.Signing;
+            Tell(cancel ? View.Cancel : quits ? View.Quit : View.End);  // 前の版の窓は、サインインの後なら、PC の画面で確かめてから終える。
+            SpinWait.SpinUntil(() => State == Stage.Closed || asking || cancel && State != now, Moving);
+            if (cancel && State is not (Stage.Signing or Stage.Closed))  // 先にサインインが済んでいたので、やめていない。
+                throw new Refused("state");
+        }
+        else if (Visible != (order == "show"))
+        {
+            Tell(View.See);
+            SpinWait.SpinUntil(() => State == Stage.Closed || Visible == (order == "show"), Moving);
+        }
+    }
+
+    void Open()
     {
         if (State != Stage.Closed)
             return;
-        Launch.Start(pipe, Session.Own, "back", pipe);
+        if (!PInvoke.WTSIsChildSessionsEnabled(out var enabled) || !enabled)
+            throw new Refused("child_sessions");
+        ended = null;
+        try
+        {
+            Launch.Start(pipe, Session.Own, "back", pipe);
+        }
+        catch (IOException error)
+        {
+            throw new Refused("failed", new { detail = Texts.BackUnopened(error.Message) });
+        }
         wanted.Set();
+        SpinWait.SpinUntil(() => State != Stage.Closed, Moving);
     }
 
     /// <summary>本人が接続した。操作役の起動をやめていれば、もう一度始める。</summary>
@@ -65,43 +114,59 @@ sealed class Back : IScreen, IDisposable
     /// <summary>使えないので断る。detail は、起動をやめた理由。</summary>
     public Refused Unready() => new("back", new { back = State, detail = State == Stage.Failed ? why : null });
 
-    /// <summary>表示の窓への、本人の指示（View.cs の See か End）。</summary>
-    public void Tell(string order)
+    /// <summary>表示の窓に伝える（View.cs の Hear）。</summary>
+    void Tell(string order)
     {
         try
         {
-            _ = view?.WriteAsync(Encoding.UTF8.GetBytes(order + "\n")).AsTask();  // 相手が固まっていても、トレイを待たせない。
+            _ = view?.WriteAsync(Encoding.UTF8.GetBytes(order + "\n")).AsTask();  // 相手が固まっていても、待たない。
         }
         catch (Exception error) when (Pipes.Cut(error)) { }  // 終わったところ。
     }
 
     void Run()
     {
-        for (var wait = 500; !ended.IsCancellationRequested; wait = 20000)  // 初めは、前から残っているものを探すだけ。
+        for (var wait = 500; !closing.IsCancellationRequested; wait = 20000)  // 初めは、前から残っているものを探すだけ。
         {
             if (Pipes.Connect(pipe, wait) is { } stream)
             {
+                ended = null;
                 using (view = stream)
                     Watch(stream);
+                if (State == Stage.Signing && Session.Child is not null)  // 表示が切れた後の、つなぎ直しだった。
+                    ended += Texts.BackLeft;
                 wanted.Reset();  // つながるまでに重ねて選ばれた分。残すと、終えた後に、もう一度開くのを待ってしまう。
             }
-            else if (wait > 500 && !ended.IsCancellationRequested)
-                Vanished?.Invoke();
+            else if (wait > 500 && !closing.IsCancellationRequested)
+            {
+                ended = Texts.BackVanished;
+                Notify();
+            }
             Turn(Stage.Closed);
-            WaitHandle.WaitAny([wanted, ended.Token.WaitHandle]);
+            WaitHandle.WaitAny([wanted, closing.Token.WaitHandle]);
         }
     }
 
     /// <summary>表示の窓が知らせる状態を、終わるまで受け取る。</summary>
-    void Watch(Stream stream)
+    void Watch(NamedPipeClientStream stream)
     {
-        using var closed = CancellationTokenSource.CreateLinkedTokenSource(ended.Token);
+        PInvoke.GetNamedPipeServerProcessId(stream.SafePipeHandle, out var process);
+        using var closed = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
         Thread? keeper = null;
         try
         {
             using var reader = new StreamReader(stream);
             while (reader.ReadLine() is { } line)
-                if (View.Said.Read(line) is not { } said)
+            {
+                var said = View.Said.Read(line);
+                (ended, quits) = (said?.Ended, said?.Quits ?? false);
+                var seen = Find(process);
+                if (seen != (visible, asking))
+                {
+                    (visible, asking) = seen;
+                    Notify();
+                }
+                if (said is null)
                     Turn(Stage.Outdated);
                 else if (said.Session is not { } session)
                     Turn(Stage.Signing);
@@ -110,6 +175,7 @@ sealed class Back : IScreen, IDisposable
                     keeper = new Thread(() => Keep(session, closed.Token)) { IsBackground = true };
                     keeper.Start();
                 }
+            }
         }
         catch (Exception error) when (Pipes.Cut(error)) { }
         closed.Cancel();
@@ -117,7 +183,29 @@ sealed class Back : IScreen, IDisposable
         keeper?.Join();
     }
 
-    /// <summary>操作役を動かし続ける。続けて動かないか、動かないまま本人が切断したら、やめて、次の接続を待つ。</summary>
+    /// <summary>表示の窓が見えているかと、終えてよいかを尋ねているか。前の版の窓でも分かるように、Windows に尋ねる。process は、表示の窓のプロセス。</summary>
+    static unsafe (bool? Visible, bool Asking) Find(uint process)
+    {
+        (bool? Visible, bool Asking) found = (null, false);
+        PInvoke.EnumWindows((window, _) =>
+        {
+            uint owner;
+            PInvoke.GetWindowThreadProcessId(window, &owner);
+            if (owner != process)
+                return true;
+            Span<char> title = stackalloc char[64];
+            if (title[..PInvoke.InternalGetWindowText(window, title)] is not Texts.BackTitle)
+                return true;
+            if (Surface.Class(window) == "#32770")  // 確認のダイアログ
+                found.Asking = true;
+            else
+                found.Visible = PInvoke.IsWindowVisible(window);
+            return true;
+        }, 0);
+        return found;
+    }
+
+    /// <summary>操作役を動かし続ける。続けて動かないか、動かないまま本人が停止したら、やめて、次の接続を待つ。</summary>
     void Keep(uint session, CancellationToken closed)
     {
         var since = Environment.TickCount64;
@@ -140,7 +228,7 @@ sealed class Back : IScreen, IDisposable
                 // 起動する間に裏の画面が終わり、番号が別のセッションに使われていないか。操作役は、最初の電文を受けるまで何も送らない。
                 if (!Pipes.Known(server, session, out process) || session != Session.Child)
                     throw new IOException();
-                link = new Link(server);
+                link = new Link(server, said => Marked?.Invoke(said.GetProperty("mark").Deserialize<Mark>()!));
                 link.Ask("beat", new { }, Answer);
                 hand = link;
                 if (closed.IsCancellationRequested)
@@ -170,7 +258,7 @@ sealed class Back : IScreen, IDisposable
             if (opened != 0 && now - opened > Steady)
                 since = now;
             resumed.Reset();
-            // 動いていた操作役が終わったときは、切断していても一度は起動する。押したままのボタンやキーは、次の操作役が離す。
+            // 動いていた操作役が終わったときは、停止していても一度は起動する。押したままのボタンやキーは、次の操作役が離す。
             Stage? rest = now - since > Patience ? Stage.Failed : opened == 0 && !connected() ? Stage.Waiting : null;
             Turn(rest ?? Stage.Starting);
             if (rest is null)
@@ -199,7 +287,12 @@ sealed class Back : IScreen, IDisposable
         if (State == stage)
             return;
         State = stage;
-        if (!ended.IsCancellationRequested)
+        Notify();
+    }
+
+    void Notify()
+    {
+        if (!closing.IsCancellationRequested)
             Changed?.Invoke();
     }
 
@@ -229,6 +322,8 @@ sealed class Back : IScreen, IDisposable
 
     public Doer Worker() => new Far(this, Interlocked.Increment(ref count));
 
+    public event Action<Mark>? Marked;
+
     /// <summary>操作役の中の作業プロセス。</summary>
     sealed class Far(Back back, int worker) : Doer
     {
@@ -256,7 +351,7 @@ sealed class Back : IScreen, IDisposable
     /// <summary>表示の窓とサインインは残す。操作役は、切れたことに気づいて終わる。</summary>
     public void Dispose()
     {
-        ended.Cancel();
+        closing.Cancel();
         hand?.Dispose();
         view?.Dispose();
     }

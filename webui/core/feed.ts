@@ -23,7 +23,7 @@ function createFeed(machine: string) {
   const load = async (): Promise<Snapshot> => {
     const from = snap;
     try {
-      const { event, whole, jobs, conversations, tasks, ...status } = await getOverview(machine, from && { instance: from.status.instance, event: from.event });
+      const { event_id: event, whole, jobs, conversations, tasks, ...status } = await getOverview(machine, from && { instance: from.status.instance, event_id: from.event });
       const old = snap;
       if (whole) {
         absent = new Set();

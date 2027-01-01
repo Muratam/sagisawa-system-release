@@ -91,7 +91,7 @@ export function drop(tabId) {
   views.delete(tabId);
 }
 
-// 切断と緊急停止
+// 停止
 export const endViews = () => views.forEach((view) => finish(view, "disconnected"));
 
 // 最後に許可を確かめたページのサイトの許可が、取り消されたら戻す。今のページでは調べない。まだ許可していないサイトに移り、本人が答えている間に終わらないように。

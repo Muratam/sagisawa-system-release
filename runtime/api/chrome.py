@@ -19,6 +19,7 @@ from runtime.chrome import Owner, Refused
 from runtime.chrome.history import Act
 from runtime.chrome.operations import CARRIED, LOOKUPS, check, parse_query
 from runtime.chrome.receivers import resolve
+from runtime.chrome.shape import sent, shown
 from runtime.chrome.texts import ERRORS, LARGE_FILE, SLOW
 from runtime.files import MAX_COLLECT, fold_name, open_plain, safe_name
 from runtime.history import History
@@ -88,12 +89,12 @@ def _denied(reason: str, **more: object) -> Refused:
     return Refused(code, {"error": text, "reason": reason, **more})
 
 
-def _load(room: Path, given: object) -> tuple[list[dict[str, object]], dict[str, bytes]]:
+def _load(room: Path, given: list[str]) -> tuple[list[dict[str, object]], dict[str, bytes]]:
     """作業場所の中の通常のファイルだけを読む。拡張に伝える名前などと、ハッシュごとの中身を返す。"""
     room = room.resolve()
     files, bodies = list[dict[str, object]](), dict[str, bytes]()
     left = MAX_COLLECT
-    for name in [given] if isinstance(given, str) else cast(list[str], given):
+    for name in given:
         try:
             path = (room / name).resolve(strict=True)
         except (OSError, RuntimeError):
@@ -121,9 +122,9 @@ Step = Callable[[str, dict[str, object]], dict[str, Any]]  # 手順の名前と�
 
 def _upload(room: Path, body: dict[str, object], step: Step, due: float) -> dict[str, Any]:
     """名前とハッシュで本人の許可を得てから中身を運び、もう一度頼んで入れる。運んだ分はページに残るので、途中で終わっても続きから送れる。"""
-    files, bodies = _load(room, body["path"])
-    given = {**{name: value for name, value in body.items() if name != "path"}, "files": files}
-    place = dict[str, object]({name: body[name] for name in ("tab", "frame", "ref") if name in body})  # 渡す文書を決めるもの
+    files, bodies = _load(room, cast(list[str], body["paths"]))
+    given = {**{name: value for name, value in body.items() if name != "paths"}, "files": files}
+    place = dict[str, object]({name: body[name] for name in ("tab_id", "frame", "ref") if name in body})  # 渡す文書を決めるもの
     answer = step("attach", given)
     for each in answer.get("wanted", ()):
         data = bodies[each["hash"]]
@@ -194,7 +195,7 @@ def _download(folder: Path, body: dict[str, object], step: Step, due: float) -> 
     identifier, total = str(answer["id"]), answer["size"]
     if not re.fullmatch("[0-9a-f]{8}", identifier) or type(total) is not int:
         raise Failed(502, ERRORS["failed"][1])
-    given: dict[str, object] = {"tab": body["tab"], "id": identifier}
+    given: dict[str, object] = {"tab_id": body["tab_id"], "id": identifier}
     part = folder / f".{identifier}.part"
     with _alone(part, identifier):
         try:
@@ -265,14 +266,18 @@ def drive(control: Control, chat: History, operation: str, data: bytes, send: Se
         nonlocal number
         if name == "history":
             found, checked = look()
-            return 200, encode({"acts": [act.shown() for act in found], "checked": checked})
+            return 200, encode({"checked": checked, "items": [act.shown() for act in found]})
         try:
             given = json.loads(data)
         except ValueError:
             given = None
         given = given if isinstance(given, dict) else {}  # 誤りは、受けた側が断る。
-        if name == "group" or name == "tabs" and "scope" not in given:
+        if name == "tabs" and "scope" not in given:
             return send(data, inf, 0, "")
+        if name == "guide":  # ページを操作しないので、履歴には残さない。
+            with control.requests.asking(chat) as request:
+                code, result = ask(data, inf, 0, request)
+                return code, encode(control.requests.note(chat, "chrome", host, name, result))
         if (doubt := acts.doubt(chat.id, host, name, given)) is not None:
             old = next(act for act in look()[0] if act.number == doubt)
             if old.acted:
@@ -292,7 +297,7 @@ def drive(control: Control, chat: History, operation: str, data: bytes, send: Se
             state = acts.finish(chat.id, number, code, str(result.get("reason") or "") if code != 200 else "", note)
         finally:
             acts.leave(chat.id, number)
-        return code, encode(result if code == 200 else {**result, "state": state, "number": number})
+        return code, encode(result if code == 200 else {**result, "state": state, "act_id": number})
 
     return Waiting(run, lambda: acts.miss(chat.id, number) if number else None)
 
@@ -307,7 +312,7 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
     def send(data: bytes, due: float, act: int, request: str) -> tuple[int, bytes]:
         given = json.loads(data)
         order, arguments = (given["step"], given["arguments"]) if name_of(operation) in CARRIED else (name_of(operation), given)
-        names = owner.names(driver.role, driver.title)
+        arguments, names = sent(arguments), owner.names(driver.role, driver.title)
         if operation == "chromeOpen":
             arguments.update(names)
         elif order in LOOKUPS:  # 確認の画面に出す。タブを開いたことのない会話の名前は、拡張が知らない。
@@ -321,9 +326,12 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
             result = control.chrome.ask(owner, order, arguments, due, act, request)
             if order == "tabs" and "scope" in arguments:
                 result["tabs"] = [{**tab, "holder": control.chrome.holder(tab["holder"], owner)} for tab in result["tabs"]]
-            return 200, encode(result)
+            elif order == "tabs":
+                group = control.chrome.ask(owner, "group", {}, due)["group"]
+                result["group"] = group and {name: group[name] for name in ("title", "color", "collapsed")}  # タブの数は items で分かる。
+            return 200, encode(shown(order, result))
         except Refused as error:
-            return error.code, encode(error.body)
+            return error.code, encode(shown("refused", error.body))
 
     # 別のホストからの操作なら、画像などを応答に入れたまま返す。履歴と保存は、呼び出した会話のあるホストが受け持つ。
     data = encode(body)

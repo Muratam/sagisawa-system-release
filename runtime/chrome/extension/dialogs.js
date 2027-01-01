@@ -72,7 +72,7 @@ export function passOn(tabId) {
   causes.delete(tabId);
 }
 
-// 切断と緊急停止
+// 停止
 export const releaseAll = () => new Set([...held.keys(), ...[...rests].map(({ tabId }) => tabId)]).forEach(abandon);
 
 chrome.debugger.onDetach.addListener(({ tabId }) => release(tabId));

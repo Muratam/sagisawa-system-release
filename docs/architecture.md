@@ -14,12 +14,13 @@
 | [ユーザーの名前と画像](#ユーザーの名前と画像の取得) | [user](../runtime/user.py) が取得と保存、[github](../runtime/github.py) が認証の読み取りと通信、[icon](../runtime/icon.py) がパートナーと共通の画像の形を受け持つ |
 | [ローカル API](api.md) | [http](../runtime/api/http.py) で接続元を調べ、[routes](../runtime/api/routes.py) で権限を確かめて機能ごとのファイルに振り分ける。入力の形は [validation](../runtime/api/validation.py) が確かめる。経路と OpenAPI は [spec](../runtime/api/spec.py) |
 | [ファイルの閲覧](files.md) | [browse](../runtime/browse.py) が公開範囲を判定し、操作ループの外で読む。手元と接続先で別々に各 4 件まで。5 秒待っても空かなければ `503` |
+| [PC 操作の管理](system-chat.md#pc操作を開く) | [pc](../runtime/pc/) が Chrome 拡張と Windows の操作プログラムから状態を受け取り、本人の回答や設定変更を操作先に取り次ぐ。許可の判定と保存は操作先が行う |
 | [`computer_use`](computer_use.md#導入と設定) | [connection](../runtime/computer_use/connection.py) が[操作プログラム](../runtime/platform/windows/computer_use/)（C#）を起動し、応答を監視する。窓口（`tray`）はタスクトレイの表示、アプリごとの許可（[Permits](../runtime/platform/windows/computer_use/Permits.cs)）、ウインドウの担当（[Desk](../runtime/platform/windows/computer_use/Desk.cs)）を受け持ち、要求のたびに担当と許可を確かめる。撮影・読み取り・操作は会話ごとの作業プロセス（`work`）が行う。[部品の操作](../runtime/platform/windows/computer_use/Acts.cs)で[送信や削除などを検出](../runtime/platform/windows/computer_use/Deeds.cs)すると、作業プロセスは実行を保留する。本人が許可し、会話が同じ操作を送り直すと、窓口は 1 回分の許可を使い切って作業プロセスに再度依頼する。アプリに操作を送る直前に作業プロセスが窓口に知らせるので、中断時に未着手と結果不明を区別できる。結果が会話に届いていない操作は、会話のあるホストの [doubts](../runtime/computer_use/doubts.py) が残す。[別のホストの会話](computer_use.md#別のホストから操作する)は [visitors](../runtime/computer_use/visitors.py) が覚え、まだ動いているかを相手のホストに確かめる。時間切れになると、窓口はその会話の作業プロセスだけを終了する。<br>裏の画面は Windows の子セッションで、[Back](../runtime/platform/windows/computer_use/Back.cs) がつなぐ。表示用のウインドウ（`back`、[View](../runtime/platform/windows/computer_use/View.cs)）は一時的なタスクで起動し、ランタイムが終わっても残るので、サインインが続く。中の操作役（`hand`、[Hand](../runtime/platform/windows/computer_use/Hand.cs)）は窓口ごとに起動し直す。許可・担当・確認は、裏の画面のウインドウでも窓口だけが決める。マウスとキーの実入力（[Input](../runtime/platform/windows/computer_use/Input.cs)）は、操作役が起動した `work` だけが行い、1 回送るたびに、窓口が調べた子セッションの中にいることを確かめる。押す前から離し終えるまで、[Shield](../runtime/platform/windows/computer_use/Shield.cs) が、裏の画面に入る本人の入力を止める。操作と引数は [operations](../runtime/computer_use/operations.py) |
-| [映像と音声の配信](streaming.md) | [streaming](../runtime/streaming/) の `manager` が配信名と設定を管理し、取得・合成に必要な設定（`want`）を送り、現状（`have`）を集める。`agent` が拡張機能と操作プログラムに取り次ぐ。設定の定義と検査は `settings`、状態と断りの文は `texts`。ホスト間の制御と 1 コマの受け渡しは [peers/streaming.py](../runtime/peers/streaming.py) が担う。映像と音声は WebRTC で直接送る。 |
+| [映像と音声の配信](streaming.md) | [streaming](../runtime/streaming/) の `manager` が配信名と設定を管理し、取得・合成に必要な設定（`want`）を送り、現状（`have`）を集める。`agent` が拡張機能と操作プログラムに取り次ぐ。[配信の変化を待つ](api.md#配信の変化と-ai-の操作を受け取る)間は `manager` が取得元に操作位置を求め、履歴を保持する。`events` が操作位置を合成後の座標に換算し、ウインドウの表示範囲とともに応答にまとめる。設定の定義と検査は `settings`、状態やエラーの説明は `texts` が担う。ホスト間の制御と 1 コマの受け渡しは [peers/streaming.py](../runtime/peers/streaming.py) が担う。映像と音声は WebRTC で直接送る。 |
 | [別のホストとの通信](peers.md) | [peers](../runtime/peers/) の `link` が接続、`relay`・`remote`・`drive` が中継、`desk` が統括への受け渡し、`book` が保存と再送を担う。[`sagisysctl link`](peers.md#link-のコマンド) は `manage` |
 | [画面の Web サーバー](../runtime/web/readme.md) | [runtime/web](../runtime/web/) がランタイムとは別のプロセスで [Web 画面](system-chat.md)を配信し、許可した操作だけをローカル API に中継する |
 | タスク | [operations](../runtime/operations.py) で担当を確かめて作業場所を準備・片付ける。[work](../runtime/work.py) で依存と段階を判定し、[tasks](../runtime/tasks.py) で進捗や報告を更新する |
-| 会話と通知 | [manager](../runtime/conversations/manager.py) が会話の起動・停止・再開と報告の配信、[session](../runtime/conversations/session.py) が個々の会話の接続・発言の待ち列・休止を管理する。指示文は [instructions](../runtime/conversations/instructions.py)、再開・復帰で添える通知文は [recovery](../runtime/conversations/recovery.py)。宛先と返送は [roles](../runtime/roles.py)、統括の交代は [handover](../runtime/handover.py)、ワーカーとレビュワーの復帰と、パートナーを含む[続きの通知](operations.md#続きの通知)は [revival](../runtime/revival.py) |
+| 会話と通知 | [manager](../runtime/conversations/manager.py) が会話の起動・停止・再開と報告の配信、[session](../runtime/conversations/session.py) が個々の会話の接続・発言の待ち列・休止を管理する。指示文は [instructions](../runtime/conversations/instructions.py) が[AI に渡す文書](#ai-に渡す文書)から組み立てる。再開・復帰で添える通知文は [recovery](../runtime/conversations/recovery.py)。宛先と返送は [roles](../runtime/roles.py)、統括の交代は [handover](../runtime/handover.py)、ワーカーとレビュワーの復帰と、パートナーを含む[続きの通知](operations.md#続きの通知)は [revival](../runtime/revival.py) |
 | AI とコマンド | [adaptors](../runtime/adaptors/) が CLI に接続し、[mcp](../runtime/mcp.py) が[シェル MCP](../mcps/shell/readme.md) に取り次ぐ。コマンドの実行と停止は [jobs](../runtime/jobs.py) |
 | 記録 | [history](../runtime/history.py) が発言履歴、[steps](../runtime/steps.py) が返答の経過を扱う。[events](../runtime/events.py) と [store](../runtime/store.py) が更新をまとめて保存する |
 
@@ -50,7 +51,7 @@ HTTP には `LocalServer` と `connect` を使い、待ち受け前に `clear` �
 2. **`owner` が `None` でも本人とは限らない。** `inside` が真なら[本人の操作として扱わない](api.md#主体別の権限)。Linux では同じ cgroup とその配下が該当する。調べられないときも真になる。Windows では起動元を決められず `inside` が真なら `owner` が `PermissionError` を送出する。
 3. `host` を付けた[本人の操作](peers.md#本人の操作)には `personal` で別に確認する。Linux ではユーザーと cgroup を調べる。macOS と Windows ではランタイムが起動した処理と、接続元を確認できない処理を除外する。
 
-[ジョブの起動時](../runtime/jobs.py)に PATH の先頭に [runtime/platform/bin/](../runtime/platform/bin/) を加え、`SAGISAWA_SYSTEM_API` でソケットの場所を渡す。Linux と macOS の [`runtime_api`](../mcps/shell/readme.md#runtime_api) は curl を使う Bash スクリプトで、`xargs` や `subprocess` からも呼べる。
+[ジョブの起動時](../runtime/jobs.py)に PATH の先頭に [runtime/platform/bin/](../runtime/platform/bin/) を加え、`SAGISAWA_SYSTEM_API` でソケットの場所を渡す。Linux と macOS の [`runtime_api`](../runtime/prompts/readme.md) は curl を使う Bash スクリプトで、`xargs` や `subprocess` からも呼べる。
 
 ### 外付けコマンド
 
@@ -75,7 +76,7 @@ HTTP には `LocalServer` と `connect` を使い、待ち受け前に `clear` �
 
 ### 指示文と CLI を組み立てる
 
-- [指示文](../runtime/prompts/runtime.md)の OS 名は `NAME`、該当する節は `TRAITS` で選ぶ。macOS では Bash 用の `linux` も含む。シェル MCP の説明と引数は `SHELL_NOTE`・`SHELL_FIELDS`、出力の変換は `decode` を使う。
+- OS 名は `NAME`、[AI に渡す文書](#差し込みと出し分け)の該当する節は `TRAITS` で選ぶ。macOS では Bash 用の `linux` も含む。シェル MCP の OS だけの引数は `SHELL_FIELDS`、出力の変換は `decode` を使う。
 - 引用符で囲んだ実行ファイルの前に `CALL` を付ける。例の二重引用符内に書けない文字を `UNQUOTABLE` で検出し、`UNQUOTABLE_NAMES` で案内する。保存先に含まれていれば設定を受け付けない。
 - 実行ファイルは `program` で選ぶ。Linux と macOS は PATH にあることを確かめて名前のまま使う。Windows は PATH の絶対パスから `.exe` を探す。npm の `.cmd` があれば `node_modules` 内の指定候補を探し、どの OS でも、見つからなければ理由と直し方を添えて起動を断る。
 - 管理設定の検出には `policies` を使う。Claude の禁止ツールと起動時の照合は `CLAUDE_DENY`・`CLAUDE_STRICT` で指定する。Linux の管理設定と禁止名の一覧は空で、照合もしない。認証先の既定値は `claude_login` で決める。ホスト自身の IP は `addresses` で調べる（IPv4 は 4 バイト、IPv6 は 16 バイト。ゾーンは含めない）。
@@ -128,6 +129,55 @@ HTTP には `LocalServer` と `connect` を使い、待ち受け前に `clear` �
 
 - [見張り役の変更を反映する手順](operations.md#再起動が必要な変更)は起動方法によって異なる。[常駐](../sagisysctl/readme.md#windows)では `restart` で常駐の入口が変わっていれば新しい入口に引き継ぐ。
 - Ctrl+C・Ctrl+Break・端末を閉じる操作・ログオフ・シャットダウンでは、`stop` と違い実行中のコマンドも止める。後の 3 つで OS が待つのは数秒で、間に合わなければ[異常終了](operations.md#異常終了後の復旧)と同じ扱いになる。
+
+## AI に渡す文書
+
+役割の指示（[roles/](../roles/)）と人格（`persona.md`）のほかに AI に渡す文は、機能ごとのフォルダに置く。次の 4 種を要るものだけ、各 1 つまで置く。
+
+| ファイル | 渡し方 | 内容 |
+|---|---|---|
+| `description.md` | 起動時の一覧に出す | 何ができるか。改行のない 1〜2 文 |
+| `instructions.md` | 起動時に全文を渡す | いつ、どう振る舞うか |
+| `guide.md` | 絶対パスだけを渡し、使う前に AI が読む | 操作のしかた |
+| `readme.md` | 渡さない | 開発文書の入口。その先の構成は自由 |
+
+| 機能 | フォルダ |
+|---|---|
+| シェル MCP | [mcps/shell/](../mcps/shell/) |
+| ランタイムの操作・Chrome・computer_use・配信 | [runtime/prompts/](../runtime/prompts/) の下に 1 つずつ。`readme.md` は[直下の 1 つ](../runtime/prompts/readme.md)にまとめる |
+| [外付けコマンド](operations.md#外付けコマンド) | 設定フォルダの `commands/<登録名>/` |
+
+[documents](../runtime/documents.py) が読み、[instructions](../runtime/conversations/instructions.py) が役割・権限・割り当てから渡す機能を決めて並べる。一覧に出す機能と渡す順番はコードで決め、文書では変えられない。`description.md` がない組み込みの機能は一覧に出ず、ガイドも案内されない。
+
+- **ランタイムの操作**（`runtime_api/instructions.md`）は `<!-- listing -->` で分かれる。前半は役割の指示と並べ、レビュワーには渡さない。後半は登録プロジェクト・外付けコマンドの一覧と、PC の操作に共通の安全上の指示で、全員に渡す。続けて外付けコマンド、PC の操作の順に、各機能の `instructions.md` を置く。
+- **シェル MCP** の文書は、指示を作成者が決める名無しにも届くように、ツールの説明として渡す。`description.md` はツール名の見出しで分け、`instructions.md` は `shell` の説明に続ける。
+- 組み込みの文書は使うたびに読む。`runtime_api/instructions.md` の後半と、各機能の説明・指示、`shell` の説明が変わると、続いている会話にも次の発言で知らせる。ガイドの場所が変わったときも同じ。ほかの部分は新しい会話と、パートナーの再接続から変わる。外付けコマンドの `description.md` と `instructions.md` は起動時に読む。
+
+### 差し込みと出し分け
+
+`description.md` と `instructions.md`、`roles/` の文で使える。`guide.md` は AI がそのまま読むので使えない。
+
+`{{名前}}` は次の値に置き換わる。決まっていない名前は、そのまま残る。
+
+| 名前 | 値 |
+|---|---|
+| `guide`・`description` | 同じ機能のガイドの絶対パス・説明。`roles/` では使えない |
+| `data`・`python` | 保存先・Python を呼ぶコマンド |
+| `host`・`peers` | このホストの名前・つなぐ別のホストの名前 |
+| `projects`・`commands`・`features` | 登録プロジェクトと外付けコマンドの JSON・使える機能の説明とガイドの一覧。`runtime_api/instructions.md` の後半だけ |
+
+`<!-- 名前 … -->` だけの行から次の印までは、名前がすべて当てはまる会話だけに渡す。`!名前` は当てはまらないことを表す。`<!-- end -->` から後は全員に渡す。
+
+| 名前 | 当てはまる会話 |
+|---|---|
+| `linux`・`macos`・`windows` | その OS。`linux` は macOS にも当てはまる |
+| `chat`・`partner`・`supervisor`・`worker`・`reviewer` | その役割 |
+| `shell`・`web_search`・`generate_image` など | [許可したツール](#ツールの権限) |
+| `link` | 別のホストとつないでいる |
+| `commands` | 外付けコマンドを割り当てた（後半から） |
+| `pc`・`chrome`・`computer_use`・`streaming` | PC の操作と、そのうちの機能を使える（後半から） |
+
+シェル MCP の文書で使えるのは、OS の名前と `guide`・`description`・`python` だけ。
 
 ## ツールの権限
 
@@ -320,7 +370,7 @@ HTTP から起動した会話では、[一覧](#利用ファイルパスリス�
 
 - チャット・統括・名無しでは、起動に失敗したか最初の発言の処理前に終了した場合に限り、空の作業場所を消す。処理開始後は CLI に未送信でも残す。
 - `generated/` は [Codex の生成画像](#codex-の接続)の控え。最初の生成時に作り、作業場所と一緒に残すか消す。
-- 直下の `files/` は[ユーザーからの添付](#ジョブの出力と添付)用に空けておく。AI の成果物は置かず、`POST /attachments` でも渡さない。
+- 直下の `files/` は[ユーザーからの添付](#ジョブの出力と添付)用に空けておく。AI の成果物は置かず、`POST /self/attachments` でも渡さない。
 
 初期指示文には統括なら `projects` と `subprojects`、ほかの役割には `projects` だけを載せる。名無しには役割の指示文を渡さない。シェルを使う会話には、次の発言で作業場所・保存先・登録一覧・`shell` の説明の変更を知らせる。伝えた記録がない項目も対象になる。返答が届くまでは未通知として扱い、その後は繰り返さない。最初に渡した指示文は変えない。
 
@@ -345,7 +395,7 @@ HTTP から起動した会話では、[一覧](#利用ファイルパスリス�
 
 ### AI の CLI の保存先
 
-`conversations/<AI>/` は最初の会話の起動時に作り、同じ AI の全会話で共有する。普段使いの CLI の会話とは分ける。会話本文・開いた画像・認証情報へのリンクを含むため、`POST /attachments` では渡せない。起動失敗、発言を渡す前の終了、`cleanup` でも記録は消さない。
+`conversations/<AI>/` は最初の会話の起動時に作り、同じ AI の全会話で共有する。普段使いの CLI の会話とは分ける。会話本文・開いた画像・認証情報へのリンクを含むため、`POST /self/attachments` では渡せない。起動失敗、発言を渡す前の終了、`cleanup` でも記録は消さない。
 
 #### Claude Code
 
@@ -385,8 +435,8 @@ HTTP から起動した会話では、[一覧](#利用ファイルパスリス�
 
 - **会話**　統括の番号と次の AI、パートナーの `id` と現在の会話の対応、モデル候補、会話の設定・セッション ID・停止の指定・使用量・題・リンク・アーカイブ状態・[本人の対応待ち](api.md#本人の対応待ち)を記録する。文脈の再開には [CLI の記録](#ai-の-cli-の保存先)も要る。
 - **発言**　履歴・経過・返送状況のほか、AI に渡した[指示文・ツールの定義](api.md#起動時の指示文)と[発言に添えた文](api.md#発言に添えた文)（添付の名前と保存先を含む）を残す。[付加情報と返答の印](api.md#発言の付加情報と返答の印)は発言と同じ行に残す。
-- **Chrome**　[緊急停止](chrome.md#止める再開する)の状態を保存し、ランタイムの再起動後も引き継ぐ。
-- **computer_use**　本人がタスクトレイで選んだ接続・切断・緊急停止の状態とアプリごとの許可、結果が会話に届いていない操作の印（内容のハッシュ）を保存し、再起動後も引き継ぐ。1 回だけの許可は保存しない。
+- **Chrome**　最後に操作の接続をした Chrome のプロファイルの番号を保存し、ランタイムの停止中に[止められた](chrome.md#止める再開する)ときに許可待ちを終える。接続と停止の選択は拡張機能がプロファイルごとに保存する。
+- **computer_use**　本人が選んだ接続・停止の状態とアプリごとの許可、結果が会話に届いていない操作の印（内容のハッシュ）を保存し、再起動後も引き継ぐ。1 回だけの許可は保存しない。
 - **タスクと登録**　依頼・作業条件・質問・報告を記録する。[登録変更後の片付け](operations.md#登録と実行上限の変更)には作業条件登録時のパスを使う。削除を保留した登録を再起動後も同じ表に残すため、最後に反映した `subprojects` の登録名一覧もタスクとは別に保存する。
 - **実行と通信**　ジョブ、通知状況、添付情報、イベント、[別のホスト](peers.md#保存と再送)との依頼と返事（本文を含む）を残す。[出力と添付の本文](#ジョブの出力と添付)は別ファイルに置く。
 

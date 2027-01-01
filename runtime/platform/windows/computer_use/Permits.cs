@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -37,7 +38,14 @@ sealed record Stake(string Id, string Owner, string App);
 sealed record Asked(string Request, string Owner, string? Result);
 
 /// <summary>
-/// アプリごとの許可と、取り消せない操作の 1 回だけの許可。変えるのは許可の画面（PermitForm.cs）だけで、会話からの要求では変わらない。
+/// 本人の画面に見せる、尋ねていること 1 つ。Id は会話・対象・内容で決まる。Revision は見せる中身の全部と照合用の値の印で、変わっていれば、許可は受けない。
+/// Requests は、答えを会話に届けるための番号の全部。Choices は今できる答え。Answer が once なら、許可したがまだ使われていない。Seconds は、その許可が切れるまでの秒数。
+/// </summary>
+sealed record Ask(string Id, string Revision, string Owner, string Who, string[] Requests, string App, string Origin, string Needs, string[] Choices, string? Answer, long? Seconds, Content? Content);
+sealed record Content(string Action, bool Final, string Title, string Text, List<Field> Fields, int Omitted, bool Cut);
+
+/// <summary>
+/// アプリごとの許可と、取り消せない操作の 1 回だけの許可。変えるのは本人の画面からの管理（Manage.cs）だけで、会話からの要求では変わらない。
 /// アプリの許可は、使える会話のすべてに共通で、次回も残る。1 回だけの許可は保存しない。
 /// </summary>
 sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
@@ -50,14 +58,79 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
     List<Confirm> confirms = [];
     List<Stake> stakes = [];
     readonly List<Answered> answers = [.. (saved?.Answers ?? []).Where(each => !each.Once)];  // 1 回だけの許可は、起動し直すと使えない。
+    readonly HashSet<string> settled = [];  // 本人が答えて消えた Ask の Id。後から届いた答えに、回答済みと伝える。尋ね直したら除く。
+    List<string> order = [];  // 尋ねた順の、Ask の Id
 
-    /// <summary>許可か、尋ねていることが変わった。変わらなければ起きない（起きるたびに画面を作り直すので、本人が読む途中で位置が戻る）。どのスレッドからも起きる。</summary>
+    /// <summary>許可か、尋ねていることが変わった。どのスレッドからも起きる。受ける側はすぐに戻る。</summary>
     public event Action? Changed;
 
     public Decisions Decisions { get { lock (gate) return decisions; } }
     public IReadOnlyList<Request> Requests { get { lock (gate) return requests; } }
 
-    public IReadOnlyList<Confirm> Confirms { get { lock (gate) return confirms = [.. confirms.Where(each => each.Until > Environment.TickCount64)]; } }
+    public IReadOnlyList<Confirm> Confirms { get { lock (gate) return [.. confirms.Where(each => each.Until > Environment.TickCount64)]; } }
+
+    /// <summary>許可の設定が変わった回数。</summary>
+    public int Edits { get; private set; }
+
+    /// <summary>本人の画面に見せる、尋ねていることの全部。古い順。断った操作は含めない。</summary>
+    public List<Ask> Asks { get { lock (gate) return [.. requests.Select(Show).Concat(Confirms.Where(each => each.Answer != false).Select(Show)).OrderBy(each => order.IndexOf(each.Id) is >= 0 and var at ? at : int.MaxValue)]; } }
+
+    static string Mark(params object?[] parts) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(parts)))[..16];
+
+    static string Name(Request request) => Mark(request.Owner, request.App.Key);
+
+    static Ask Seal(Ask ask, string print = "") => ask with { Revision = Mark(ask with { Requests = [], Seconds = null }, print) };
+
+    Ask Show(Request request) => Seal(new(Name(request), "", request.Owner, request.Who, [.. new[] { request.Id }.Where(each => each != ""), .. stakes.Where(each => Waits(each, request)).Select(each => each.Id)], request.App.Name, request.App.Origin,
+        request.Needs.ToString().ToLowerInvariant(), ["deny", "read", "operate"], null, null, null));  // 操作の依頼でも、読み取りだけを残せるようにする。断ると、読み取りの許可も消える。
+
+    static Ask Show(Confirm confirm)
+    {
+        var (act, granted) = (confirm.Important, confirm.Answer == true);
+        return Seal(new(Mark(confirm.Owner, confirm.Window, act.Print), "", confirm.Owner, confirm.Who, confirm.Id == "" ? [] : [confirm.Id], confirm.App.Name, confirm.App.Origin, "act", granted ? ["deny"] : ["deny", "once"],
+            granted ? "once" : null, granted ? (confirm.Until - Environment.TickCount64) / 1000 : null, new(Texts.Act(act), act.Final, act.Title, act.Text, act.Fields, act.Omitted, act.Cut)), act.Print);
+    }
+
+    /// <summary>本人の画面からの答え。許可は、見せた中身のままのときだけ受ける。断るのは、中身が変わっていても、許可した後でも、使われる前なら受ける。</summary>
+    public void Answer(string id, string revision, string answer)
+    {
+        lock (gate)  // 2 つの画面から同時に届いても、先の 1 つだけが効く。
+        {
+            var request = requests.FirstOrDefault(each => Name(each) == id);
+            var confirm = Confirms.FirstOrDefault(each => each.Answer != false && Show(each).Id == id);
+            if ((request is not null ? Show(request) : confirm is not null ? Show(confirm) : null) is not { } ask)
+                throw new Refused(settled.Contains(id) ? "answered" : "gone");
+            if (answer != "deny")
+            {
+                if (ask.Answer is not null)
+                    throw new Refused("answered");
+                if (ask.Revision != revision)
+                    throw new Refused("changed");
+                if (!ask.Choices.Contains(answer))
+                    throw new Refused("state");
+            }
+            if (request is { App: var app })
+                Decide(app.Key, new(app.Name, app.Origin, answer == "deny" ? Level.Deny : answer == "read" ? Level.Read : Level.Operate), request);
+            else
+                Answer(confirm!, answer != "deny");
+            if (answer == "deny")
+                settled.Add(id);
+        }
+    }
+
+    /// <summary>決めてあるアプリの許可を変える。null なら、決めていない状態に戻す。</summary>
+    public void Set(string key, Level? level)
+    {
+        lock (gate)
+        {
+            if (level == Level.Ask)
+                throw new Refused("state");
+            if (decisions.Apps.TryGetValue(key, out var permit))
+                Decide(key, level is { } now ? permit with { Level = now } : null);
+            else if (level is not null)
+                throw new Refused("gone");
+        }
+    }
 
     /// <summary>読む許可のあるアプリ。合成役と裏の取得役（Ears.cs）が、窓の子のアプリの音を取ってよいかを決めるのに使う。</summary>
     public Readable Readable { get { lock (gate) return new(decisions.Newcomer >= Level.Read, decisions.Apps.ToDictionary(each => each.Key, each => each.Value.Level >= Level.Read)); } }
@@ -72,11 +145,16 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
     public void Notify()
     {
         lock (gate)
+        {
+            var now = Asks.Select(each => each.Id).ToList();
+            settled.ExceptWith(now);
+            order = [.. order.Intersect(now), .. now.Except(order)];
             save(decisions with { Requests = requests, Answers = answers },
                  [.. requests.Where(each => each.Id != "").Select(each => new Asked(each.Id, each.Owner, null)),
                   .. stakes.Select(each => new Asked(each.Id, each.Owner, null)),
                   .. confirms.Where(each => each.Id != "" && each.Answer is null).Select(each => new Asked(each.Id, each.Owner, null)),
                   .. answers.Select(each => new Asked(each.Id, each.Owner, each.Allowed ? "allowed" : "denied"))]);
+        }
         Changed?.Invoke();
     }
 
@@ -153,7 +231,7 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
             return stakes.Any(each => each.Id == id);
     }
 
-    /// <summary>Ask の番号では、もう尋ねない。ほかに待つ依頼がなければ、画面からも消す。もう答えてあれば、会話に届くまで残す。</summary>
+    /// <summary>Ask の番号では、もう尋ねない。ほかに待つ依頼がなければ、尋ねるのもやめる。もう答えてあれば、会話に届くまで残す。</summary>
     public void Leave(string id)
     {
         lock (gate)
@@ -200,7 +278,7 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
     }
 
     /// <summary>1 つの操作への本人の答え。尋ね直していれば、前の分への答えは効かない。</summary>
-    public void Answer(Confirm asked, bool answer)
+    void Answer(Confirm asked, bool answer)
     {
         lock (gate)
         {
@@ -227,7 +305,7 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
         Notify();
     }
 
-    /// <summary>緊急停止。尋ねていることは画面に残すが、答えは会話に届けない。</summary>
+    /// <summary>停止。尋ねていることは残すが、答えは会話に届けない。</summary>
     public void Abandon()
     {
         lock (gate)
@@ -243,7 +321,7 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
     /// 本人の答え。permit が null なら、決めていない状態に戻す。このアプリについて尋ねていたことは、どれも済む。
     /// asked は本人が答えた依頼で、その会話にだけ答えを届ける。設定を変えただけなら null。
     /// </summary>
-    public void Decide(string key, Permit? permit, Request? asked = null)
+    void Decide(string key, Permit? permit, Request? asked = null)
     {
         Change(old =>
         {
@@ -255,18 +333,22 @@ sealed class Permits(Decisions? saved, Action<Decisions, List<Asked>> save)
         }, key, asked);
     }
 
-    public void Welcome(Level newcomer) => Change(old => old with { Newcomer = newcomer });
+    /// <summary>決めていないアプリの扱い。操作は、アプリごとにだけ許可する。</summary>
+    public void Welcome(Level newcomer) => Change(newcomer is Level.Ask or Level.Read ? old => old with { Newcomer = newcomer } : throw new Refused("state"));
 
     void Change(Func<Decisions, Decisions> change, string? answered = null, Request? asked = null)
     {
         lock (gate)
         {
             decisions = change(decisions);
+            Edits++;
             if (asked is not null && requests.FirstOrDefault(each => (each.Owner, each.App.Key) == (asked.Owner, asked.App.Key)) is { } found && found.Id != "")
                 answers.Add(new(found.Id, found.Owner, found.App.Key, found.Needs, Of(found.App) >= found.Needs, Once: false));
             if (asked is not null)
                 answers.AddRange(stakes.Where(each => Waits(each, asked)).Select(each => new Answered(each.Id, each.Owner, each.App, Level.Read, Of(asked.App) >= Level.Read, Once: false)));
-            requests = [.. requests.Where(each => each.App.Key != answered && Lacks(each.App, each.Needs))];
+            var left = requests.Where(each => each.App.Key != answered && Lacks(each.App, each.Needs)).ToList();
+            settled.UnionWith(requests.Except(left).Select(Name));
+            requests = left;
             Trim();
             Drop(each => Of(each.App) != Level.Operate);
             Monitor.PulseAll(gate);

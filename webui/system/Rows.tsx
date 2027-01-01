@@ -28,11 +28,11 @@ export function Heads({ host, sel, busy, onOpen, onFace }: { host: Host; sel: Sy
   // 切れた時刻は、なぞったときに出す
   const state = tag && look.down ? "切断中" : look.word;
   const running = calls.filter((c) => c.role === "supervisor" && c.running);
-  const front = status?.supervisor.front;
-  const list = running.length ? running : calls.filter((c) => c.number === front);
-  const lead = list.find((c) => c.number === front) ?? list[0];
+  const front = status?.supervisor.front_id;
+  const list = running.length ? running : calls.filter((c) => c.id === front);
+  const lead = list.find((c) => c.id === front) ?? list[0];
   // 交代中なら、前任の行（終了していれば後任の行）に出す
-  const next = status?.supervisor.handover?.successor;
+  const next = status?.supervisor.handover?.successor_id;
   const alerts = look.alert ? [...new Set(knownAlerts(sys.state)?.map((a) => a.text))] : [];
   if (!lead) {
     const word = state || (status ? "いない" : "読み込み中…");
@@ -54,7 +54,7 @@ export function Heads({ host, sel, busy, onOpen, onFace }: { host: Host; sel: Sy
     const { word, lamp } = callState(c, busy[c.id]);
     const { model, effort, ctx } = headInfo(heads[c.id]);
     const main = c === lead;
-    const move = !next || !main ? "" : c.number === next ? "交代中（後任）" : `交代中 → ${next}`;
+    const move = !next || !main ? "" : c.id === next ? "交代中（後任）" : `交代中 → ${next}`;
     const note = (main && state) || (c.running ? "" : word);
     const label = [`${of(tag)}${callName(c)}（${providerName(c.provider)}）`, move, main ? look.word : "", look.down ? "" : word, model, effort, ctx?.title, ...(main ? [...alerts, look.why] : [])].filter(Boolean).join("・");
     return (
@@ -63,7 +63,7 @@ export function Heads({ host, sel, busy, onOpen, onFace }: { host: Host; sel: Sy
         host={host}
         sel={sel}
         call={c}
-        name={c.number}
+        name={c.id}
         face={<Face provider={c.provider} className={s.face} />}
         lamp={look.down ? null : main && look.alert ? "bad" : lamp}
         move={move}
@@ -185,7 +185,7 @@ export function TaskRows({ rows, loose, sel, read, onOpen, onFace, children }: {
         {rows.length || loose.length ? <li className={s.taskSplit} aria-hidden /> : read ? <li className={s.sideEmpty}>受け付けた作業はありません。</li> : null}
         {rows.map(({ host, row: r }) => {
           const { sys, tag } = host;
-          const { number } = r.task;
+          const { id: number } = r.task;
           const key = `${sys.machine}/${number}`;
           const down = isCut(host);
           const who = r.only ? `ワーカー ${providerName(r.only.call.provider)}・${r.only.word}` : r.workers.length ? `ワーカー${r.workers.length}人` : "ワーカーなし";
@@ -234,7 +234,7 @@ export function TaskRows({ rows, loose, sel, read, onOpen, onFace, children }: {
           <WorkerLine key={`${host.sys.machine}/${w.call.id}`} host={host} sel={sel} w={w} loose onOpen={onOpen} onFace={onFace} />
         ))}
       </ul>
-      <Tip row={rows.find(({ host, row }) => `${host.sys.machine}/${row.task.number}` === tip?.id)?.row ?? null} anchor={tip?.el ?? null} />
+      <Tip row={rows.find(({ host, row }) => `${host.sys.machine}/${row.task.id}` === tip?.id)?.row ?? null} anchor={tip?.el ?? null} />
     </>
   );
 }
@@ -259,7 +259,7 @@ function Tip({ row, anchor }: { row: TaskRow | null; anchor: HTMLElement | null 
       {row ? (
         <>
           <p className={s.tipTitle}>
-            {row.task.number}: {row.title}
+            {row.task.id}: {row.title}
           </p>
           <dl className={s.taskTipList}>
             {row.tip.map((x) => (

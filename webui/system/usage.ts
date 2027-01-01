@@ -64,7 +64,7 @@ export function useHostMetrics(on: boolean, instance: string): { metrics: HostUs
         if (stop.signal.aborted) return;
         const pct = before && cpuPct(before, cpu);
         before = cpu;
-        setMetrics((m) => ({ cpu: pct ?? m?.cpu ?? null, cores: cpu.cores, memory, storage, at: Date.now() }));
+        setMetrics((m) => ({ cpu: pct ?? m?.cpu ?? null, cores: cpu.core_count, memory, storage, at: Date.now() }));
         setFailed(false);
       } catch (e) {
         if (stop.signal.aborted) return;
@@ -160,7 +160,7 @@ export type Meter = {
   left: number | null;
   /** リセットの時刻を過ぎた（割合は前の期間の値） */
   passed: boolean;
-  resetsAt: number | null;
+  resetsAt: string | null;
 };
 /** 画面の 1 行。pair は Antigravity の組で、5 時間と週を 2 本の帯にする。取れない枠は null */
 export type Line = { kind: "one"; meter: Meter } | { kind: "pair"; group: AgyGroup; short: Meter | null; week: Meter | null };
@@ -177,10 +177,11 @@ function quotaLabel({ name, window_seconds: w }: Quota): string {
 }
 
 function meterOf(x: Quota, fetchedAt: string | null, now: number): Meter {
-  const left = x.resets_at === null ? null : x.resets_at - now;
+  const reset = x.resets_at === null ? null : Date.parse(x.resets_at) / 1000;
+  const left = reset === null ? null : reset - now;
   const passed = left !== null && left <= 0;
   const at = Date.parse(fetchedAt ?? "") / 1000;
-  const ideal = x.resets_at === null || passed || !x.window_seconds || !Number.isFinite(at) ? null : percent(100 - ((x.resets_at - at) / x.window_seconds) * 100);
+  const ideal = reset === null || passed || !x.window_seconds || !Number.isFinite(at) ? null : percent(100 - ((reset - at) / x.window_seconds) * 100);
   return { label: quotaLabel(x), used: percent(x.used * 100), ideal, left: passed ? null : left, passed, resetsAt: x.resets_at };
 }
 

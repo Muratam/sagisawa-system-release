@@ -8,6 +8,7 @@ namespace ComputerUse;
 /// 許可と担当はここでは確かめない。窓口（Desk.cs）が確かめた窓だけが、標準入力から 1 行の JSON で届く。
 /// 裏の画面の中では、マウスとキーの実入力も行う（Input.cs）。
 /// 相手を変える操作では、変える直前に Begun の行を先に返す。途中で終わらされたとき、窓口は、届いたかもしれないかをこれで見分ける。
+/// 操作の位置と種類（Mark.cs）も、応答の前に 1 行ずつ知らせる。
 /// </summary>
 static class Work
 {
@@ -17,7 +18,7 @@ static class Work
     {
         using var input = new StreamReader(Console.OpenStandardInput());
         using var output = Console.OpenStandardOutput();
-        var elements = new Lazy<Elements>(() => new Elements());
+        var elements = new Lazy<Elements>(() => new Elements(mark => Send(JsonSerializer.SerializeToUtf8Bytes(new { mark }))));
         void Send(byte[] line)
         {
             output.Write([.. line, (byte)'\n']);

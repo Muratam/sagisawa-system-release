@@ -13,7 +13,7 @@ import s from "./system.module.css";
 export function StartForm({ sys, hosts, active, onOpen }: { sys: System; hosts: readonly Host[]; active: boolean; onOpen: Open }) {
   const { state, begin, chooseProvider } = sys;
   const { provider, capabilities } = state;
-  const choices = state.catalog?.find((x) => x.provider === provider)?.choices;
+  const choices = state.catalog?.find((x) => x.provider === provider)?.selection;
   // モデルとエフォートは選んだ中身のもの。中身が替わったら、前の入力は使わない
   const [last, setLast] = useState<{ provider: Provider; chosen: Partial<Choice> } | null>(null);
   const chosen = last && last.provider === provider ? last.chosen : {};

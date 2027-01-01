@@ -214,7 +214,7 @@ const aimed = (given) => KEYS.some((key) => key in given);
 
 function query(selector) {
   try {
-    return [...document.querySelectorAll(selector)];
+    return [...document.querySelectorAll(selector)].filter((el) => el.localName !== STAGE);
   } catch {
     throw new Refused("selector");
   }

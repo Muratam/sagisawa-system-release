@@ -9,6 +9,7 @@ from runtime import Control, platform
 from runtime.adaptors import capabilities, signed_out
 from runtime.conversations.manager import Conversations
 from runtime.handover import CONTEXT
+from runtime.shape import rename
 from runtime.work import UNLIMITED
 from .base import Error, Guest, Sender
 from .spec import BASE, GAP, OPENAPI, VERSION
@@ -20,11 +21,11 @@ def _config(calls: Conversations) -> dict[str, object]:
     """有効値。上限は最後に読めた設定ファイルの値で、統括の起動と交代は組み込みの値を返す。上限の未設定は null にする。"""
     limits = calls.setup.limits
     return {
-        "limits": None if limits == UNLIMITED else asdict(limits),
+        "worker_limit": None if limits == UNLIMITED else limits.workers,
         "failure": calls.failure or None,
         "commands_failure": "\n".join(calls.commands.failures) or None,
         "handover": {"context": CONTEXT},
-        "supervisor": {"start": True, "resume": True},
+        "supervisor": {"auto_start": True, "auto_resume": True},
     }
 
 
@@ -38,10 +39,10 @@ def overview(control: Control, after: int | None) -> object:
     event, changed = events.changed(after, GAP)
     supervisor, conversations, tasks = calls.overview(changed)
     return {
-        "instance": control.instance, "event": event, "whole": changed is None,
+        "instance": control.instance, "event_id": event, "whole": changed is None,
         "restarting": control.restarting, "restarting_at": control.restarting_at, "supervisor": supervisor,
         "jobs": control.jobs.current(), "conversations": conversations,
-        **calls.partners.listing(), "requests": control.requests.listing(), "user": control.user.listing(),
+        "partners": calls.partners.rows(), "partners_failure": calls.partners.failure, "requests": control.requests.listing(), "pc_revision": control.pc.revision, "user": control.user.listing(),
         "tasks": [{**task_detail(t), "active_at": events.trace(t.number).at} for t in tasks],
     }
 
@@ -52,7 +53,7 @@ def _described(query: str) -> object:
         return OPENAPI
     name, _, path = query.partition("=")
     if name != "path":
-        raise Error(400, "不明なパラメーターです")
+        raise Error(400, "経路を絞るには path を使ってください（例 GET /openapi.json?path=/tasks）")
     known = cast(dict[str, object], OPENAPI["paths"])
     route = path if path in known else template(BASE + path)[0]
     return {**OPENAPI, "paths": {route: known[route]}}
@@ -78,10 +79,10 @@ def handle(control: Control, operation: str, query: str = "") -> object:
             raise Error(409, "実行中のコマンドがあります")
         return {"stopping": True}
     if operation == "projects":
-        return list(calls.setup.projects)
+        return {"items": list(calls.setup.projects)}
     if operation == "capabilities":
-        return [{**asdict(able), "tools": sorted(able.tools), "provider": name, "http": (http := calls.startable(name, able)),
-                 "login": http and not signed_out(name)} for name, able in capabilities().items()]
+        return {"items": [{**rename(asdict(able), {"images": "accepts_images"}), "tools": sorted(able.tools), "provider": name, "http": (http := calls.startable(name, able)),
+                           "logged_in": http and not signed_out(name)} for name, able in capabilities().items()]}
     conversations, supervisor, tasks = calls.state()
     if operation == "supervisor":
         return supervisor
@@ -90,7 +91,7 @@ def handle(control: Control, operation: str, query: str = "") -> object:
         "pid": os.getpid(), "instance": control.instance, "restarting": control.restarting,
         "conversations": conversations, "supervisor": supervisor,
         "tasks": [summary(t) for t in tasks],
-        "jobs": [j.number for j in control.jobs.running()],
+        "job_ids": [j.number for j in control.jobs.running()],
         "config": _config(calls),
     }
 
@@ -106,25 +107,25 @@ def handle_job(control: Control, operation: str, number: int, query: str) -> obj
                 raise
             raise Error(400, "出力を読み取れない位置です") from None
         return {
-            "number": number, "returncode": out.returncode, "more": out.more,
+            "job_id": number, "returncode": out.returncode, "more": out.more,
             "data": base64.b64encode(out.data).decode(), "next_offset": offset + len(out.data),
         }
     if operation == "stopJob":
-        return {"number": number, "returncode": jobs.stop(number)}
+        return {"id": number, "returncode": jobs.stop(number)}
     return jobs.detail(number)
 
 
 def handle_catalog(control: Control, operation: str, body: dict[str, object]) -> object:
     source = control.quotas if operation in ("limits", "checkLimits") else control.conversations.catalog
     if operation in ("models", "limits"):
-        return source.listing()
+        return {"items": source.listing()}
     return source.check(cast(str, body["provider"]), refresh=body.get("refresh") is True)
 
 
 def handle_partner(control: Control, operation: str, identifier: str) -> object:
     partners = control.conversations.partners
     if operation == "partners":
-        return partners.listing()
+        return {"partners_failure": partners.failure, "items": partners.rows()}
     if operation == "icon":
         return partners.icon(identifier)
     return partners.renew(identifier)
@@ -134,7 +135,7 @@ def handle_peer(control: Control, operation: str, identifier: str, sender: Sende
     if operation == "peers":
         return control.peers.listing()
     if operation == "peerRequests":
-        return control.peers.requests()
+        return {"items": control.peers.requests()}
     if operation == "peerRequest":
         return control.peers.request(identifier)
     assert not isinstance(sender, Guest)

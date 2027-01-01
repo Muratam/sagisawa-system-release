@@ -5,6 +5,7 @@ from runtime import Control, operations
 from runtime.conversations.manager import Conversations
 from runtime.history import History
 from runtime.roles import requested, return_result
+from runtime.shape import rename
 from runtime.tasks import Report, Task
 from runtime.work import Place, Stage, Target, Work, WorkerEffort
 from .base import Error, Guest, Sender
@@ -14,7 +15,7 @@ from .spec import LOCAL
 def summary(task: Task) -> dict[str, object]:
     progress = task.progress
     return {
-        "number": task.number, "supervisor": task.supervisor,
+        "id": task.number, "supervisor_id": task.supervisor,
         "completed": task.completed, "reported": task.report is not None,
         "delivered": task.delivered, "stage": task.work.stage,
         "progress": {"current": progress.current, "total": progress.total} if progress else None,
@@ -22,7 +23,7 @@ def summary(task: Task) -> dict[str, object]:
 
 
 def _report(report: Report) -> dict[str, object]:
-    return {"number": report.number, "supervisor": report.supervisor,
+    return {"supervisor_id": report.supervisor,
             "text": report.text, "round": report.round}
 
 
@@ -30,16 +31,16 @@ def task_detail(task: Task) -> dict[str, object]:
     # 入力元はランタイム内の配信判定専用。入れ子も公開項目だけを選ぶ。
     progress, report = task.progress, task.report
     return {
-        "number": task.number, "supervisor": task.supervisor, "request": task.request,
+        "id": task.number, "supervisor_id": task.supervisor, "request": task.request,
         "completed": task.completed, "delivered": task.delivered,
         "progress": {"current": progress.current, "total": progress.total,
                      "description": progress.description} if progress else None,
         "report": _report(report) if report else None,
-        "receiver": task.receiver, "reopened": task.reopened,
-        "past": [{"report": _report(p.report), "delivered": p.delivered, "receiver": p.receiver}
+        "receiver_id": task.receiver or None, "reopened": task.reopened,
+        "past": [{"report": _report(p.report), "delivered": p.delivered, "receiver_id": p.receiver or None}
                  for p in task.past],
-        "chat": task.chat, "returned": task.returned, "return_unneeded": task.return_unneeded,
-        "work": asdict(task.work), "wanted": task.wanted,
+        "chat_id": task.chat or None, "returned": task.returned, "return_unneeded": task.return_unneeded,
+        "work": rename(asdict(task.work), {"after": "after_task_ids"}), "wanted": task.wanted,
         "short": task.short or None,
     }
 
@@ -58,7 +59,7 @@ def _work(
     tasks = calls.tasks
     if operation == "conditions":
         places = tuple(Place(p["project"], tuple(p["paths"])) for p in cast(list[dict[str, Any]], body["places"]))
-        operations.set_conditions(calls, number, places, tuple(cast(list[str], body["after"])),
+        operations.set_conditions(calls, number, places, tuple(cast(list[str], body["after_task_ids"])),
                                   cast(str, body["branch"]),
                                   cast(WorkerEffort, body.get("worker_effort", Work.worker_effort)))
     elif operation == "stage":
@@ -67,13 +68,13 @@ def _work(
         requests = tuple(cast(list[str], body["pull_requests"]))
         tasks.change(number, "task.pull_requests", lambda work, _: replace(work, pull_requests=requests))
     elif operation == "question":
-        text, target = cast(str, body["text"]), cast(Target | None, body.get("target"))
+        text, target = cast(str, body["question"]), cast(Target | None, body.get("question_target"))
         tasks.change(number, "task.question",
                      lambda work, _: replace(work, question=text, question_target=target))
     elif operation == "receive":
         tasks.receive(number, sender.number, cast(int, body["round"]), http=sender.http)
     elif operation == "return":
-        if body.get("unneeded") is True:
+        if body.get("return_unneeded") is True:
             tasks.waive_return(number)
         else:
             _return(calls, number)
@@ -105,7 +106,7 @@ def handle(
     if operation == "tasks":
         if query not in ("", "completed=false"):
             raise Error(400, "絞り込みは completed=false だけです")
-        return [task_detail(t) for t in tasks.snapshot() if not (query and t.completed)]
+        return {"items": [task_detail(t) for t in tasks.snapshot() if not (query and t.completed)]}
     if operation == "task":
         return task_detail(tasks.get(number))
     assert not isinstance(sender, Guest)
@@ -113,7 +114,7 @@ def handle(
     http = sender is None or sender.http
     if operation == "create":
         assert sender is not None
-        chat = cast(str, body.get("chat", ""))
+        chat = cast(str, body.get("chat_id", ""))
         if chat:
             requested(calls, chat, http=http)
         number = tasks.create(cast(str, body["request"]), sender.number, http=http, chat=chat,

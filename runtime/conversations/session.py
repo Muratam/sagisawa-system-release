@@ -8,7 +8,9 @@ from subprocess import TimeoutExpired
 from threading import Lock
 from typing import Any, TypeVar
 
-from .. import adaptors, platform
+from mcps import shell
+
+from .. import adaptors
 from ..adaptors.base import Adaptor, Capabilities, Failure, Image, Model, Status, Unsupported
 from ..checks import Checks
 from ..commands import owner
@@ -286,7 +288,7 @@ class Conversation:
 
     def _place(self, listing: str) -> Told:
         """今の場所・登録プロジェクトの一覧・shell の説明。"""
-        return Told(str(self.cwd), str(self._files.root), *(sha256(text.encode()).hexdigest()[:16] for text in (listing, platform.SHELL_NOTE)))
+        return Told(str(self.cwd), str(self._files.root), *(sha256(text.encode()).hexdigest()[:16] for text in (listing, shell.note())))
 
     def _moved(self) -> tuple[str, Told]:
         """場所・登録プロジェクトの一覧・shell の説明のいずれかが変わったときの知らせと、伝えた後に残す記録。"""
@@ -299,7 +301,7 @@ class Conversation:
             told = replace(now, projects=now.projects if same else "")
             self.history.settle_in(told)
         # Claude と Codex は初回接続時のツール定義を使い続ける。再開した会話には説明の変更を別途知らせる。
-        note = "" if now.shell == told.shell else f"【ランタイム通知・shell の説明が変わりました】{platform.SHELL_NOTE}"
+        note = "" if now.shell == told.shell else f"【ランタイム通知・shell の説明が変わりました】{shell.note()}"
         if now == replace(told, shell=now.shell):
             return note, now
         note += "\n\n" if note else ""

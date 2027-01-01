@@ -214,7 +214,7 @@ class Jobs:
     def current(self) -> list[dict[str, object]]:
         """実行中のものと、まだどの会話にも知らせていない結果不明のもの。"""
         with self._lock:
-            return [{"number": job.number, "state": job.state, "conversation": job.origin,
+            return [{"id": job.number, "state": job.state, "conversation_id": job.origin,
                      "description": shorten(job.description, MAX_LABEL), "started_at": self.events.begun(job.number)}
                     for job in (*(self._jobs[number] for number in sorted(self._lost)), *self.running())]
 
@@ -277,9 +277,9 @@ class Jobs:
             except FileNotFoundError:
                 size = None
             return {
-                "number": number, "state": job.state, "returncode": job.returncode,
+                "id": number, "state": job.state, "returncode": job.returncode,
                 "command": job.command or None,
-                "description": shorten(job.description, MAX_LABEL), "conversation": job.origin,
+                "description": shorten(job.description, MAX_LABEL), "conversation_id": job.origin,
                 "started_at": times.get("job.started"),
                 # 結果不明では終わった時刻も分からない。job.unknown の時刻は次の起動時のもの。
                 "finished_at": times.get("job.finished") or times.get("job.failed"),

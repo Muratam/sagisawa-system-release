@@ -33,9 +33,6 @@ from .processes import Process, find, library, lineage
 
 NAME = "macos"
 TRAITS = (NAME, "linux")  # 指示文の linux の節は、bash で動かす OS のためのもの。
-SHELL_INTRO = "Bash でコマンドを実行する。"
-SHELL_TIPS = ("\n標準のコマンドは BSD 版で、sed -i や date -d などの書き方が GNU 版と違い、timeout と setsid はない。"
-              "bash は 3.2 のことがあり、連想配列と mapfile は使えない。")
 CLAUDE_DENY, CLAUDE_STRICT = tuple[str, ...](), False
 CERTIFICATES = "/etc/ssl/cert.pem"  # python.org の Python は、別の操作をするまで証明書を持たないので、OS のものも使う。
 CODEX_VARIABLES = "HOME", "PATH", "LANG", "TMPDIR"
@@ -95,7 +92,7 @@ class _Child(subprocess.Popen[bytes]):
 # 孤児の責任者は、責任者が動いている間しか分からないため。trap の : は、中で動かすコマンドには受け継がれない。
 _KEEPER = """trap : HUP INT TERM PIPE
 exec 8>&2 2>/dev/null
-"$0" -c "$1" 2>&8 8>&- 9>&-
+"$@" 2>&8 8>&- 9>&-
 echo $? >&9
 while :; do kill -STOP $$; done"""
 
@@ -111,7 +108,7 @@ class _Command(_Child):
         self._done, self._write = os.pipe()
         finalize(self, os.close, self._done)
         try:
-            super().__init__(["/bin/sh", "-c", _KEEPER, args[0], args[-1]], env=env, **options)
+            super().__init__(["/bin/sh", "-c", _KEEPER, "sh", *args], env=env, **options)
         finally:
             os.close(self._write)
 
@@ -433,7 +430,7 @@ def metrics() -> dict[str, dict[str, int]]:
     # アクティビティモニタの「使用済みメモリ」と同じ: アプリ（消せる分を除く）・確保済み・圧縮
     used = (pages[35] - pages[22] + pages[3] + pages[32]) * os.sysconf("SC_PAGE_SIZE")
     return {
-        "cpu": {"busy": user + system + nice, "total": user + system + nice + idle, "cores": os.cpu_count() or 1},
+        "cpu": {"busy": user + system + nice, "total": user + system + nice + idle, "core_count": os.cpu_count() or 1},
         "memory": {"used": used, "total": total},
         "storage": posix.storage(),
     }

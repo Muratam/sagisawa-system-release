@@ -16,6 +16,7 @@ sealed class Streams
     const int Answer = 10 * 1000;  // 合成役の応答を待つ時間（ミリ秒）。過ぎたら、固まったとみなして起動し直す。
     const int Picture = 8 * 1000;  // 1 コマを待つ時間（ミリ秒）。頼んだ側は 10 秒で諦める。長く待たせると、ランタイムが操作プログラムの全体を終わらせる。
     const int Steady = 60 * 1000;  // これだけ動き続けたら（ミリ秒）、起動し直すまでの時間を最初に戻す。
+    const int Pace = 100;  // 移動・ドラッグの途中・入力だけを知らせる間隔（ミリ秒）
     static readonly int[] Pauses = [0, 1000, 5000, 30000];  // 続けて落ちたときに、起動し直すまで待つ時間（ミリ秒）
 
     static readonly (string, string) Halted = ("denied", "stopped_by_user");
@@ -35,12 +36,13 @@ sealed class Streams
         public (Sight Sight, bool Back)? Window;  // 番号から決めた窓。まだなら null
         public (string Status, string Reason)? End;  // 次の PUT まで戻らない
         public bool Asked;  // 許可を尋ねた。
+        public Trail? Trail;  // 最近の操作。知らせる間だけ持つ。
     }
 
     readonly Desk desk;
     readonly Permits permits;
     readonly Back back;
-    readonly Func<Choice> choice;
+    readonly Func<bool> connected;
     readonly Action<string, byte[]> report;
     readonly BlockingCollection<Action> orders = [];
     readonly string pin = Guid.NewGuid().ToString("N");
@@ -49,6 +51,8 @@ sealed class Streams
     readonly Dictionary<string, Source> sources = [];
     readonly HashSet<string> stopped = [];  // 本人が止めた配信とソースの番号。want から消えても忘れない。管理するホストとしばらく切れた後で、同じ番号がまた届いても、始め直さないため。
     Shown shown = new([], [], null);
+    long acted;  // 最後の操作の時刻（Unix 時刻、ミリ秒）。時計が戻っても、必ず増やす。
+    long paced;  // 操作を最後に知らせた時刻（Stopwatch）
     string? fed;  // 起動を頼み終えた裏の取得役の、パイプの名前
 
     // 合成役
@@ -58,18 +62,19 @@ sealed class Streams
     int failures;
     long began, retry;
 
-    /// <summary>トレイに出す、配信の数と、AI が最後に見た時刻。</summary>
+    /// <summary>本人に見せる、配信の数と、AI が最後に見た時刻。</summary>
     public (int Count, DateTime? Seen) Now { get; private set; }
 
     /// <summary>Now が変わった。</summary>
     public event Action? Changed;
 
-    /// <summary>choice は、本人が選んだ状態。report には、管理するホストの名前と have を渡す。</summary>
-    public Streams(Desk desk, Permits permits, Back back, Func<Choice> choice, Action<string, byte[]> report)
+    /// <summary>connected は、本人が接続しているか。report には、管理するホストの名前と have を渡す。</summary>
+    public Streams(Desk desk, Permits permits, Back back, Func<bool> connected, Action<string, byte[]> report)
     {
-        (this.desk, this.permits, this.back, this.choice, this.report) = (desk, permits, back, choice, report);
+        (this.desk, this.permits, this.back, this.connected, this.report) = (desk, permits, back, connected, report);
         permits.Changed += Refresh;
         back.Changed += Refresh;
+        desk.Watch(Show);
         new Thread(Run) { IsBackground = true }.Start();
     }
 
@@ -109,23 +114,42 @@ sealed class Streams
         return Reply.Open(answer.Result);
     }
 
-    /// <summary>本人がトレイで止めた。同じ番号では、もう始めない。止めたことは、want に載っている間、have で返し続ける。</summary>
-    public void Stop() => orders.Add(() =>
+    /// <summary>本人が止めた。Now に出るまで待つ。同じ番号では、もう始めない。止めたことは、want に載っている間、have で返し続ける。</summary>
+    public void Stop()
     {
-        foreach (var (key, source) in sources)
+        var done = new ManualResetEventSlim();
+        orders.Add(() =>
         {
-            source.End ??= Halted;
-            stopped.Add(key);
-            permits.Leave(key);
+            foreach (var (key, source) in sources)
+            {
+                source.End ??= Halted;
+                stopped.Add(key);
+                permits.Leave(key);
+            }
+            stopped.UnionWith(managers.Values.SelectMany(each => each.Want.Streams).Select(each => each.Id));
+            Settle();
+            done.Set();
+        });
+        done.Wait(Answer);
+    }
+
+    /// <summary>操作の位置と種類を、合成役に渡し、頼まれたソースでは覚える。取らせていない窓の分は、合成役が捨てる。</summary>
+    void Show(bool back, Mark mark) => orders.Add(() =>
+    {
+        acted = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), acted + 1);
+        foreach (var (key, source) in sources.Where(each => each.Value.Window is { } window && (window.Back, window.Sight.Identity.Handle) == (back, mark.Window)))
+        {
+            if (mark.Gesture != Gesture.Cancel)
+                link?.Tell("mark", new { source = key, mark });
+            source.Trail?.Add(mark, acted);
         }
-        stopped.UnionWith(managers.Values.SelectMany(each => each.Want.Streams).Select(each => each.Id));
     });
 
     void Run()
     {
         while (true)
         {
-            if (orders.TryTake(out var order, managers.Count > 0 ? 1000 : Timeout.Infinite))
+            if (orders.TryTake(out var order, Rest()))
                 do
                     order();
                 while (orders.TryTake(out order));
@@ -134,6 +158,9 @@ sealed class Streams
             Settle();
         }
     }
+
+    /// <summary>次に見直すまでの時間（ミリ秒）。間引いた操作があれば、知らせてよくなるまで。</summary>
+    int Rest() => managers.Count == 0 ? Timeout.Infinite : sources.Values.Any(each => each.Trail is { Waiting: true }) ? (int)Math.Ceiling(Math.Max(0, Pace - Stopwatch.GetElapsedTime(paced).TotalMilliseconds)) : 1000;
 
     // --- 今の want・許可・様子に合わせる ---
 
@@ -151,9 +178,10 @@ sealed class Streams
                 Bind(sources[want.Key] = new(want));
         var states = sources.ToDictionary(each => each.Key, each => Judge(each.Value));
         Direct([.. streams.Where(each => !stopped.Contains(each.Id))], [.. sources.Values.Where(each => Takes(each, states[each.Want.Key]))]);
+        Trace(wanted, states);
         foreach (var (from, manager) in managers.ToList())
         {
-            var have = JsonSerializer.SerializeToUtf8Bytes(new Have([.. manager.Want.Sources.Select(each => each.Type == "computer_use" ? states[each.Key] : Received(each.Key))], [.. manager.Want.Streams.Select(State)]), Wire.Names);
+            var have = JsonSerializer.SerializeToUtf8Bytes(new Have([.. manager.Want.Sources.Select(each => each.Type == "computer_use" ? states[each.Key] with { Pointer = sources[each.Key].Trail?.Told } : Received(each.Key))], [.. manager.Want.Streams.Select(State)]), Wire.Names);
             if (manager.Told is null || !have.AsSpan().SequenceEqual(manager.Told))
                 report(from, manager.Told = have);
             if (manager.Want is { Sources.Length: 0, Streams.Length: 0 })
@@ -165,6 +193,24 @@ sealed class Streams
             return;
         Now = now;
         Changed?.Invoke();
+    }
+
+    /// <summary>操作を覚えるのを、今の want と様子に合わせ、知らせる時が来た分を have に載せる。載せてはいけなくなったソースの分は、すぐに捨てる。</summary>
+    void Trace(Dictionary<string, WantSource> wanted, Dictionary<string, HaveSource> states)
+    {
+        foreach (var (key, source) in sources)
+        {
+            var state = states[key];
+            source.Trail = wanted[key].Pointer && Takes(source, state) ? source.Trail ?? new() : null;
+            if (source.Trail is { } trail && state is { Width: { } width, Height: { } height })
+                trail.Size = new(width, height);
+        }
+        var trails = sources.Values.Select(each => each.Trail).OfType<Trail>().ToList();
+        if (!trails.Any(each => each.Urgent) && (!trails.Any(each => each.Waiting) || Stopwatch.GetElapsedTime(paced).TotalMilliseconds < Pace))
+            return;
+        paced = Stopwatch.GetTimestamp();
+        foreach (var trail in trails)
+            trail.Tell();
     }
 
     /// <summary>番号から窓を決める。以後は番号を見ない。前の起動で決めたものなら、同じ番号でも別の窓なので使わない。</summary>
@@ -215,10 +261,10 @@ sealed class Streams
             return End("denied", "declined");
         if (bound.Back && back.State == Back.Stage.Closed)
             return End("unavailable", "gone");
-        if (choice() is var chosen and not Choice.Connected)
+        if (!connected())
         {
-            source.Asked = false;  // 緊急停止は、尋ねていたことを取り消す。つながったら、尋ね直す。
-            return State("disconnected", chosen == Choice.Stopped ? "stopped" : "off");
+            source.Asked = false;  // 停止は、尋ねていたことを取り消す。つながったら、尋ね直す。
+            return State("disconnected", "off");
         }
         if (level < Level.Read)
         {

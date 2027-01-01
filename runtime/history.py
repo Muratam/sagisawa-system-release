@@ -10,8 +10,9 @@ from uuid import uuid4
 from .adaptors.base import BUILTIN, Failure
 from .details import Details, Run
 from .events import Events
-from .metadata import BOOT, HANDOVER, NOTE, Metadata, Response, key
-from .steps import MAX_LABEL, MAX_STEPS, MAX_TEXT, Step, Turn, check_line, label, now, shorten
+from .metadata import BOOT, HANDOVER, NOTE, Metadata, Response, key, shown
+from .shape import rename
+from .steps import MAX_LABEL, MAX_STEPS, MAX_TEXT, Step, Turn, check_line, iso, label, now, shorten
 
 _TITLE = 30  # 最初の発言から作る題の文字数
 _PAGE = 50  # 経過に残さなかった実行の一覧で、一度に返す件数
@@ -306,11 +307,11 @@ class History:
         with self._lock, self._events.settle():
             self._put_connection(replace(self.connection, model=model or self.connection.model,
                                          effort=effort or (applied if self.connection.effort else "")))
-            self._settled = dict(event=self._events.emit("conversation.settings", conversation=self.id), ok=True)
+            self._settled = dict(event_id=self._events.emit("conversation.settings", conversation=self.id), ok=True)
 
     def unchanged(self) -> None:
         with self._lock, self._events.settle():
-            self._settled = dict(event=self._events.emit("conversation.settings_failed", conversation=self.id), ok=False)
+            self._settled = dict(event_id=self._events.emit("conversation.settings_failed", conversation=self.id), ok=False)
 
     @property
     def resumable(self) -> bool:
@@ -337,8 +338,10 @@ class History:
             return self._detail()
 
     def _detail(self) -> dict[str, object]:
-        return dict(id=self.id, number=self.number, role=self.role, provider=self.provider,
-                    running=self._running, messages=len(self._messages), resumable=self.resumable,
+        return dict(id=self.id, role=self.role, provider=self.provider,
+                    task_id=self.number if self.role in ("worker", "reviewer") else None,
+                    partner_id=self.number if self.role == "partner" else None,
+                    running=self._running, message_count=len(self._messages), resumable=self.resumable,
                     model=self.connection.model, effort=self.connection.effort,
                     writable=self.http and self._running,
                     activity=self._activity if self._running else None, link=self.link, archived=self.archived,
@@ -366,12 +369,12 @@ class History:
             if not self._running and (mine := [m for m in lost if m.source == "user"]):
                 turn = self._turns[mine[0].id]
                 left = dict(count=len(mine), first=dict(
-                    id=mine[0].id, status=mine[0].status, reason=turn.reason or None, resets_at=turn.resets_at,
+                    id=mine[0].id, status=mine[0].status, reason=turn.reason or None, resets_at=iso(turn.resets_at),
                     received_at=turn.received_at, started_at=turn.started_at))
             trace = self._events.trace(self.id)
             return dict(
-                self._detail(), waiting=[m.id for m in waiting], bad=lost[-1].status if lost else None, left=left,
-                active_at=trace.at, revision=trace.revision, started=trace.started, settled=self._settled, task=task)
+                self._detail(), waiting_message_ids=[m.id for m in waiting], bad=lost[-1].status if lost else None, left=left,
+                active_at=trace.at, changed_event_id=trace.revision, started_event_id=trace.started, settled=self._settled, task=task)
 
     def shown(self) -> bool:
         """画面が最初に読む会話か。表の統括、未完了のタスクの会話、有効なパートナーの今の会話は、呼ぶ側で足す。"""
@@ -393,12 +396,17 @@ class History:
             chosen = self._messages if numbers is None else [self._messages[n - 1] for n in sorted(numbers)]
             return [dict(id=m.id, source=m.source, text=m.text, status=m.status, answer=m.answer,
                          received_at=t.received_at, started_at=t.started_at, finished_at=t.finished_at,
-                         reason=t.reason or None, resets_at=t.resets_at, steps=len(t.steps), sender=m.sender,
-                         added=m.sent and m.id in self._added, extra=any(s.kind in ("steer", "late") for s in t.steps),
-                         reply=dict(state=r.state, conversation=r.conversation, message=r.message) if r else None,
-                         **({"metadata": m.metadata} if m.metadata else {}),
+                         reason=t.reason or None, resets_at=iso(t.resets_at), step_count=len(t.steps), sender_id=m.sender,
+                         has_added=m.sent and m.id in self._added, extra=any(s.kind in ("steer", "late") for s in t.steps),
+                         reply=dict(state=r.state, conversation_id=r.conversation, message_id=r.message) if r else None,
+                         **({"metadata": shown(m.metadata)} if m.metadata else {}),
                          **({"response_metadata": m.response} if m.response else {}))
                     for m in chosen for t, r in ((self._turns[m.id], self._replies.get(m.id)),)]
+
+    def bodies(self) -> list[tuple[int, str, str, str, str]]:
+        """検索に使う、発言の番号・発言元・本文・返答・受付時刻。"""
+        with self._lock:
+            return [(m.id, m.source, m.text, m.answer or "", self._turns[m.id].received_at) for m in self._messages]
 
     def prompt(self) -> dict[str, object]:
         """今のセッションに実際に渡した指示文（text）・ツールの定義（tools）・ユーザーの発言に付けた印（mark）。
@@ -433,19 +441,19 @@ class History:
                      if saved["message"] == number), [])
 
     def progress(self, number: int | None = None) -> dict[str, object]:
-        """指定した発言の経過。省略したら処理中の発言で、なければ message は None。"""
+        """指定した発言の経過。省略したら処理中の発言で、なければ message_id は None。"""
         with self._lock:
             number = number or self._current()
             if number is None:
-                return dict(conversation=self.id, message=None, status=None, draft="", steps=[], omitted=0, hidden=0)
+                return dict(conversation_id=self.id, message_id=None, status=None, draft="", steps=[], omitted_count=0, hidden_count=0)
             if number > len(self._messages):
                 raise KeyError(number)
             turn, detailed = self._turns[number], self._known().get(number, set())
             message = self._messages[number - 1]
-            return dict(conversation=self.id, message=number, status=message.status,
+            return dict(conversation_id=self.id, message_id=number, status=message.status,
                         **({"response_metadata": message.response} if message.response else {}),
-                        draft=turn.draft, omitted=turn.omitted, hidden=sum(n > MAX_STEPS for n in detailed),
-                        steps=[{**asdict(step), "detail": step.kind == "tool" and step.id in detailed}
+                        draft=turn.draft, omitted_count=turn.omitted, hidden_count=sum(n > MAX_STEPS for n in detailed),
+                        steps=[{**rename(asdict(step), {"job": "job_id"}), "detail": step.kind == "tool" and step.id in detailed}
                                for step in turn.steps])
 
     def _known(self) -> dict[int, set[int]]:
@@ -463,13 +471,13 @@ class History:
             waiting = use is not None and self._running and (
                 use.called and not use.returned or self._messages[number - 1].status == "pending" and not use.ended)
         data, more, lost, pending = self._details.read(run, offset)
-        return dict(data=data, more=more, lost=lost, open=waiting or pending)
+        return dict(data=data, more=more, lost_count=lost, open=waiting or pending)
 
     def blob(self, name: str, offset: int) -> dict[str, object]:
         if self._details is None:
             raise KeyError(name)
         data, more = self._details.blob(self.id, name, offset)
-        return dict(data=data, more=more, lost=0, open=False)
+        return dict(data=data, more=more, lost_count=0, open=False)
 
     def hidden(self, number: int, after: int) -> dict[str, object]:
         """経過に残さなかった実行の一覧。"""
@@ -478,7 +486,7 @@ class History:
                 raise KeyError(number)
             left = sorted(n for n in self._known().get(number, set()) if n > max(after, MAX_STEPS))
         page = [Run(self.id, number, step) for step in left[:_PAGE]]
-        return dict(rows=[dict(step=run.number, **self._details.head(run)) for run in page] if self._details else [],
+        return dict(items=[dict(id=run.number, **self._details.head(run)) for run in page] if self._details else [],
                     more=len(left) > _PAGE)
 
     def accept(

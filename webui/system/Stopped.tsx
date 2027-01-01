@@ -14,7 +14,7 @@ import s from "./system.module.css";
 /** 今の統括が止まっているか（call が null なら、一度もいない） */
 export const isDown = (sys: System, call: Call | null): boolean => {
   const lead = sys.state.status?.supervisor;
-  return !!lead && !lead.front_running && (call === null || lead.front === call.number);
+  return !!lead && !lead.front_running && (call === null || lead.front_id === call.id);
 };
 
 /** 今の統括が止まっている間の入力欄。書けるが送れない */
@@ -33,7 +33,7 @@ export function Stopped({ sys, call }: { sys: System; call: Call | null }) {
   const past = !!call && !!lead && isReplaced(call, lead);
   // パートナーの前の会話は、読むだけ
   const partner = call && partnerOf(call, state.status);
-  const replaced = !!call && isPartner(call) && partner?.conversation !== call.id;
+  const replaced = !!call && isPartner(call) && partner?.conversation_id !== call.id;
   const none = supervisor && !!lead && !lead.front_running && !lead.handover;
   const what = !supervisor ? "この会話は終わっている" : !call ? "統括がいない" : none ? "統括は止まっている" : "この統括は終わっている";
   const draft = call && !isDown(sys, call) ? state.drafts[call.id] : "";
@@ -42,7 +42,7 @@ export function Stopped({ sys, call }: { sys: System; call: Call | null }) {
   // 止まっている表だけに出す。能力をまだ読めていない間は、再開できないとは限らない
   const stuck = none && isDown(sys, call) && (!call || (!!state.capabilities && !!resumeBlock(call, state.capabilities)));
   // 再開は受け付けられたのに、発言の前に接続が終わった
-  const fell = !!call && !call.running && state.resumed[call.id] === call.messages && state.acting !== call.id;
+  const fell = !!call && !call.running && state.resumed[call.id] === call.message_count && state.acting !== call.id;
   // 過去の統括を再開すると、表を引き継げる
   const others = stuck && state.calls.some((c) => c.role === "supervisor" && c.id !== call?.id && !c.running && !resumeBlock(c, state.capabilities));
   if (past && !failed && !files && !draft?.trim()) return null;
@@ -64,7 +64,7 @@ export function Stopped({ sys, call }: { sys: System; call: Call | null }) {
           ))}
           <p>使えるようになると、統括が自動で始まる。</p>
         </>
-      ) : stuck ? <p>{serverHelp(call)}{others ? "「作業中の履歴」の「統括」から、過去の統括を再開してもよい。" : ""}</p> : null}
+      ) : stuck ? <p>{serverHelp(call)}{others ? "「履歴」の「統括」から、過去の統括を再開してもよい。" : ""}</p> : null}
       {failed ? (
         <p className={s.bad} role="alert">
           {failed}
@@ -106,7 +106,7 @@ function Resume({ sys, call, fell }: { sys: System; call: Call; fell: boolean })
   if (!state.status) return null;
   if (block) return <p className={s.note}>{block}</p>;
   // 開いたときの選択中は前回の設定。変えなければ指定せずに再開する
-  const choices = chosen ? state.heads[call.id]?.choices : undefined;
+  const choices = chosen ? state.heads[call.id]?.selection : undefined;
   const pick = choices && chosen ? pickOf(choices, chosen) : call;
   const running = state.acting === call.id;
   const role = resumeRole(call, state.status.supervisor);
@@ -117,7 +117,7 @@ function Resume({ sys, call, fell }: { sys: System; call: Call; fell: boolean })
           再開後に接続が終わった
         </p>
       ) : null}
-      {role && state.status.supervisor.front !== call.number ? <p className={s.note}>再開すると、{role}</p> : null}
+      {role && state.status.supervisor.front_id !== call.id ? <p className={s.note}>再開すると、{role}</p> : null}
       <div className={s.bannerRow}>
         <button type="button" disabled={!canAct(sys) || state.acting !== null} title={whyNot(sys)} onClick={() => void resume(call.id, choices ? diffOf(choices, pick) : KEEP)}>
           {running ? "再開中…" : `続きから起動（${shortName(call)}・${[providerName(call.provider), pick.model, pick.effort].filter(Boolean).join(" ")}）`}

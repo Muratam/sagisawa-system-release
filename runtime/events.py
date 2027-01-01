@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from threading import Condition
 from typing import Any, NamedTuple
@@ -17,6 +17,11 @@ class Trace(NamedTuple):
     revision: int = 0  # 休止と復帰を除いた最後のイベント
     started: int = 0  # 最後の起動か再開のイベント
     stopped: int = 0  # 最後の終了のイベント
+
+
+def shown(event: Mapping[str, object]) -> dict[str, object]:
+    """API に出す形。保存と内部では、参照先の名前に _id を付けない。"""
+    return {f"{name}_id" if name in ("conversation", "message", "task", "job") else name: value for name, value in event.items()}
 
 
 class Events:

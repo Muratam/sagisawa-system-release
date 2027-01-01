@@ -17,7 +17,7 @@ export function Partners(list: ListProps) {
   const [past, setPast] = useState(false);
   const rows = hosts.flatMap((host) => partnersOf(host).map((p) => ({ host, p })));
   const broken = hosts.flatMap((host) => (host.sys.state.status?.partners_failure ? [{ host, why: host.sys.state.status.partners_failure }] : []));
-  const old = past ? mixCalls(hosts, isPartner).filter(({ host, call }) => !partnersOf(host).some((p) => p.conversation === call.id)) : [];
+  const old = past ? mixCalls(hosts, isPartner).filter(({ host, call }) => !partnersOf(host).some((p) => p.conversation_id === call.id)) : [];
   if (!hosts.some(readNow)) return null;
   return (
     <nav className={s.list} aria-label="パートナーのリスト">
@@ -52,7 +52,7 @@ export function Partners(list: ListProps) {
 function PartnerRow({ host, sel, p, onOpen, onFace }: ListProps & { host: Host; p: Partner }) {
   const { sys, tag } = host;
   const icon = useIcon(sys, p);
-  const call = sys.state.calls.find((c) => c.id === p.conversation);
+  const call = sys.state.calls.find((c) => c.id === p.conversation_id);
   const face = <PartnerFace icon={icon} className={s.face} />;
   const down = isCut(host);
   const state = partnerState(p, call, sys.state.status);

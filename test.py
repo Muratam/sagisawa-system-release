@@ -26,11 +26,12 @@ from runtime.adaptors.base import Failure, Options, Status
 from runtime.adaptors.claude import Claude, _arguments
 from runtime.adaptors.codex import _check_servers, _check_thread, _launch
 from runtime.api import chrome
-from runtime.api.base import Error, Guest
-from runtime.api.routes import STRAY, dispatch, forward
+from runtime.api.base import Driver, Error, Guest
+from runtime.api.routes import STRAY, choose_host, dispatch, forward
+from runtime.api.spec import ROUTES
 from runtime.browse import CLOSED, Refused, answer
 from runtime.config import Config, Environment, load
-from runtime.conversations.instructions import role_instructions
+from runtime.conversations.instructions import Prompts
 from runtime.events import Events
 from runtime.files import safe_name
 from runtime.handover import step
@@ -85,15 +86,15 @@ class OperationTest(unittest.TestCase):
         """タスクの作成と完了は会話からだけ受け付け、会話からの操作は役割と担当に限り、担当やユーザーを名乗らせない。"""
         progress = dict(current=1, total=2, description="作業")
         for sender, method, path, body in (
-            (None, "POST", "tasks/T1/complete", dict(supervisor="SV1")),
-            (self.chat, "POST", "tasks", dict(request="x", supervisor="SV1")),
-            (self.front, "POST", "tasks", dict(request="x", supervisor="SV2")),
-            (self.worker, "POST", "tasks/T1/complete", dict(supervisor="SV1")),
-            (self.front, "POST", "tasks/T2/complete", dict(supervisor="SV2")),
+            (None, "POST", "tasks/T1/complete", dict(supervisor_id="SV1")),
+            (self.chat, "POST", "tasks", dict(request="x", supervisor_id="SV1")),
+            (self.front, "POST", "tasks", dict(request="x", supervisor_id="SV2")),
+            (self.worker, "POST", "tasks/T1/complete", dict(supervisor_id="SV1")),
+            (self.front, "POST", "tasks/T2/complete", dict(supervisor_id="SV2")),
             (self.worker, "PUT", "tasks/T2/progress", progress),
             (self.reviewer, "POST", "tasks/T1/report", dict(text="x")),
             (self.worker, "POST", "tasks/T1/cleanup", dict(discard_ignored=True)),
-            (self.worker, "POST", "conversations", dict(provider="claude", role="worker", task="T1")),
+            (self.worker, "POST", "conversations", dict(provider="claude", role="worker", task_id="T1")),
             (self.chat, "POST", "conversations", dict(provider="claude", role="supervisor")),
             (self.worker, "POST", "conversations/SV1/resume", {}),
             (self.worker, "POST", "restart", {}),
@@ -367,17 +368,17 @@ class NeedsUserTest(_Connected):
         return listed
 
     def ask(self) -> None:
-        self.assertEqual(self.call("POST", "messages", dict(to="C1", text="確認", needs_user=True), "SV1"), 202)
+        self.assertEqual(self.call("POST", "self/messages", dict(to="C1", text="確認", needs_user=True), "SV1"), 202)
 
     def test_changes(self) -> None:
         """本人の対応を求めたときに付き、本人の発言かアーカイブで消える。断られた発言や、ほかの発言では変わらない。"""
         ask, say = dict(to="C1", text="x", needs_user=True), dict(text="x")
         for lit, method, path, body, caller, code in (
-            (False, "POST", "messages", dict(ask, to="supervisor"), "C1", 403), (False, "POST", "messages", dict(ask, needs_user=False), "SV1", 202),
-            (True, "POST", "messages", ask, "SV1", 202), (True, "POST", "messages", dict(to="C1", text="x"), "SV1", 202),
-            (True, "POST", "conversations/C1/messages", say, "SV1", 403), (True, "POST", "conversations/C1/messages", dict(text="x", files=["F9"]), None, 404),
+            (False, "POST", "self/messages", dict(ask, to="supervisor"), "C1", 403), (False, "POST", "self/messages", dict(ask, needs_user=False), "SV1", 202),
+            (True, "POST", "self/messages", ask, "SV1", 202), (True, "POST", "self/messages", dict(to="C1", text="x"), "SV1", 202),
+            (True, "POST", "conversations/C1/messages", say, "SV1", 403), (True, "POST", "conversations/C1/messages", dict(text="x", file_ids=["F9"]), None, 404),
             (True, "PUT", "conversations/C1/archive", dict(archived=True), "SV1", 403), (True, "PUT", "conversations/C1/archive", dict(archived=False), None, 200),
-            (False, "POST", "conversations/C1/messages", say, None, 202), (True, "POST", "messages", ask, "SV1", 202),
+            (False, "POST", "conversations/C1/messages", say, None, 202), (True, "POST", "self/messages", ask, "SV1", 202),
             (False, "PUT", "conversations/C1/archive", dict(archived=True), None, 200), (False, "PUT", "conversations/C1/archive", dict(archived=False), None, 200),
         ):
             with self.subTest(path=path, body=body, caller=caller):
@@ -397,12 +398,12 @@ class NeedsUserTest(_Connected):
             conversation.send("依頼")
             self.assertTrue(self.busy.wait(5))
             if name != "AN1":
-                self.assertEqual(self.call("PUT", "response/metadata", dict(needs_user=True), name), 200)
+                self.assertEqual(self.call("PUT", "self/response/metadata", dict(needs_user=True), name), 200)
             self.assertEqual(self.waiting(), ["C1"] if name == "C1" else [])
-        self.assertEqual((self.call("PUT", "response/metadata", dict(needs_user=False), "C1"), self.waiting()), (200, ["C1"]))
+        self.assertEqual((self.call("PUT", "self/response/metadata", dict(needs_user=False), "C1"), self.waiting()), (200, ["C1"]))
         for passed in (False, True):
             conversation._wake().steer.return_value = passed  # type: ignore[attr-defined]
-            self.assertEqual(self.call("POST", "conversations/C1/steer", dict(message=1, text="x")), 202)
+            self.assertEqual(self.call("POST", "conversations/C1/steer", dict(message_id=1, text="x")), 202)
             conversation._controls.submit(lambda: None).result(5)
             self.assertEqual(self.waiting(), [] if passed else ["C1"])
 
@@ -441,25 +442,25 @@ class OverviewTest(_Connected):
 
     def read(self) -> None:
         """画面と同じように、全体なら入れ替え、差分なら番号ごとに重ねる。"""
-        new = self.call("GET", f"overview?after={self.seen['event']}" if self.seen else "overview")
+        new = self.call("GET", f"overview?after={self.seen['event_id']}" if self.seen else "overview")
         old = {} if new["whole"] else self.seen
         self.seen = {**new, "conversations": {**old.get("conversations", {}), **{c["id"]: c for c in new["conversations"]}},
-                     "tasks": {**old.get("tasks", {}), **{t["number"]: t for t in new["tasks"]}}}
+                     "tasks": {**old.get("tasks", {}), **{t["id"]: t for t in new["tasks"]}}}
 
     def differs(self) -> object:
         """重ねた状態と、取り直した全体か一覧とで、違う値。"""
         held, whole = self.seen, self.call("GET", "overview")
-        now = {**{c["id"]: c for c in self.call("GET", "conversations")}, **{t["number"]: t for t in self.call("GET", "tasks")}}
-        for name in ("instance", "event", "restarting", "restarting_at", "supervisor", "jobs"):
+        now = {**{c["id"]: c for c in self.call("GET", "conversations")["items"]}, **{t["id"]: t for t in self.call("GET", "tasks")["items"]}}
+        for name in ("instance", "event_id", "restarting", "restarting_at", "supervisor", "jobs"):
             if held[name] != whole[name]:
                 return name, held[name], whole[name]
         lost = [job.number for job in self.mcp.jobs.records() if job.state == "unknown" and job.missed]
-        if [job["number"] for job in held["jobs"] if job["state"] == "unknown"] != lost:
+        if [job["id"] for job in held["jobs"] if job["state"] == "unknown"] != lost:
             return "jobs", held["jobs"], lost
         if odd := [c for c in now.values() if c.get("left") and (c["running"] or not c["bad"])]:
             return "left があるのに、稼働中か bad がない", odd
-        for name, key in (("conversations", "id"), ("tasks", "number")):
-            fresh = {item[key]: item for item in whole[name]}
+        for name in ("conversations", "tasks"):
+            fresh = {item["id"]: item for item in whole[name]}
             for number in fresh.keys() | held[name].keys():
                 want = fresh.get(number) or {**now[number], **({"active_at": self.control.events.trace(number).at} if name == "tasks" else {})}
                 if held[name].get(number) != want:
@@ -478,47 +479,47 @@ class OverviewTest(_Connected):
 
     def act(self, dice: Random, step: int) -> object:
         """できる操作を一つ選ぶ。"""
-        calls, tasks = self.call("GET", "conversations"), self.call("GET", "tasks")
+        calls, tasks = self.call("GET", "conversations")["items"], self.call("GET", "tasks")["items"]
         live, ended = [c for c in calls if c["running"]], [c for c in calls if c["resumable"]]
         chats, talks = [c for c in live if c["role"] == "chat"], [c for c in calls if c["role"] in ("chat", "anonymous")]
         front, text = self.calls._front, {"text": f"発言 {step}"}
         opened = [t for t in tasks if not t["completed"]]
-        workers = [(t, c) for t in opened for c in live if c["role"] == "worker" and c["number"] == t["number"]]
+        workers = [(t, c) for t in opened for c in live if c["role"] == "worker" and c["task_id"] == t["id"]]
         reported = [(t, c) for t, c in workers if t["report"] and not t["reopened"]]
         working = [(t, c) for t, c in workers if not t["report"] or t["reopened"]]
 
         def create() -> None:
-            number = self.call("POST", "tasks", {"request": f"# 依頼 {step}", "supervisor": front}, front)["number"]
+            number = self.call("POST", "tasks", {"request": f"# 依頼 {step}", "supervisor_id": front}, front)["id"]
             self.calls.tasks.change(number, "task.stage", lambda work, _: replace(work, stage="working"))
 
         def send_back(task: dict[str, Any], worker: str) -> object:  # 担当が見た報告だけを差し戻せる。
-            self.call("POST", f"tasks/{task['number']}/receive", {"round": task["report"]["round"]}, front)
-            return self.call("POST", "messages", {"to": worker, **text}, front)
+            self.call("POST", f"tasks/{task['id']}/receive", {"round": task["report"]["round"]}, front)
+            return self.call("POST", "self/messages", {"to": worker, **text}, front)
 
         choices = list[tuple[str, list[Any], Callable[[Any], object]]]([
             ("say", live, lambda c: self.call("POST", f"conversations/{c['id']}/messages", text)),
-            ("ask", chats, lambda c: self.call("POST", "messages", {"to": c["id"], **text, "needs_user": True}, front)),
+            ("ask", chats, lambda c: self.call("POST", "self/messages", {"to": c["id"], **text, "needs_user": True}, front)),
             ("archive", talks, lambda c: self.call("PUT", f"conversations/{c['id']}/archive", {"archived": not c["archived"]})),
             ("settings", live, lambda c: self.call("PUT", f"conversations/{c['id']}/settings", {"model": f"m{step}", "effort": "high"})),
             ("stop", live[1:], lambda c: self.call("POST", f"conversations/{c['id']}/stop")),
             ("resume", ended, lambda c: self.call("POST", f"conversations/{c['id']}/resume", {"model": f"r{step}"})),
-            ("title", chats, lambda c: self.call("PUT", "title", {"title": f"題 {step}"}, c["id"])),
+            ("title", chats, lambda c: self.call("PUT", "self/title", {"title": f"題 {step}"}, c["id"])),
             ("reside", [c for c in calls if c["role"] == "anonymous"], lambda c: self.call("PUT", f"conversations/{c['id']}/resident", {"resident": not c["resident"]})),
             ("open", [0], lambda _: self.call("POST", "conversations", {"role": "chat", "provider": "claude"})),
             ("create", [0], lambda _: create()),
             ("start", opened, lambda t: self.call("POST", "conversations", {
-                "role": dice.choice(("worker", "worker", "reviewer")), "provider": "claude", "task": t["number"]})),
+                "role": dice.choice(("worker", "worker", "reviewer")), "provider": "claude", "task_id": t["id"]})),
             ("progress", working, lambda x: self.call(
-                "PUT", f"tasks/{x[0]['number']}/progress", {"current": 1, "total": 2, "description": f"{step}"}, x[1]["id"])),
-            ("report", working, lambda x: self.call("POST", f"tasks/{x[0]['number']}/report", text, x[1]["id"])),
+                "PUT", f"tasks/{x[0]['id']}/progress", {"current": 1, "total": 2, "description": f"{step}"}, x[1]["id"])),
+            ("report", working, lambda x: self.call("POST", f"tasks/{x[0]['id']}/report", text, x[1]["id"])),
             ("return", reported, lambda x: send_back(x[0], x[1]["id"])),
-            ("question", opened, lambda t: self.call("PUT", f"tasks/{t['number']}/question", {**text, "target": "user"}, front)),
-            ("answer", opened, lambda t: self.call("POST", f"tasks/{t['number']}/resume", caller=front)),
-            ("after", opened, lambda t: self.call("PUT", f"tasks/{t['number']}/work", {
-                "places": [], "after": [dice.choice(tasks)["number"]], "branch": ""}, front)),
-            ("complete", [t for t in opened if not t["work"]["question"]], lambda t: self.calls.tasks.complete(t["number"], front)),
-            ("cancel", [t for t in opened if all(c["number"] != t["number"] for c in live)],
-             lambda t: self.call("POST", f"tasks/{t['number']}/cancel", caller=front)),
+            ("question", opened, lambda t: self.call("PUT", f"tasks/{t['id']}/question", {"question": text["text"], "question_target": "user"}, front)),
+            ("answer", opened, lambda t: self.call("POST", f"tasks/{t['id']}/resume", caller=front)),
+            ("after", opened, lambda t: self.call("PUT", f"tasks/{t['id']}/work", {
+                "places": [], "after_task_ids": [dice.choice(tasks)["id"]], "branch": ""}, front)),
+            ("complete", [t for t in opened if not t["work"]["question"]], lambda t: self.calls.tasks.complete(t["id"], front)),
+            ("cancel", [t for t in opened if all(c["task_id"] != t["id"] for c in live)],
+             lambda t: self.call("POST", f"tasks/{t['id']}/cancel", caller=front)),
             ("next", [0], lambda _: self.call("PUT", "supervisor/next", {"provider": dice.choice(("claude", "codex"))})),
             ("job", live, lambda c: self.job(c["id"], dice.choice(("true", "exec sleep 60")))),
             ("end", self.mcp.jobs.running(), lambda job: self.mcp.jobs.stop(job.number)),
@@ -541,7 +542,7 @@ class OverviewTest(_Connected):
 
     def handover(self, front: str) -> None:
         """後任は、準備を求める発言への返答中に、準備ができたと知らせる（connect）。"""
-        self.call("POST", "supervisor/handover", {"supervisor": front})
+        self.call("POST", "supervisor/handover", {"supervisor_id": front})
         for _ in range(20):
             step(self.calls, self.control.start_successor)
             sleep(0.002)
@@ -634,7 +635,7 @@ class HostTest(_Connected):
 
     def test_drivers(self) -> None:
         """Chrome と computer_use を操作できるのはチャットとパートナーだけ。別ホストの電文が名乗る役割は使わず、ほかの種類の経路も通さない。"""
-        tabs, windows = "/chrome/tabs", "/computer_use/windows"
+        tabs, windows = "/chrome/tabs", "/computer-use/windows"
         cases = {(kind, tabs if kind == "chrome" else windows, conversation): role for kind in ("chrome", "computer_use")
                  for conversation, role in {"C1": "chat", "P1": "partner", "SV1": "", "A1": "", "AN1": "", "": ""}.items()}
         for (kind, path, conversation), role in {**cases, ("chrome", windows, "C1"): "", ("computer_use", tabs, "C1"): ""}.items():
@@ -658,6 +659,22 @@ class HostTest(_Connected):
                         dispatch(self.control, "GET", "/api/v1/chrome/tabs", b"", caller=caller)
                 self.assertEqual(refused.exception.code, 403)
 
+    def test_pc(self) -> None:
+        """PC 操作の管理は、どの経路も、会話・別のホストの会話・確かめられない接続からは読めず、許可や回答も変えられない。"""
+        routes = [(method, route.replace("{id}", "windows-k1")) for route, methods in ROUTES.items() if route.startswith("/pc/") for method in methods]
+        self.assertTrue(routes)
+        callers = "C1", "SV1", STRAY, Guest("desktop-pc", "C1", "chat"), Driver("desktop-pc", "C1", "chat", "0" * 32, "")
+        with patch("runtime.api.routes.pc.handle") as handle:
+            for method, route in routes:
+                for caller in callers:
+                    with self.subTest(route=route, caller=caller), self.assertRaises(Error) as refused:
+                        dispatch(self.control, method, f"/api/v1{route}", b"{}", caller=caller)
+                    self.assertEqual(refused.exception.code, 403)
+                with self.subTest(route=route), self.assertRaises(Error) as refused:  # 本人と確かめられない接続が、別のホストを指定した。
+                    choose_host(self.control, method, f"/api/v1{route}?host=desktop-pc", "0" * 32)
+                self.assertEqual(refused.exception.code, 403)
+        handle.assert_not_called()
+
     def test_computer_use(self) -> None:
         """computer_use は、有効な割り当てのあるチャットとパートナーだけが使える。別ホストへ送るときも、送る前に確かめる。"""
         def codes(chat: object, partner: object, commands: object = None) -> list[int]:
@@ -666,7 +683,7 @@ class HostTest(_Connected):
             found = list[int]()
             for caller in callers:
                 try:
-                    found.append(dispatch(control, "GET", "/api/v1/computer_use/status", b"", caller=caller)[0])
+                    found.append(dispatch(control, "GET", "/api/v1/computer-use/status", b"", caller=caller)[0])
                 except Error as error:
                     found.append(error.code)
             return found
@@ -682,12 +699,12 @@ class HostTest(_Connected):
                 (on, ["computer_use"], {"computer_use": {"path": sys.executable, "description": "a"}}, [200, 403, 403, 403])):
             with self.subTest(chat=chat, partner=partner, commands=commands):
                 self.assertEqual(codes(chat, partner, commands), [*expected, *denied])
-        for caller, method, path in ((None, "GET", "windows"), (STRAY, "GET", "status"), ("C1", "GET", "status"), ("C1", "GET", "windows"), ("C1", "POST", "press"), (others[0], "POST", "press")):
+        for caller, method, path in ((None, "GET", "windows"), (STRAY, "GET", "status"), ("C1", "GET", "status"), ("C1", "GET", "windows"), ("C1", "POST", "input/press"), (others[0], "POST", "input/press")):
             with self.subTest(caller=caller, path=path), self.assertRaises(Error) as refused:
-                forward(self.control, "desktop-pc", method, f"/api/v1/computer_use/{path}", b"", "", caller, own=False)
+                forward(self.control, "desktop-pc", method, f"/api/v1/computer-use/{path}", b"", "", caller, own=False)
             self.assertEqual(refused.exception.code, 403)
         with self.assertRaises(Error) as refused:
-            dispatch(self.control, "GET", "/api/v1/computer_use/windows", b"", caller=Guest("desktop-pc", "C1", "chat"))
+            dispatch(self.control, "GET", "/api/v1/computer-use/windows", b"", caller=Guest("desktop-pc", "C1", "chat"))
         self.assertEqual(refused.exception.code, 403)
 
     def test_browse(self) -> None:
@@ -706,12 +723,12 @@ class HostTest(_Connected):
         for path in ("top:/secrets", *(f"sagisawa-system:/{path}" for path in SHUT)):
             with self.subTest(path=path):
                 self.assertEqual(self.visit(f"/files/stat?path={path}"), 200)
-                self.assertEqual(self.answer["closed"], "protected")
+                self.assertEqual(self.answer["closed_reason"], "protected")
                 for asked in (f"list?path={path}", f"read?path={path}", *(f"{each}?path={path}/{name}" for each in ("list", "stat", "read") for name in ("link", "none"))):
                     self.assertEqual((asked, self.visit(f"/files/{asked}")), (asked, 403))
-                    self.assertEqual(self.answer, {"error": CLOSED["protected"], "closed": "protected"})
+                    self.assertEqual(self.answer, {"error": CLOSED["protected"], "closed_reason": "protected"})
         self.assertEqual(self.visit("/files/list?path=sagisawa-system:/"), 200)
-        self.assertEqual([item["name"] for item in self.answer["items"] if item["closed"]], ["secrets"])
+        self.assertEqual([item["name"] for item in self.answer["items"] if item["closed_reason"]], ["secrets"])
 
 
 class SettingsTest(unittest.TestCase):
@@ -802,9 +819,9 @@ class BrowseTest(unittest.TestCase):
         listed, found, read = self.every(path)
         self.assertEqual((listed, read), (403, 403))
         assert isinstance(found, dict)
-        self.assertEqual((found["closed"], found["format"], found["version"]), ("protected", None, None))
+        self.assertEqual((found["closed_reason"], found["format"], found["version"]), ("protected", None, None))
         [item] = [item for item in self.ask("list", f"{folder}/")["items"] if item["name"] == name]
-        self.assertEqual(item, {"name": name, **{key: found[key] for key in ("kind", "link", "size", "mtime", "closed")}})
+        self.assertEqual(item, {"name": name, **{key: found[key] for key in ("kind", "is_link", "size", "modified_at", "closed_reason")}})
         self.within(path)
 
     def within(self, path: str) -> None:
@@ -878,22 +895,22 @@ class BrowseTest(unittest.TestCase):
         for name, file in opened.items():
             with self.subTest(name=name):
                 found = self.ask("stat", f"top:/{name}")
-                self.assertEqual((found["kind"], found["link"], found["closed"]), ("dir", True, None))
+                self.assertEqual((found["kind"], found["is_link"], found["closed_reason"]), ("dir", True, None))
                 self.assertEqual(self.ask("read", f"top:/{name}/{file}")["format"], "text")
         for path in ("out/.ssh", "out/.env", "again/secrets"):
             self.shut(f"top:/{path}")
         for name in shut:
             with self.subTest(name=name):
                 found = self.ask("stat", f"top:/{name}")
-                self.assertEqual((found["kind"], found["link"], found["size"]), ("link", True, None))
+                self.assertEqual((found["kind"], found["is_link"], found["size"]), ("link", True, None))
                 self.shut(f"top:/{name}")
         for name in ("lost", "sub/up"):
             with self.subTest(name=name):
                 listed, found, read = (self.ask(operation, f"top:/{name}") for operation in ("list", "stat", "read"))
-                self.assertEqual((listed, found["kind"], found["link"], found["closed"], read), (403, "link", True, "link", 403))
+                self.assertEqual((listed, found["kind"], found["is_link"], found["closed_reason"], read), (403, "link", True, "link", 403))
                 self.assertEqual(self.closed, "link")
                 self.assertEqual(self.every(f"top:/{name}/x"), [403] * 3)
-        names = {item["name"]: item["closed"] for item in self.ask("list", "top:/")["items"] if item["link"]}
+        names = {item["name"]: item["closed_reason"] for item in self.ask("list", "top:/")["items"] if item["is_link"]}
         self.assertEqual(names, {**dict.fromkeys(opened), **({"soft.txt": None} if "soft" in opened else {}), **dict.fromkeys(shut, "protected"), "lost": "link"})
         os.link(self.top / "secrets/k", self.top / "hard")
         self.assertEqual((self.ask("read", "top:/hard"), self.closed), (403, "hardlink"))
@@ -937,8 +954,8 @@ class BrowseTest(unittest.TestCase):
                             self.shut(name)
                             continue
                         [item] = [item for item in self.ask("list", folder)["items"] if item["name"] == file]
-                        self.assertEqual((item["kind"], item["closed"]), ("file", None))
-                        self.assertEqual((self.ask("stat", name)["closed"], self.ask("read", name)["data"]), (None, "見える"))
+                        self.assertEqual((item["kind"], item["closed_reason"]), ("file", None))
+                        self.assertEqual((self.ask("stat", name)["closed_reason"], self.ask("read", name)["data"]), (None, "見える"))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows のファイル")
     def test_windows(self) -> None:
@@ -950,7 +967,7 @@ class BrowseTest(unittest.TestCase):
                 self.assertEqual(self.every(f"top:/{path}"), [400] * 3)
         for path in ("CLOSED", "Secrets", "SUB/.ENV"):
             with self.subTest(path=path):
-                self.assertEqual(self.ask("stat", f"top:/{path}")["closed"], "protected")
+                self.assertEqual(self.ask("stat", f"top:/{path}")["closed_reason"], "protected")
                 self.assertEqual([self.ask(operation, f"top:/{path}") for operation in ("list", "read")], [403] * 2)
                 self.within(f"top:/{path}")
         for path in ("LONGFO~1", "LONGFO~1/x", "SECRET~1/k"):
@@ -1062,7 +1079,7 @@ class ReceiveTest(unittest.TestCase):
             if name == "take":
                 meanwhile()
             return {"id": "0a0a0a0a", "name": "a.txt", "state": "complete", "size": 4, "data": b64encode(b"data").decode(), "removed": True}
-        return chrome._download(self.folder, {"tab": 1}, step, inf)
+        return chrome._download(self.folder, {"tab_id": 1}, step, inf)
 
     def test_same_name(self) -> None:
         """名前を決めてから付けるまでに、同じ名前のファイルができても、上書きしない。"""
@@ -1091,7 +1108,7 @@ class PermissionTest(unittest.TestCase):
         """レビュワーには画像生成や未知のツールを許可しない。"""
         for tool in ("generate_image", "other"):
             with self.assertRaises(ValueError):
-                role_instructions("reviewer", frozenset({"output", tool}), Path("/data"))
+                Prompts(Path("/data")).role("reviewer", frozenset({"output", tool}))
 
     def test_connection_permissions(self) -> None:
         """要求側は接続に与えられた権限を変更できない。"""

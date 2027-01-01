@@ -142,7 +142,7 @@ def send(
     with calls._lock:
         _find(calls, sender, history.id)  # 起動の間に担当が替わっていれば送らない。
         metadata = Talk()
-        if role in ("worker", "reviewer") and not history.detail()["messages"]:
+        if role in ("worker", "reviewer") and not history.detail()["message_count"]:
             metadata["task"] = number
         if needs_user:
             metadata["needs_user"] = True

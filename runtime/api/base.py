@@ -43,7 +43,7 @@ class Guest:
 
 @dataclass(frozen=True)
 class Driver(Guest):
-    """Chrome か computer_use で操作する会話。別のホストの会話なら、専用の通信（runtime/peers/drive.py）で来て、/chrome/ か /computer_use/ の、その通信の経路だけを使える。"""
+    """Chrome か computer_use で操作する会話。別のホストの会話なら、専用の通信（runtime/peers/drive.py）で来て、/chrome/ か /computer-use/ の、その通信の経路だけを使える。"""
     link: str
     title: str
     act: int = 0  # 別のホストの会話の、履歴の番号

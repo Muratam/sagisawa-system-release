@@ -1,4 +1,4 @@
-// 操作ごとの状況の控え。応答がランタイムに届かなくても、後から結果を確かめられるようにする。画面（webui/chrome/History.tsx）にも出す。
+// 操作ごとの状況の控え。応答がランタイムに届かなくても、後から結果を確かめられるようにする。
 //
 // storage.session の acts に、古い順に { owner, act, who, operation, steps, at, end, site, target, state, reason, step } を残す。act は、呼び出した会話のあるホストが
 // 付けた番号。会話の履歴はそのホスト（runtime/chrome/history.py）が残すので、ここの分は Chrome を終えるか、拡張を読み込み直すと消えてよい。
@@ -28,9 +28,10 @@ function haltOf(result, operation, given) {
   return dialogs.some((dialog) => dialog?.state === "skipped" && dialog.type !== "alert") ? "skipped" : null;
 }
 
+const readActs = async () => (await chrome.storage.session.get({ acts: [] })).acts;
+
 const change = (work) => inTurn("acts", async () => {
-  const { acts } = await chrome.storage.session.get({ acts: [] });
-  await chrome.storage.session.set({ acts: work(acts).slice(-KEEP) });
+  await chrome.storage.session.set({ acts: work(await readActs()).slice(-KEEP) });
 });
 
 // Service Worker が途中で止まると、実行中だった操作の結果は分からない。
@@ -62,7 +63,6 @@ export async function noted({ owner, act, operation, arguments: given }, work) {
 }
 
 export async function history(owner) {
-  const { acts } = await chrome.storage.session.get({ acts: [] });
-  const mine = acts.filter((each) => each.owner === owner);
+  const mine = (await readActs()).filter((each) => each.owner === owner);
   return { acts: mine.map(({ act, state, site, target, reason, step, end }) => ({ act, state, site, target, reason, step, finished_at: end && isoOf(end) })) };
 }

@@ -1,7 +1,7 @@
 """Windows のアプリの操作（computer_use）。操作プログラムを動かし、会話を示して要求を渡す。
 
 使える会話は、割り当て（commands.py）を、会話のあるホストの api/routes.py が照合して決める。別のホストの会話は、設定で受け付けるとした相手からだけ通す。
-窓の担当とアプリの許可は、操作プログラムだけが決め、操作のたびに確かめる。ここでは持たない。
+窓の担当とアプリの許可は、操作プログラムだけが決め、操作のたびに確かめる。ここでは持たない。本人の画面からの管理（runtime/pc/）は、操作とは別の電文で届ける。
 """
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -31,19 +31,19 @@ def refusal(operation: str, code: int, text: str, reason: str, state: str, more:
 
 class ComputerUse:
     def __init__(self, name: str, events: Events, accepted: frozenset[str], read: Read,
-                 report: Callable[[Sequence[Mapping[str, Any]]], None]) -> None:
+                 shape: Callable[[dict[str, Any]], dict[str, Any]], report: Callable[[Sequence[Mapping[str, Any]]], None]) -> None:
         """name は、トレイに出すこのホストの名前。accepted は、操作を受け付ける別のホスト。read は、その API を読む処理。
 
-        report には、本人に尋ねていることと答えを渡す。
+        shape は、操作プログラムが知らせた今の姿を画面に渡す形に直す処理（runtime/pc/shape.py）。report には、本人に尋ねていることと答えを渡す。
         """
         def save(key: str, value: object) -> None:
             with events.settle():
                 events.put("computer_use", key, {key: value})
 
         saved = {key: value for each in events.load("computer_use") for key, value in each.items()}
-        self._connection = Connection(name, sorted(accepted), saved, save, report)
+        self._connection = Connection(name, sorted(accepted), saved, save, shape, report)
         self.doubts = Doubts(events)
-        self._accepted, self._visitors, self._report = accepted, Visitors(read), report
+        self.accepted, self._visitors, self._report = accepted, Visitors(read), report
         for each in saved.get("asks", []):  # 相手とつながる前に、確認待ちを消させない。
             if (owner := Owner(*each["owner"].split("/"))).host:
                 self._visitors.welcome(owner)
@@ -51,11 +51,8 @@ class ComputerUse:
 
     def start(self, address: Path, assigned: bool, running: Callable[[], Mapping[str, str]]) -> None:
         """assigned は、使える会話の割り当てが手元に 1 つでもあるか。running は、手元で動いている会話の番号と link。"""
-        if not platform.COMPUTER_USE or not (assigned or self._accepted):
+        if not platform.COMPUTER_USE or not (assigned or self.accepted):
             self._report([])  # 操作プログラムを動かさないので、前に尋ねたことには、もう答えられない。
-            return
-        if (found := program.locate()) is None:
-            self._unused = "unavailable"
             return
         self._unused = ""
 
@@ -63,7 +60,7 @@ class ComputerUse:
             own, (present, known) = [Owner("", *each) for each in running().items()], self._visitors.look()
             return {"present": [str(each) for each in own + present], "known": [str(each) for each in own + known]}
 
-        self._connection.start(address, found, owners)
+        self._connection.start(address, program.locate(), owners)
 
     def close(self) -> None:
         self._connection.close()
@@ -103,11 +100,28 @@ class ComputerUse:
 
     def _barred(self, visitor: str) -> str:
         """操作プログラムに渡さない理由。なければ空。visitor は、別のホストの会話なら、そのホスト。"""
-        return "unaccepted" if visitor and visitor not in self._accepted and self._unused != "unsupported" else self._unused
+        return "unaccepted" if visitor and visitor not in self.accepted and self._unused != "unsupported" else self._unused
 
     def status(self, visitor: str = "") -> dict[str, object]:
         state = self._barred(visitor) or self._connection.state
         return {"connected": state == "connected", "state": state, "reason": REASONS.get(state)}
+
+    # --- 本人の画面からの管理（runtime/pc/） ---
+
+    @property
+    def shown(self) -> dict[str, Any] | None:
+        """操作プログラムが最後に知らせた今の姿。動いていなければ None"""
+        return None if self._unused else self._connection.shown
+
+    def manage(self, name: str, arguments: Mapping[str, object]) -> dict[str, Any]:
+        if self._unused:
+            raise Cut(self._unused, sent=False)
+        return self._connection.manage(name, arguments)
+
+    def choose(self, choice: str) -> dict[str, Any]:
+        return self._connection.choose(choice)
+
+    # --- 会話からの操作 ---
 
     def ask(self, owner: Owner, who: str, operation: str, given: Mapping[str, object], request: str) -> Any:
         """応答を待つので、操作ループの外で呼ぶ。できなければ Refused。who は、許可の画面に出す会話の名前。request は、本人に尋ねるときの番号。

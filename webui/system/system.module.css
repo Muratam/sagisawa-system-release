@@ -931,13 +931,16 @@ svg.rowIcon {
   padding: 3px 10px;
   font-size: 0.78rem;
 }
-/* 狭い幅では、取り消すボタンを文の下に置く */
+/* 狭い幅では、確認するボタンと取り消すボタンを文の下に置く */
 @container (max-width: 560px) {
   .requestItem {
     flex-wrap: wrap;
   }
   .root .withdraw {
     margin: 0 0 8px 38px;
+  }
+  .root .withdraw + .withdraw {
+    margin-left: 8px;
   }
 }
 /* 行のリンクの外に、アイコンの上へ重ねるボタン */

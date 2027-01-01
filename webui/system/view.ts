@@ -1,12 +1,12 @@
 /** 右の欄の行に出す形（DOM と通信に触らない）。値は API のもの（model.ts の判定）だけから決め、会話の数だけ読み直さない */
 import { stepWord, waitWord } from "./side.ts";
 import type { Call, Settings, Task } from "../core/api.ts";
-import { callState, isAnon, isCancelled, isTalk, isWorker, nowContext, nowModelName, providerName, questionOf, questionTarget, stageWord, taskState, taskTitle, waitsFor, workersOf, type Ctx, type Jobs, type Lamp } from "../core/model.ts";
+import { callState, isAnon, isCancelled, isPartner, isTalk, isWorker, nowContext, nowModelName, providerName, questionOf, questionTarget, stageWord, taskState, taskTitle, waitsFor, workersOf, type Ctx, type Jobs, type Lamp } from "../core/model.ts";
 
 /** 会話ごとの、実行中のコマンドの数（起動元が分かっているものだけ） */
 export function jobsOf(jobs: Jobs): Readonly<Record<string, number>> {
   const out: Record<string, number> = {};
-  for (const { state, conversation: id } of Object.values(jobs)) if (state === "running" && id) out[id] = (out[id] ?? 0) + 1;
+  for (const { state, conversation_id: id } of Object.values(jobs)) if (state === "running" && id) out[id] = (out[id] ?? 0) + 1;
   return out;
 }
 
@@ -54,8 +54,8 @@ const msOf = (at: string | null): number => Date.parse(at ?? "") || 0;
 /** ワーカーの名前は API に無いので、タスクの番号と役割から作る。同じ名前が並ぶときだけ会話の番号を足す */
 function workerRow(c: Call, all: readonly Call[], { busy }: Input): WorkerRow {
   const { word, lamp } = callState(c, busy[c.id]);
-  const twin = all.some((x) => x.id !== c.id && x.role === c.role && x.number === c.number);
-  const name = `${c.number}${c.role === "reviewer" ? "-review" : ""}${twin ? `-${c.id}` : ""}`;
+  const twin = all.some((x) => x.id !== c.id && x.role === c.role && x.task_id === c.task_id);
+  const name = `${c.task_id ?? c.id}${c.role === "reviewer" ? "-review" : ""}${twin ? `-${c.id}` : ""}`;
   return { call: c, name, lamp, word: lamp === "run" ? "実行中" : lamp === "bad" ? (c.bad === "unknown" ? "結果不明" : "失敗") : word };
 }
 
@@ -67,7 +67,7 @@ function whyOf(t: Task, kind: Kind, moving: boolean, since: number, { tasks, now
   if (asks) return { text: asks === "supervisor" ? "統括の判断待ち" : "判断待ち", warn: false };
   if (kind === "waiting") {
     const waits = waitsFor(t, tasks);
-    const gone = waits.filter((n) => tasks.some((x) => x.number === n && isCancelled(x)));
+    const gone = waits.filter((n) => tasks.some((x) => x.id === n && isCancelled(x)));
     if (gone.length) return { text: `${gone.join("・")}取りやめ`, warn: true };
     if (waits.length) return { text: `${waits.join("・")}待ち`, warn: false };
     return { text: t.wanted ? "空き待ち" : "待ち", warn: false };
@@ -92,7 +92,7 @@ function tipOf(t: Task, why: string, stalled: boolean, rows: readonly WorkerRow[
   ].filter((x) => x.text);
 }
 
-const num = (t: Task): number => Number(t.number.slice(1));
+const num = (t: Task): number => Number(t.id.slice(1));
 const byTurn = (a: TaskRow, b: TaskRow): number => RANK[a.kind] - RANK[b.kind] || num(a.task) - num(b.task);
 
 const isFailed = (c: Call): boolean => !c.running && c.ending === "failed";
@@ -109,7 +109,7 @@ export function taskRows(x: Input): TaskRow[] {
       const linked = onRow(kind, mine);
       const rows = linked.map((c) => workerRow(c, linked, x));
       const one = linked.length === 1 ? linked[0] : null;
-      const running = linked.filter((c) => c.running && c.waiting.length);
+      const running = linked.filter((c) => c.running && c.waiting_message_ids.length);
       const last = Math.max(msOf(task.active_at), ...mine.flatMap((c) => [msOf(c.updated_at), msOf(c.active_at)]));
       // コマンドを実行中なら、静かでも止まっているとはみなさない
       const stalled = kind === "running" && running.length > 0 && !running.some((c) => x.busy[c.id]) && last > 0 && !!x.now && x.now - last >= STALL_MS;
@@ -138,7 +138,7 @@ export function mixTasks<H>(lists: readonly { host: H; rows: readonly TaskRow[] 
 
 /** タスクの行に出ない、動いているワーカー（タスクが終わった後も残っているもの）と、タスクの記録が無い失敗したもの */
 export function looseRows(x: Input): WorkerRow[] {
-  const list = x.calls.filter((c) => isWorker(c) && (c.running ? !x.tasks.some((t) => t.number === c.number && !t.completed) : isFailed(c) && !c.task));
+  const list = x.calls.filter((c) => isWorker(c) && (c.running ? !x.tasks.some((t) => t.id === c.task_id && !t.completed) : isFailed(c) && !c.task));
   return list.map((c) => workerRow(c, list, x));
 }
 
@@ -158,8 +158,8 @@ export function mixCalls<H extends { sys: { state: { calls: readonly Call[] } } 
 const ANON_MAX = 3;
 /** 履歴に入る会話。終わったものは、送っていなくても履歴に出す */
 const past = (c: Call): boolean => !c.running || c.archived;
-/** 履歴の「チャット」「名無し」から開くことのある会話か。名無しは、一覧に入りきらなければ動いていても履歴に出る */
-export const inPast = (c: Call): boolean => isAnon(c) || (isTalk(c) && past(c));
+/** 履歴から開くことのある会話か。名無しは、一覧に入りきらなければ動いていても履歴に出る。パートナーは履歴に出ない */
+export const inPast = (c: Call): boolean => isAnon(c) || (!isPartner(c) && past(c));
 type TalkRow<H> = { host: H; call: Call };
 /**
  * チャットと名無しを、一覧（now）と、履歴のチャット（chat）・名無し（anonymous）に分ける。どれも新しい順で、一覧は全部のチャットの下に名無しを置く。一覧に入りきらない名無しは、動いていても履歴に出す。
@@ -180,5 +180,5 @@ export function talkRows<H extends { sys: { state: { calls: readonly Call[] } } 
 
 /** 統括とパートナーの行の右端: モデル・エフォート・文脈の使用率。届いていない項目は出さない */
 export function headInfo(x: Settings | null | undefined): { model: string; effort: string; ctx: Ctx | null } {
-  return x ? { model: nowModelName(x), effort: x.choices.effort, ctx: nowContext(x) } : { model: "", effort: "", ctx: null };
+  return x ? { model: nowModelName(x), effort: x.selection.effort, ctx: nowContext(x) } : { model: "", effort: "", ctx: null };
 }

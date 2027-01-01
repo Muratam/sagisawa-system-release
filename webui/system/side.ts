@@ -1,28 +1,30 @@
 /** 鷺沢システムのタブの右の欄: つまみの切り替え・行の短い文・なぞった行の詳細の置き場所 */
 
-/** 右の欄のつまみ: ask はチャット（一番下にパートナー）、work は作業中の欄。履歴は作業中の側だけにあり、出している作業中のつまみをもう一度押すと切り替わる */
-export type SideKnob = "ask" | "work";
+/** 右の欄のつまみ: ask はチャット（一番下にパートナー）、work は作業中の欄、pc は PC 操作。履歴はチャットの側だけにあり、出しているチャットのつまみをもう一度押すと切り替わる */
+export type SideKnob = "ask" | "work" | "pc";
 
-/** 右の欄の中身: ask はチャット、work は作業中の欄、work-past は履歴 */
-export type SidePane = "ask" | "work" | "work-past";
+/** 右の欄の中身: ask はチャット、past は履歴、work は作業中の欄、pc は PC 操作 */
+export type SidePane = "ask" | "past" | "work" | "pc";
 
 /** 中身 → そのつまみ */
-export const knobOfPane = (pane: SidePane): SideKnob => (pane === "work-past" ? "work" : pane);
+export const knobOfPane = (pane: SidePane): SideKnob => (pane === "past" ? "ask" : pane);
 
 /**
  * つまみを押した後の欄。
  * pane は今の中身、over は狭い幅（重ねる欄）か、open は重ねる欄が開いているか（広い幅はいつも真）、on はそのつまみが選択中か（狭い幅）。
- * - 出している中身のつまみ（広い幅、狭い幅で開いている間）: 作業中は履歴と切り替える（会話を移すのは、作業中に戻すときだけ）。チャットは、広い幅では何も変えず、重ねる欄なら閉じる
+ * - 出している中身のつまみ（広い幅、狭い幅で開いている間）: チャットは履歴と切り替える（会話を移すのは、チャットに戻すときだけ）。ほかは、広い幅では何も変えず、重ねる欄なら閉じる
  * - 広い幅・開いている重ねる欄でほかのつまみ: そのつまみの中身にし、会話を移す（move）
  * - 閉じている重ねる欄: 選択中でないつまみは会話を移すだけ（try。移せなければ欄を開く）。選択中のつまみは欄を開く（履歴を出していたなら履歴のまま）
+ * - PC 操作は、左に設定を開いていても、会話はそのままにし、1 回で欄を開く
  * 戻り値の move は会話を移すか（"try" は移せなければ開く）、open は重ねる欄を開いたままにするか
  */
 export function knobPress(pane: SidePane, knob: SideKnob, s: { over: boolean; open: boolean; on: boolean }): { pane: SidePane; open: boolean; move: "yes" | "try" | "no" } {
   const mine = knobOfPane(pane) === knob;
   if (s.open && mine) {
-    if (knob !== "work") return { pane, open: !s.over, move: "no" };
-    return pane === "work" ? { pane: "work-past", open: true, move: "no" } : { pane: "work", open: true, move: "yes" };
+    if (knob !== "ask") return { pane, open: !s.over, move: "no" };
+    return pane === "ask" ? { pane: "past", open: true, move: "no" } : { pane: "ask", open: true, move: "yes" };
   }
+  if (knob === "pc") return { pane: knob, open: true, move: "no" };
   if (s.open) return { pane: knob, open: true, move: "yes" };
   // 閉じている重ねる欄
   if (!s.on) return { pane: knob, open: false, move: "try" };

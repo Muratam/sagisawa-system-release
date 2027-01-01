@@ -1,4 +1,4 @@
-"""本人の許可を待っている、Chrome と computer_use の依頼。本人が操作先の画面で答えたら、依頼した会話に一度だけ知らせる。
+"""本人の許可を待っている、Chrome と computer_use の依頼。本人が Web UI（/pc/）か操作先で答えたら、依頼した会話に一度だけ知らせる。
 
 台帳は、依頼した会話のあるホストが持つ。許可の判定・対象の照合・期限・消費は、操作先（拡張と操作プログラム）だけが行う。
 操作先は、残っている依頼と本人の答えの全部を、変わるたびと、つながるたびに知らせる（report）。答えは、会話が結果を知るまで残っている。
@@ -6,7 +6,7 @@
 会話がもう結果を知っているので、知らせずに終える。依頼は番号ごとに独立していて、会話に届いた発言では終わらない。
 
 別のホストの操作先とは、自分の依頼があるときだけ watch を送り、相手がその接続の間、一覧（state）を送り返す。古い版は知らない種類の電文で接続ごと
-切るので、今の接続で番号を返したか、つながったときに GET /requests を読めた相手（peers/desk.py）にだけ送る。
+切るので、今の接続で番号を返したか、つながったときに GET /permission-requests を読めた相手（peers/desk.py）にだけ送る。
 """
 import re
 from collections import Counter
@@ -21,6 +21,7 @@ from .chrome.operations import LOOKUPS
 from .events import Events
 from .metadata import Permitted
 from .notices import NOTIFIED
+from .shape import rename
 from .steps import now
 
 if TYPE_CHECKING:
@@ -98,7 +99,7 @@ class Requests:
         if not isinstance(identifier, str) or not _ID.fullmatch(identifier):  # 操作先が、答えを届けられない版
             return body
         needs, action = (str(body["needs"]), None) if reason == "permission" else (
-            LOOKUPS.get(operation) or ("upload" if operation == "upload" else "act"), None if operation == "tabs" else str(body["action"]["name"]))
+            LOOKUPS.get(operation) or ("upload" if operation == "upload" else "act"), None if operation == "tabs" else str(body["confirmation"]["name"]))
         target = "Chrome" if operation in LOOKUPS else str(body["site" if feature == "chrome" else "app"])
         with self._lock:
             old = self._records.get(identifier)
@@ -169,7 +170,10 @@ class Requests:
     # --- 一覧と取消 ---
 
     def _shown(self, record: Request) -> dict[str, object]:
-        return {name: value for name, value in {**asdict(record), "host": record.host or self._name}.items() if name != "result"}
+        found = {**asdict(record), "host": record.host or self._name}
+        del found["result"]
+        result: dict[str, object] = rename(found, {"conversation": "conversation_id", "target": "target_name"})
+        return result
 
     def listing(self) -> list[dict[str, object]]:
         """答えを待っているもの。古い順"""

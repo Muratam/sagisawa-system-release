@@ -102,9 +102,10 @@ class Control:
     def __init__(self, jobs: Jobs, mcp: "MCP", config: Config | None = None) -> None:
         """config は起動時に読んだもの。なければ、設定のファイルを使わない。"""
         from .chrome import Chrome
-        from .chrome.receivers import listing
         from .commands import Commands
         from .computer_use import ComputerUse
+        from .pc import Pc
+        from .pc.shape import Shape
         from .peers.desk import Desk
         from .quotas import Quotas
         from .requests import Requests
@@ -123,10 +124,12 @@ class Control:
         self.name = name  # このホストの名前
         self.requests = Requests(jobs.events, mcp.conversations, name)
         self.peers = Desk(mcp.conversations, self.requests, config.link if config else None, config.link_failure if config else "")
-        self.chrome = Chrome(name, jobs.events, lambda grouped: listing(self, grouped), partial(self.requests.report, "chrome"))
+        shape = Shape(name)
+        self.chrome = Chrome(name, jobs.events, shape.profile, partial(self.requests.report, "chrome"))
         accepted = frozenset(peer.name for peer in config.link.peers.values() if peer.computer_use) if config and config.link else frozenset[str]()
         self.computer_use = ComputerUse(name, jobs.events, accepted, lambda peer, target, due: self.peers.read(peer, target, "", None, due),
-                                        partial(self.requests.report, "computer_use"))
+                                        shape.program, partial(self.requests.report, "computer_use"))
+        self.pc = Pc(shape, self.chrome, self.computer_use)
         self.streaming = Streaming(name, self.chrome, self.computer_use, self.requests, self.peers.streaming)
         self._mcp = mcp
         self._config = config

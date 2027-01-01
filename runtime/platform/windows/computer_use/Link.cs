@@ -43,7 +43,7 @@ sealed class Link : IDisposable
     readonly Lock gate = new();
     readonly Dictionary<int, TaskCompletionSource<JsonElement>> waiting = [];
     readonly TaskCompletionSource ended = new();
-    readonly BlockingCollection<byte[]> outgoing = [];  // 書くのは専用のスレッド。操作役が固まって読まなくても、緊急停止を選んだトレイを待たせない。
+    readonly BlockingCollection<byte[]> outgoing = [];  // 書くのは専用のスレッド。操作役が固まって読まなくても、停止を選んだトレイを待たせない。
     int count;
 
     /// <summary>応答がないので切った。相手は固まっている。</summary>

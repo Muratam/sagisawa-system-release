@@ -4,13 +4,15 @@ import { inTurn } from "./turns.js";
 
 const text = (name) => chrome.i18n.getMessage(name);
 
-// now は messages.json の state_ に続く名前で、"connected" だけが接続中。
+// now は messages.json の state_ に続く名前で、本人の画面にも同じ名前で伝える（manage.js）。"connected" だけが接続中。
+// detail は、つながらない理由。host は接続先。outdated は、ランタイムが古くて管理できないこと。waiting は、本人に尋ねていることの件数。
 export async function readStatus() {
   const { mode } = await chrome.storage.local.get({ mode: "off" });
-  const { state, stopped } = await chrome.storage.session.get({ state: {}, stopped: false });
-  const halted = stopped || mode === "stopped" || mode === "released";
-  const now = halted ? "stopped" : mode === "on" ? (state.state ?? "connecting") : "off";
-  return { mode, state, halted, now, label: text(`state_${now}`) || text("state_connecting") };
+  const { state, manage } = await chrome.storage.session.get({ state: {}, manage: {} });
+  const trying = ["connected", "busy"].includes(state.state) ? state.state : "connecting";
+  const now = mode === "on" ? trying : "off";
+  const waiting = (await loadAsks()).filter(({ answer }) => !answer).length;
+  return { now, label: text(`state_${now}`), detail: (now === "connecting" && state.detail) || "", host: manage.host ?? state.host ?? "", outdated: manage.outdated ?? false, waiting };
 }
 
 // 接続中でなければ絵全体をグレーにする。元の絵は暗いので、色を抜いた上で明るい側に寄せる。ランプは、顔を避けて左下に白縁の緑の丸を重ねる。
@@ -32,14 +34,13 @@ async function draw(size, path, { gray, lamp }) {
 // 本人に尋ねていることがあればその件数、なければ接続中のランプを出す。順番に、そのつど読み直して描くので、最後は必ず今の状態になる。
 export const drawIcon = () =>
   inTurn("icon", async () => {
-    const { now, label } = await readStatus();
-    const count = (await loadAsks()).filter((ask) => !ask.answer).length;
+    const { now, label, waiting } = await readStatus();
     const { default_icon: icons } = chrome.runtime.getManifest().action;
     const connected = now === "connected";
-    const look = { gray: !connected, lamp: connected && !count };
+    const look = { gray: !connected, lamp: connected && !waiting };
     const images = Object.entries(icons).map(async ([size, path]) => [size, await draw(Number(size), path, look)]);
     await chrome.action.setIcon({ imageData: Object.fromEntries(await Promise.all(images)) });
     await chrome.action.setBadgeBackgroundColor({ color: "#c5221f" });
-    await chrome.action.setBadgeText({ text: count ? String(count) : "" });
+    await chrome.action.setBadgeText({ text: waiting ? String(waiting) : "" });
     await chrome.action.setTitle({ title: `${text("name")}\n${label}` });
   });

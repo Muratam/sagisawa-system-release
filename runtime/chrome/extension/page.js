@@ -317,6 +317,9 @@ function weigh(el, gesture) {
 
 // --- 本物の入力（chrome.debugger）の見張り ---
 
+// ドラッグの動き。止めずに、見せる（pointer.js）ためだけに聞く。
+const MOVES = ["pointermove", "dragover", "drop"];
+
 // 狙った要素に届いた入力だけを通す。座標やフォーカスがずれて別の要素に届いたら、ページに渡さず捨てる。
 let watch = null;
 const TYPES = { mouse: ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"], key: ["keydown", "keypress", "keyup"], drag: ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] };
@@ -329,7 +332,8 @@ const reached = {
   drag: (target, el, type) => !type.endsWith("down") || inside(target, el),
 };
 
-function guard(el, kind, { gesture, approved } = {}) {
+// told は、狙った所に届いた入力ごとに呼ぶ関数
+function guard(el, kind, { gesture, approved } = {}, told = () => {}) {
   unguard();
   const seen = { hit: false, missed: false, cut: false, held: false, back: false };
   let closed = false; // 断った押下げの後は、離すまでの続きも、2 回目の押下げも通さない。
@@ -346,6 +350,7 @@ function guard(el, kind, { gesture, approved } = {}) {
     const fits = reached[kind](target, el, event.type);
     if (kind !== "key" && event.type.endsWith("down")) closed ||= !fits || (kind === "mouse" && changed(target, event));
     if (!drop && !closed && fits) {
+      told(event, seen);
       seen.hit = true;
       if (kind === "mouse" || kind === "drag") seen.held = event.type.endsWith("down");
       return;
@@ -355,8 +360,10 @@ function guard(el, kind, { gesture, approved } = {}) {
     event.preventDefault();
     event.stopImmediatePropagation();
   };
-  for (const type of TYPES[kind]) addEventListener(type, check, true);
-  watch = { seen, end: () => TYPES[kind].forEach((type) => removeEventListener(type, check, true)) };
+  const moved = (event) => event.isTrusted && seen.held && told(event, seen);
+  const all = [...TYPES[kind].map((type) => [type, check]), ...(kind === "drag" ? MOVES : []).map((type) => [type, moved])];
+  for (const [type, hear] of all) addEventListener(type, hear, true);
+  watch = { seen, end: () => all.forEach(([type, hear]) => removeEventListener(type, hear, true)) };
 }
 
 function unguard() {
@@ -498,6 +505,7 @@ function drop(point) {
   const { grabbed, box, item, data, under, taken } = pulled;
   const kept = point && (!data || taken);
   pulled = null;
+  show(kept ? "drop" : "cancel", null, kept ? point : box);
   if (data) {
     if (under?.isConnected) fire(under, kept ? "drop" : "dragleave", point ?? box, { dataTransfer: data });
     fire(item, "dragend", point ?? box, { dataTransfer: data });
@@ -536,6 +544,12 @@ function tagged(find) {
 }
 
 let carried = null; // 動かしている間の、つかんだ物と、判定に使った文
+
+// 本物の入力のドラッグで、届いた動きを見せる。
+function traced({ type, clientX, clientY }, { held, back }) {
+  const act = held ? (/up$|^drop$/.test(type) ? (back ? "cancel" : "drop") : "pull") : type.endsWith("down") ? "grab" : null;
+  if (act) show(act, act === "grab" ? carried.chosen : null, { x: clientX, y: clientY });
+}
 
 const scrolls = (el) => el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY);
 
@@ -617,8 +631,9 @@ const operations = {
     const important = judgeAll(hit, gesture);
     if (important && important.print !== approved) return { important };
     const target = describe(entry);
+    const chosen = aimed(given) ? entry.el : null; // 座標だけなら、対象を推測して囲まない。
     if (given.real) {
-      guard(pressed(hit)[0], "mouse", given);
+      guard(pressed(hit)[0], "mouse", given, ({ clientX, clientY }, { hit: before }) => before || show(gesture, chosen, { x: clientX, y: clientY }));
       return { target, box };
     }
     last = [];
@@ -626,6 +641,7 @@ const operations = {
     const now = judgeAll(hit, gesture); // 乗せると変わるボタンがある。
     if (now && now.print !== approved) return { important: now };
     once = { hit, box, approved };
+    show(gesture, chosen, box);
     press(hit, box, { right: gesture === "right_click", count: gesture === "double_click" || "x" in given ? 1 : 0 });
     return { target };
   },
@@ -643,6 +659,7 @@ const operations = {
     const found = ready(given, "touch");
     if (found.wait) return found;
     for (const each of [found.entry.el, at(found.box)]) if (framed(each)) throw enclosed(each);
+    show("hover", aimed(given) ? found.entry.el : null, found.box);
     if (!given.real) enter(at(found.box), found.box);
     return { target: describe(found.entry), box: found.box };
   },
@@ -691,8 +708,8 @@ const operations = {
     last = [];
     // 動かす物。座標でつかむと el は入れ物のことがあるので、離す所を含まない物を選ぶ。
     const thing = [[...outward(grabbed)].find((node) => node.draggable), !("x" in given) && el, grabbed].find((node) => node && !inside(under, node));
-    carried = { thing, grabbed, box, key, deeds };
-    if (given.real) guard(el, "drag");
+    carried = { thing, grabbed, box, key, deeds, chosen: aimed(given) ? el : null };
+    if (given.real) guard(el, "drag", {}, traced);
     return { target: describe(from.entry), to: describe(goal.entry), box, goal: goal.box };
   },
 
@@ -715,7 +732,8 @@ const operations = {
   },
 
   grab() {
-    const { grabbed, box } = carried;
+    const { grabbed, box, chosen } = carried;
+    show("grab", chosen, box);
     enter(grabbed, box);
     const plain = fire(grabbed, "pointerdown", box, HELD); // 止められたら、マウスの方の知らせは送らない。
     const free = !plain || fire(grabbed, "mousedown", box, HELD);
@@ -726,6 +744,7 @@ const operations = {
 
   pull(point) {
     const { grabbed, item } = pulled;
+    show("pull", null, point);
     const under = at(point) ?? document.documentElement;
     if (!pulled.data) {
       enter(under, point, HELD, grabbed);
@@ -766,6 +785,7 @@ const operations = {
     if (!(el.isContentEditable || (FIELDS.has(entry.role) && "value" in el && !(el instanceof HTMLSelectElement) && entry.role !== "file")) || el.readOnly) throw new Refused("not_editable", { target: describe(entry) });
     if (secret(el)) throw new Refused("secret", { target: describe(entry) });
     last = [];
+    show("fill", entry.el);
     put(el, given.value);
     return { target: describe(entry) };
   },
@@ -786,6 +806,7 @@ const operations = {
       return fits[0];
     });
     last = [];
+    show("select", entry.el, found.box);
     el.focus();
     for (const option of el.options) option.selected = chosen.includes(option);
     el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
@@ -799,6 +820,7 @@ const operations = {
     const wanted = part(found.entry.el);
     if (framed(wanted)) throw enclosed(wanted);
     if (!focusOn(wanted)) throw new Refused("focus", { target: describe(found.entry) });
+    show("focus", found.entry.el);
     return { target: describe(found.entry) };
   },
 
@@ -813,7 +835,7 @@ const operations = {
     if (framed(el)) throw enclosed(el);
     const important = weigh(el ?? document.body, given.key);
     if (important && important.print !== given.approved) return { important };
-    guard(el, "key");
+    guard(el, "key", {}, (_, { hit }) => hit || show("key", el));
     return { target: el && describe(entryOf(el)) };
   },
 
@@ -840,8 +862,9 @@ const operations = {
     return { y: Math.round(box.scrollTop), height: box.scrollHeight, view: box.clientHeight, end: box.scrollTop + box.clientHeight >= box.scrollHeight - 1 };
   },
 
-  // 撮る範囲（ページの左上からの CSS px）。
+  // 撮る範囲（ページの左上からの CSS px）。shoot なら、この後に撮るので、操作を見せる表示を薄くし始める。
   frame(given) {
+    if (given.shoot) stage.hide(true, true);
     const root = document.documentElement;
     const ratio = devicePixelRatio;
     if (aimed(given)) {
@@ -855,8 +878,9 @@ const operations = {
     return { x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, ratio, inside: true };
   },
 
-  // 秘密の欄のうち、文字が見えているものを、撮る間だけ伏せる。
+  // 秘密の欄のうち、文字が見えているものを、撮る間だけ伏せる。操作を見せる表示も写さない。
   veil({ on }) {
+    stage.hide(on);
     for (const el of on ? document.querySelectorAll("input") : veiled.splice(0)) {
       if (on && !(secret(el) && el.value)) continue;
       if (on) veiled.push(el);
@@ -869,7 +893,9 @@ const operations = {
 const veiled = [];
 
 let changed = performance.now();
-new MutationObserver(() => (changed = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+// 操作を見せるために足した要素の出入りは、ページの変化に数えない。
+const drawn = ({ type, addedNodes, removedNodes }) => type === "childList" && [...addedNodes, ...removedNodes].every(({ localName }) => localName === STAGE);
+new MutationObserver((records) => records.every(drawn) || (changed = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
 const page = {
   // 前の会話（owner）から渡されたページでは、ref・差分・運びかけのファイルを引き継がない。

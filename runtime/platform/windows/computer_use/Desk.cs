@@ -21,13 +21,21 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
     List<Window> windows = [];  // 今ある窓。画面ごとに、手前から順
     int count;
     readonly Dictionary<string, Seat> seats = [];  // 会話 → 担当
-    CancellationTokenSource halt = new();  // 切断か緊急停止のたびに取り替える。
+    CancellationTokenSource halt = new();  // 停止のたびに取り替える。
+    readonly string pin = Guid.NewGuid().ToString("N")[..8];  // この起動の印。本人の画面が前の起動の番号を送っても、別の窓に使わない。
 
-    /// <summary>1 つの会話の担当。Held は窓の番号で、その窓から開いた窓（メニューやダイアログ）も扱える。作業役は、画面ごとに 1 つ。</summary>
+    /// <summary>担当が変わった回数。</summary>
+    public int Moves { get; private set; }
+
+    /// <summary>Moves が増えた。gate の中で起きるので、受ける側はすぐに戻る。</summary>
+    public event Action? Changed;
+
+    /// <summary>1 つの会話の担当。Who は本人に見せる会話の名前。Held は窓の番号で、その窓から開いた窓（メニューやダイアログ）も扱える。作業役は、画面ごとに 1 つ。</summary>
     sealed class Seat
     {
         readonly Dictionary<IScreen, Doer> workers = [];
 
+        public string Who = "";
         public HashSet<int> Held { get; } = [];
         public Doer At(IScreen screen) => workers.TryGetValue(screen, out var found) ? found : workers[screen] = screen.Worker();
 
@@ -40,10 +48,60 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
         }
     }
 
+    /// <summary>これから行う操作の位置と種類を、heard に渡す。裏の画面の窓なら真を添える。</summary>
+    public void Watch(Action<bool, Mark> heard)
+    {
+        foreach (var screen in screens)
+            screen.Marked += mark => heard(screen == back, mark);
+    }
+
     public object List(string owner)
     {
         var roots = Look().Where(each => Root(each).Number == each.Number).ToList();
         return new { windows = roots.Select(each => Describe(each, owner)), back = back.State };
+    }
+
+    string Id(Window window) => $"{pin}-{window.Number}";
+
+    /// <summary>本人の画面に見せる一覧。会話に返すもの（List）と違い、許可していないアプリの題名も、どの会話が担当しているかも入る。</summary>
+    public object Windows()
+    {
+        var roots = Look().Where(each => Root(each).Number == each.Number).ToList();
+        lock (gate)
+            return new
+            {
+                windows = roots.Select(each => new
+                {
+                    window = Id(each), app = each.App.Name, origin = each.App.Origin, title = each.Sight.Title, back = each.Screen == back, permission = Permission(each), hidden = each.Sight.Hidden,
+                    holder = Holder(each) is { } owner ? new { owner, who = seats[owner].Who } : null,
+                }).ToList(),
+            };
+    }
+
+    /// <summary>
+    /// 本人が、窓の担当を会話 to に変える。null なら、どの会話のものでもなくす。1 つでも使えない窓があれば、どれも変えない。アプリの許可は変えず、会話が使うときに尋ねる。
+    /// 前の会話は、途中の操作を止め、1 回だけの許可と確認待ちを消してから外す。
+    /// </summary>
+    public void Assign(string[] ids, (string Owner, string Who)? to)
+    {
+        var shown = Look();
+        var wanted = ids.Select(id => Root(shown.FirstOrDefault(each => Id(each) == id) ?? throw new Refused("gone"))).DistinctBy(each => each.Number).ToList();
+        if (to is not null && wanted.Any(each => each.App.Closed))
+            throw new Refused("closed");
+        lock (gate)
+            foreach (var window in wanted)
+            {
+                var old = Holder(window);
+                if (old == to?.Owner)
+                    continue;
+                if (old is not null)
+                {
+                    seats[old].Stop();
+                    Drop(old, window.Number);
+                }
+                if (to is var (owner, who))
+                    Take(owner, who, window.Number);
+            }
     }
 
     /// <summary>番号の窓と、裏の画面のものか。なければ null。担当も許可も確かめない。配信（Streams.cs）が使う。</summary>
@@ -64,9 +122,7 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
                 throw new Refused("stopped");
             if (Holder(window) is { } other && other != owner)
                 throw new Refused("held");
-            if (!seats.TryGetValue(owner, out var seat))
-                seats[owner] = seat = new();
-            seat.Held.Add(window.Number);
+            Take(owner, who, window.Number);
         }
         return Describe(window, owner);
     }
@@ -98,14 +154,38 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
     public object Release(string owner, int number)
     {
         lock (gate)
-            if (seats.TryGetValue(owner, out var seat) && seat.Held.Remove(number))
+            if (seats.TryGetValue(owner, out var seat) && seat.Held.Contains(number))
             {
-                permits.Withdraw(owner);  // 手放した窓は、ほかの会話が変えられる。
-                if (seat.Held.Count == 0)
-                    Leave(owner);
+                Drop(owner, number);
                 return new { window = number };
             }
         throw new Refused("window");
+    }
+
+    /// <summary>担当に加える。gate を取ってから呼ぶ。</summary>
+    void Take(string owner, string who, int number)
+    {
+        if (!seats.TryGetValue(owner, out var seat))
+            seats[owner] = seat = new();
+        seat.Who = who;
+        if (seat.Held.Add(number))
+            Moved();
+    }
+
+    /// <summary>担当から外す。gate を取ってから呼ぶ。</summary>
+    void Drop(string owner, int number)
+    {
+        seats[owner].Held.Remove(number);
+        permits.Withdraw(owner);  // 手放した窓は、ほかの会話が変えられる。
+        if (seats[owner].Held.Count == 0)
+            Leave(owner);
+        Moved();
+    }
+
+    void Moved()
+    {
+        Moves++;
+        Changed?.Invoke();
     }
 
     /// <summary>窓の中を見るか、操作する。操作の後で断るときは、操作が済んだかを添える。</summary>
@@ -232,7 +312,10 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
             Look();
         lock (gate)
             foreach (var owner in seats.Keys.Where(each => !present.Contains(each)).ToList())
+            {
                 Leave(owner);
+                Moved();
+            }
         lock (gate)
             permits.Keep(known, [.. windows.Select(each => each.Number)]);
     }
@@ -275,10 +358,9 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
     {
         var holder = Holder(window);
         var held = holder is null ? null : holder == owner ? "self" : "other";
-        var level = permits.Of(window.App);
         var (number, app, onBack) = (window.Number, window.App.Name, window.Screen == back);
-        var permission = window.App.Closed ? "closed" : level.ToString().ToLowerInvariant();
-        if (window.App.Closed || level < Level.Read)
+        var permission = Permission(window);
+        if (window.App.Closed || permits.Of(window.App) < Level.Read)
             return new { window = number, app, back = onBack, permission, held };
         var sight = window.Sight;
         return new
@@ -288,6 +370,8 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
             related = held != "self" ? null : Under(window).Select(each => Place(each, window)),
         };
     }
+
+    string Permission(Window window) => window.App.Closed ? "closed" : permits.Of(window.App).ToString().ToLowerInvariant();
 
     /// <summary>作業役に渡す窓。部品として調べてよいのは、この窓と、そこから開いた窓。担当と同じ基準（Line）で決め、ほかのアプリの窓は入らない。</summary>
     Target Aim(Window window) => new(window.Sight.Identity.Handle, [.. Look().Where(each => Line(each).Any(one => one.Number == window.Number)).Select(each => each.Sight.Identity.Handle)],
@@ -314,8 +398,12 @@ sealed class Desk(Permits permits, Func<bool> connected, Back back)
             var old = windows.ToDictionary(each => (each.Screen, each.Sight.Identity, each.Sight.Inside), each => each.Number);
             windows = [.. found.Select(each => new Window(old.TryGetValue((each.screen, each.sight.Identity, each.sight.Inside), out var number) ? number : ++count, each.screen, each.sight))];
             foreach (var (owner, seat) in seats.ToList())
-                if (seat.Held.RemoveWhere(number => windows.All(each => each.Number != number)) > 0 && seat.Held.Count == 0)
-                    Leave(owner);
+                if (seat.Held.RemoveWhere(number => windows.All(each => each.Number != number)) > 0)
+                {
+                    if (seat.Held.Count == 0)
+                        Leave(owner);
+                    Moved();
+                }
             return [.. windows.OrderBy(each => each.Number)];
         }
     }

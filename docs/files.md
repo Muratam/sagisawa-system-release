@@ -32,7 +32,7 @@ runtime_api '/files/read?host=server&path=manuals:/入門%20ガイド.md&limit=4
 
 ### パスの書き方
 
-`GET /files/roots` には固有の引数がない。全体の `failure` と、登録ごとの `name`・`failure` を持つ `roots` 配列が返る。残りの 3 経路には `path` が必須で、応答にも `path` が入る。
+`GET /files/roots` には固有の引数がない。全体の `failure` と、登録ごとの `name`・`failure` を持つ `items` 配列が返る。残りの 3 経路には `path` が必須で、応答にも `path` が入る。
 
 - `登録名:/相対パス` で全体が 4096 字まで。最上位は `登録名:/`。どの OS でも `/` で区切る。空の段や `.`・`..` は使えず、末尾の `/` は一つまで。
 - 各段は Linux と macOS で UTF-8 の 255 バイトまで、Windows で 255 字まで。Windows では予約名、禁止文字、末尾に点・空白のある名前を使えない。短い別名でも開けない。
@@ -46,9 +46,9 @@ runtime_api '/files/read?host=server&path=manuals:/入門%20ガイド.md&limit=4
 |---|---|---|
 | `offset` | 飛ばす件数。0 から 2⁶³−1 | `0` |
 | `limit` | 返す件数。1 から 1000 | `200` |
-| `sort` | `name`（数字は数として比較）・`size`（バイト数）・`mtime`（更新日時） | `name` |
+| `sort` | `name`（数字は数として比較）・`size`（バイト数）・`modified_at`（更新日時） | `name` |
 | `desc` | `true` で降順。昇順でも降順でもフォルダが先 | `false` |
-| `dirs` | `true` でフォルダと、行き先の種類が分からないリンクだけ | `false` |
+| `dirs_only` | `true` でフォルダと、行き先の種類が分からないリンクだけ | `false` |
 
 応答には `total`（総件数）・`offset`・`more`・`items` が入る。`items` の各項目は `name` と[種類などの情報](#種類と読めない理由)を持つ。保護された項目も実際の名前で一覧に並び、並べ替えの対象になり、総件数にも含まれる。
 
@@ -58,12 +58,12 @@ runtime_api '/files/read?host=server&path=manuals:/入門%20ガイド.md&limit=4
 
 `GET /files/stat` と一覧の各項目には次の情報が入る。
 
-- `link` はシンボリックリンクか、ジャンクションなどの再解析ポイントなら真。[リンクの行き先](#リンク)を開ければ、`kind`・`size`・`mtime` は行き先のもの。
-- `kind` は `dir`・`file`・`link`（行き先の種類が分からないリンク）・`other`。`size` はバイト数で、ファイル以外は `null`。`mtime` は UTC の更新日時で、取得できなければ `null`。
-- `closed` は読めない理由。制限が見つからなければ `null`。Windows の一覧は OS の権限を調べないので、`null` でも開くときに断られることがある。
+- `is_link` はシンボリックリンクか、ジャンクションなどの再解析ポイントなら真。[リンクの行き先](#リンク)を開ければ、`kind`・`size`・`modified_at` は行き先のもの。
+- `kind` は `dir`・`file`・`link`（行き先の種類が分からないリンク）・`other`。`size` はバイト数で、ファイル以外は `null`。`modified_at` は UTC の更新日時で、取得できなければ `null`。
+- `closed_reason` は読めない理由。制限が見つからなければ `null`。Windows の一覧は OS の権限を調べないので、`null` でも開くときに断られることがある。
 - `stat` にはさらに `format`・`media`・`version` が入る。読めるファイル以外では三つとも `null`。
 
-| `closed` | 理由 |
+| `closed_reason` | 理由 |
 |---|---|
 | `protected` | [除外した場所や名前](#公開範囲)、または保護された場所を指すリンク。他の理由より優先する |
 | `permission` | OS の権限が足りない |
@@ -78,9 +78,9 @@ Windows ではファイルを開いている短い間、そのファイルを含
 
 リンクは、行き先のフォルダやファイルとして開ける。**行き先が登録したフォルダの外でもよい。** パスはリンク側の名前のまま続ける（`sagisawa-system:/config/system.toml` など）。行き先のフォルダの中のリンクも同じように開ける。
 
-指定したリンク自体が[保護されている](#公開範囲)場合や、最後の行き先が保護された場所やその中にある場合は、`closed` が `protected` になる。行き先の種類は示さず、`kind` は `link`、`link` は `true`、`size` は `null`。開くと `403` になる。
+指定したリンク自体が[保護されている](#公開範囲)場合や、最後の行き先が保護された場所やその中にある場合は、`closed_reason` が `protected` になる。行き先の種類は示さず、`kind` は `link`、`is_link` は `true`、`size` は `null`。開くと `403` になる。
 
-それ以外で行き先がない場合、リンクが循環する場合、通ってきたフォルダに戻る場合は、`closed` が `link` になる。行き先の実際の場所は返さない。
+それ以外で行き先がない場合、リンクが循環する場合、通ってきたフォルダに戻る場合は、`closed_reason` が `link` になる。行き先の実際の場所は返さない。
 
 リンクを複数たどるときは、途中のリンクが除外されていても、最後の行き先が除外されていなければ開ける。中身を保護するには、行き先そのものを[除外する](#見せない場所を指定する)。
 
@@ -88,7 +88,7 @@ Windows ではファイルを開いている短い間、そのファイルを含
 
 `GET /files/read` にファイルの `path` を渡す。`offset` と `limit` は**バイト単位**。`offset` は 0 からファイルサイズまで（既定 0、上限 2⁶³−1）、`limit` は 1 から 1048576 まで（既定 262144）。ファイル全体の大きさには上限を設けない。
 
-応答には `size`・`mtime`・`format`・`media`・`version` と、今回の `offset`・`next_offset`・`more`・`encoding`・`data` が入る。
+応答には `size`・`modified_at`・`format`・`media`・`version` と、今回の `offset`・`next_offset`・`more`・`encoding`・`data` が入る。
 
 1. `format` は先頭 256 KiB から判定する。`text`・`image`（PNG・JPEG・GIF・WebP）・`other` のどれも読める。`media` は画像の MIME タイプ、それ以外は `null`。
 2. `data` を毎回 `encoding` に従ってバイト列に戻す。`utf-8` なら文字列を UTF-8 に変換し、`base64` ならデコードする。`format` だけで決めない。
@@ -98,12 +98,12 @@ Windows ではファイルを開いている短い間、そのファイルを含
 
 ### エラー
 
-`list`・`stat`・`read` の `403` では、本文の `closed` に一覧と同じ[読めない理由](#種類と読めない理由)が入る。別のホストでも同じ。パスの途中で読めなければ、その場所の理由を返す。指定した項目自体が読めない場合、`stat` は `200` で `closed` を返す。
+`list`・`stat`・`read` の `403` では、本文の `closed_reason` に一覧と同じ[読めない理由](#種類と読めない理由)が入る。別のホストでも同じ。パスの途中で読めなければ、その場所の理由を返す。指定した項目自体が読めない場合、`stat` は `200` で `closed_reason` を返す。
 
 | コード | 確かめること |
 |---|---|
 | `400` | パスに指定できない名前（`name`）、パスの形、未知・重複・範囲外の引数、`list` にファイル、`read` にフォルダ |
-| `403` | 応答の `closed`（`protected`・`permission`・`link`・`hardlink`・`special`） |
+| `403` | 応答の `closed_reason`（`protected`・`permission`・`link`・`hardlink`・`special`） |
 | `404` | 未登録の名前、存在しない場所（「見つかりません」） |
 | `405` | 書き込みのメソッドを指定した |
 | `409` | 読み取り中の削除や差し替えなど、変更を検出した。先頭から読み直す |
@@ -116,7 +116,7 @@ Windows ではファイルを開いている短い間、そのファイルを含
 
 [環境のルート](operations.md#設定)は `sagisawa-system:/` として常に登録される。`[files]` に同じ名前は使えない。`env/` は標準で閲覧できる。`secrets/` は[常に除く](#本体が常に除く場所と名前)。`config/` がリンクでも[行き先の設定を読める](#リンク)。
 
-除外したファイルやフォルダは中身を保護する。一覧と `stat`（`200`）には通常どおり `kind`・`size`・`mtime` が入り、`closed` は `protected` になる。`list` と `read` は `403`（`{"error":"保護しているため、中身は見られません","closed":"protected"}`）を返す。
+除外したファイルやフォルダは中身を保護する。一覧と `stat`（`200`）には通常どおり `kind`・`size`・`modified_at` が入り、`closed_reason` は `protected` になる。`list` と `read` は `403`（`{"error":"保護しているため、中身は見られません","closed_reason":"protected"}`）を返す。
 
 保護された項目より下のパスには、存在の有無にかかわらず `list`・`stat`・`read` ともに同じ `403` を返す。保護されたフォルダの中の名前や件数は返さない。
 
@@ -162,9 +162,9 @@ exclude = ["manuals:/private", "manuals:/draft.md"]
 
 1. **全体の `failure`** が `null` でなければ、そのホストの閲覧がすべて止まる。設定を読めない、`[files]` が表でない、除く場所を調べられない場合に起きる。
 2. **追加の登録があれば `exclude` は必須。除外指定が 1 件でも誤っていると全登録が止まる。** 使えない登録名や登録先、存在しない場所、途中や末尾がリンクの場所、`..` を含むパスは指定できない。**除外場所を削除・移動するときは `exclude` も直す。**
-3. 全体が正常なら `roots` 配列の各 `name` と `failure` を見る。`failure` が `null` でない登録だけが使えない。登録先だけの誤りで `exclude` から参照していない場合や、登録先自体が除外範囲にある場合がこれに当たる。
+3. 全体が正常なら `items` 配列の各 `name` と `failure` を見る。`failure` が `null` でない登録だけが使えない。登録先だけの誤りで `exclude` から参照していない場合や、登録先自体が除外範囲にある場合がこれに当たる。
 
-例えば上の設定で `/srv/manuals/private` を `private` という名前でも登録すると、`manuals:/private` の `stat` は `200`（`closed` は `protected`）、`list` は `403` になる。`private:/` は登録先を使えないため `503` になる。
+例えば上の設定で `/srv/manuals/private` を `private` という名前でも登録すると、`manuals:/private` の `stat` は `200`（`closed_reason` は `protected`）、`list` は `403` になる。`private:/` は登録先を使えないため `503` になる。
 
 ### 本体が常に除く場所と名前
 

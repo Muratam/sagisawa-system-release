@@ -55,7 +55,6 @@ WinVerifyTrust
 WINTRUST_ACTION_GENERIC_VERIFY_V2
 WINTRUST_DATA
 WINTRUST_FILE_INFO
-AllowSetForegroundWindow
 AttachThreadInput
 BringWindowToTop
 GetAncestor
@@ -75,6 +74,7 @@ WTSGetChildSessionId
 WTSIsChildSessionsEnabled
 WTSLogoffSession
 GetNamedPipeClientProcessId
+GetNamedPipeServerProcessId
 AssignProcessToJobObject
 CreateJobObject
 GetCursorPos

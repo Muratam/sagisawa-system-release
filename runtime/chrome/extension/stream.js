@@ -6,9 +6,8 @@
 //
 // storage.session に残すもの。Chrome を終えるか、拡張を読み込み直すと、取得と一緒に消える。
 //   stream: { pin: この起動の印, wants: { 管理するホスト: { want, until: 次が届かなければやめる時刻 } }, allowed: 本人が許可したタブ, kept: Chrome が自動で破棄しないようにしたタブ }
-//   casts: key → { from, tab, status, reason, target, offer }。tab は Chrome での番号。どちらも、画面（webui/chrome/Casts.tsx）も読む。
-import { askStream, keepStreams, siteOf } from "./consent.js";
-import { matched } from "./operations.js";
+//   casts: key → { from, tab, status, reason, target, offer }。tab は Chrome での番号。本人の画面には readCasts の形で見せる。
+import { askStream, changeAsks, decided, keepStreams, siteOf } from "./consent.js";
 import { readVeiled } from "./sharing.js";
 import { own } from "./tabs.js";
 import { inTurn, sleep } from "./turns.js";
@@ -17,12 +16,21 @@ const ALARM = "stream";
 const VALID = 120 * 1000; // want が届かなくなってから、やめるまで
 const RELEASE = 2000; // 前の取得が終わるのを待つ時間
 
+// AI の操作した所。want で頼まれている（pointer）間だけ、ここに覚えて have に載せる。Service Worker が止まると忘れる。
+const KEEP = 16; // ソースごとに残す数
+const FLOWING = ["move", "drag_move", "input"]; // 続く間は、最新の 1 つにまとめる。
+let traced = new Map(); // key → { tab, marks: 古い順の { at, action, x, y } }
+
 const identify = () => crypto.randomUUID().replaceAll("-", "");
 const load = () => chrome.storage.session.get({ stream: { pin: identify(), wants: {}, allowed: [], kept: [] }, casts: {} });
 
 const set = (cast, status, reason = null, more = {}) => Object.assign(cast, { status, reason, target: null, offer: null, ...more });
+const LIVE = ["starting", "running", "disconnected"];
 // denied と unavailable は、同じ key では二度と始めない。頼み直すと、新しい key で届く。
 const ended = ({ status }) => status === "denied" || status === "unavailable";
+
+// 拡張の画面（dist/）が本体と同じ版か。前の版の画面は、配信の確認を出せない。
+const matched = () => fetch(chrome.runtime.getURL("dist/version.json")).then((found) => found.json()).then((version) => version === chrome.runtime.getManifest().version, () => false);
 
 // change で変えてから、取得を合わせる。
 const update = (change = () => {}) => inTurn("stream", async () => {
@@ -37,7 +45,7 @@ export const receiveWant = ({ from, want }) => update(({ stream, casts }) => {
   for (const [key, cast] of Object.entries(casts)) if (cast.from === from && !want.sources.some((each) => each.key === key)) delete casts[key];
 });
 
-// 切断と緊急停止。どの key がどのタブかは残し、つなぎ直して同じ want が届いたら戻す。
+// 停止。どの key がどのタブかは残し、つなぎ直して同じ want が届いたら戻す。
 export const endStreams = () => update(({ stream }) => (stream.wants = {}));
 
 // 管理するホスト（from）に返す、今の姿の全部
@@ -47,9 +55,40 @@ export async function haveOf(from) {
   return { sources: sources.map(({ key }) => {
     const { tab, status, reason, target, offer } = casts[key];
     const shareable = !ended(casts[key]) && stream.allowed.includes(tab) && !veiled.includes(tab);
-    return { key, pin: stream.pin, status, reason, shareable, target, width: null, height: null, offer, answer: null }; // 大きさは、受け取った合成側が返す。
+    return { key, pin: stream.pin, status, reason, shareable, target, width: null, height: null, offer, answer: null, pointer: traced.get(key)?.marks ?? [] }; // 大きさは、受け取った合成側が返す。
   }), streams: [] };
 }
+
+// タブで AI が操作した。頼まれていれば覚える。返すのは、すぐ知らせる（now）か、まとめて知らせる（soon）か。頼まれていなければ undefined
+export function trace(tab, { action, x, y }) {
+  const flowing = FLOWING.includes(action);
+  const found = [...traced.values()].filter((each) => each.tab === tab);
+  for (const each of found) {
+    const last = each.marks.at(-1);
+    const at = Math.max(Date.now(), (last?.at ?? 0) + 1); // 受ける側は、時刻が増えたことで新しい分を見分ける。
+    each.marks = [...(flowing && last?.action === action ? each.marks.slice(0, -1) : each.marks), { at, action, x, y }].slice(-KEEP);
+  }
+  return found.length ? (flowing ? "soon" : "now") : undefined;
+}
+
+// 配信中のタブ。同じタブを複数のホストへ送っていても 1 つにまとめる。seen_at は、AI が最後に見た時刻
+export async function readCasts() {
+  const { stream, casts } = await load();
+  const live = Object.entries(casts).filter(([, { status }]) => LIVE.includes(status));
+  const sources = Object.values(stream.wants).flatMap(({ want }) => want.sources);
+  const found = [...new Set(live.map(([, { tab }]) => tab))].map(async (id) => {
+    const keys = live.filter(([, { tab }]) => tab === id).map(([key]) => key);
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    return tab && { id, title: maskText(tab.title ?? ""), seen_at: sources.filter(({ key }) => keys.includes(key)).map(({ seen_at }) => seen_at ?? "").sort().at(-1) || null };
+  });
+  return (await Promise.all(found)).filter(Boolean);
+}
+
+// 本人が配信を止めた。許可も取り消す。
+export const uncast = (tab) => update(({ stream, casts }) => {
+  stream.allowed = stream.allowed.filter((id) => id !== tab);
+  for (const cast of Object.values(casts)) if (cast.tab === tab && !ended(cast)) set(cast, "denied", "stopped_by_user");
+});
 
 async function settle({ stream, casts }) {
   const now = Date.now();
@@ -80,6 +119,7 @@ async function settle({ stream, casts }) {
     if (lost) set(cast, "disconnected", "media", { offer });
     else set(cast, offer ? "running" : "starting", null, { offer });
   }
+  traced = new Map(live().filter(({ pointer }) => pointer).map(({ key, tab }) => [key, { tab, marks: traced.get(key)?.marks ?? [] }]));
   const kept = [...new Set(live().map(({ tab }) => tab))];
   const keep = (ids, on) => ids.forEach((id) => chrome.tabs.update(id, { autoDiscardable: !on }).catch(() => {})); // 閉じたタブなら、何もしなくてよい。
   keep(stream.kept.filter((id) => !kept.includes(id)), false);
@@ -108,7 +148,7 @@ async function start({ key, owner, who, number, cast }, tab, sharing, stream) {
     if (failure !== "uninvoked") return !failure || refuse("unavailable", failure);
     stream.allowed = stream.allowed.filter((id) => id !== tab.id); // 別のサイトへ移ったので、もう一度アイコンを押すよう Chrome が求めている。
   }
-  if (!(await matched())) return refuse("unavailable", "outdated"); // 前の版の画面は、この確認を出せない。
+  if (!(await matched())) return refuse("unavailable", "outdated");
   const answer = await askStream({ request: key, owner, who, tab: number, place: tab.id, site }, cast.status === "waiting");
   if (answer === "gone") return refuse("unavailable", "missing");
   if (answer === "no") return refuse("denied", "declined");
@@ -157,12 +197,8 @@ chrome.tabs.onRemoved.addListener(syncStreams);
 chrome.alarms.onAlarm.addListener(({ name }) => name === ALARM && syncStreams());
 chrome.storage.session.onChanged.addListener(({ asks }) => asks && syncStreams());
 
-// { streams: "changed" } は offscreen.js から、{ uncast: タブ } は画面で本人が「止める」を押したとき。
-chrome.runtime.onMessage.addListener(({ streams, uncast }, { url }) => {
+// { streams: "changed" } は offscreen.js から、{ allow: 確認の番号 } は拡張の画面で本人が「配信を許可」を押したとき。
+chrome.runtime.onMessage.addListener(({ streams, allow }, { url }) => {
   if (streams) syncStreams();
-  if (!uncast || url !== chrome.runtime.getURL("popup.html")) return;
-  update(({ stream, casts }) => {
-    stream.allowed = stream.allowed.filter((id) => id !== uncast);
-    for (const cast of Object.values(casts)) if (cast.tab === uncast && !ended(cast)) set(cast, "denied", "stopped_by_user");
-  });
+  if (allow && url === chrome.runtime.getURL("popup.html")) changeAsks((asks, tell) => asks.map((ask) => (ask.kind === "stream" && ask.id === allow ? decided(ask, "once", tell) : ask)));
 });

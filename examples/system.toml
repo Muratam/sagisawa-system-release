@@ -14,12 +14,11 @@ projects = "projects.toml"
 
 # 会話の shell から名前で呼べる外付けコマンド。登録しただけでは、どの会話にも提供しない。変更の反映には再起動が必要。
 # 名前は英小文字で始まる英小文字・数字・_・- の 32 字まで。runtime_api など、ランタイムが用意する名前は使えない。
-# path は実行できるファイル（Windows では .exe・.cmd・.bat・.ps1）。ファイル名は登録名と違ってもよい。description は AI に渡す説明。
-# guide は AI が必要なときに読む案内で、省ける。登録や割り当ての誤りは sagisysctl status で確認する。
+# path は実行できるファイル（Windows では .exe・.cmd・.bat・.ps1）。ファイル名は登録名と違ってもよい。
+# AI に渡す用途は config/commands/<名前>/description.md に書く（必須）。いつも渡す指示は instructions.md、使う前に読む手順は guide.md に置き、どちらも省ける。
+# ここに書けるのは path だけ。登録や割り当ての誤りは sagisysctl status で確認する。
 # [commands.book_find]
-# path = "commands/books/search"
-# description = "書名や著者名で蔵書を検索する。"
-# guide = "commands/books/readme.md"
+# path = "commands/book_find/search"
 
 # すべてのチャットに提供する外付けコマンド。パートナーには partners に指定したファイルで個体ごとに割り当てる。ほかの役割には提供しない。
 # [chat]

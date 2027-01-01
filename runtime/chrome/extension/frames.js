@@ -123,6 +123,12 @@ export async function rise({ above }, box, kind, turn) {
   return { box };
 }
 
+// 枠の中で操作した所（pointer.js）を、1 つ外側の文書に伝える。外側も、操作の前に許可を確かめて部品を入れた文書（descend）なので、受け取れる。
+chrome.runtime.onMessage.addListener(({ pointed }, { tab, documentId }) => {
+  if (!pointed || !tab) return;
+  chrome.webNavigation.getFrame({ documentId }).then((frame) => frame?.parentDocumentId && chrome.tabs.sendMessage(tab.id, { pointed }, { documentId: frame.parentDocumentId })).catch(() => {});
+});
+
 // 撮る間、「読む」を許可された枠の秘密の欄も伏せる。返す関数で戻す。
 export async function veilFrames(tabId, owner, turn) {
   const targets = [];

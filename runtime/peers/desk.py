@@ -41,11 +41,11 @@ _REASONS = {"limit": "利用上限に達しました", "auth": "AI の認証に�
 def describe(listing: dict[str, Any]) -> list[str]:
     """GET /peers の応答を、相手ごとに 1 行の文にする。名前・時刻・数・理由だけで、本文は載せない。"""
     result = [f"通信できません: {listing['failure']}"] if listing["failure"] else []
-    for peer in listing["peers"]:
+    for peer in listing["items"]:
         state = ("接続中" if peer["connected"] else "off" if peer["off"] == "self" else "相手が off" if peer["off"]
                  else "切断" + (f"（{peer['failure']}）" if peer["failure"] else ""))
-        result.append(f"{peer['name']} {state}・最後の接続 {peer['connected_at'] or 'なし'}・送信待ち {peer['waiting']}"
-                      f"・返事待ち {peer['unanswered']}・対応中 {peer['received']}")
+        result.append(f"{peer['name']} {state}・最後の接続 {peer['connected_at'] or 'なし'}・送信待ち {peer['waiting_count']}"
+                      f"・返事待ち {peer['unanswered_count']}・対応中 {peer['received_count']}")
     return result
 
 
@@ -102,7 +102,7 @@ class Desk:
         """前の接続から続く、本人の許可を待つ依頼がある。相手が前の版に戻っていれば断るだけの読み取りで、版を確かめてから、答えを求める。"""
         assert self._remote is not None
         with suppress(Failed):
-            if self._remote.wait(self._remote.read(peer, "/api/v1/requests", "", None))[0] == 200:
+            if self._remote.wait(self._remote.read(peer, "/api/v1/permission-requests", "", None))[0] == 200:
                 self._requests.allow(peer)
 
     def switch(self, names: list[str], off: bool) -> str:
@@ -183,8 +183,8 @@ class Desk:
     def _summary(self, record: Sent | Received) -> dict[str, object]:
         sent = isinstance(record, Sent)
         return dict(id=record.id, peer=record.peer, direction="sent" if sent else "received", state=record.state,
-                    sender=record.sender, at=record.at, conversation=record.conversation or None,
-                    message=record.message or None, about=record.about or None)
+                    sender_id=record.sender, at=record.at, conversation_id=record.conversation or None,
+                    message_id=record.message or None, about_request_id=record.about or None)
 
     def _records(self) -> list[Sent | Received]:
         return [*self._book.sent(), *self._book.received()]
@@ -215,7 +215,7 @@ class Desk:
 
     def listing(self) -> dict[str, object]:
         return dict(name=self._name, failure=self._failure or (self._link and self._link.failure) or None,
-                    peers=self._states())
+                    items=self._states())
 
     def _states(self) -> list[dict[str, object]]:
         link = self._link
@@ -223,9 +223,9 @@ class Desk:
             return []
         sent, received = self._book.sent(), self._book.received()
         return [dict(name=name, connected=state.connected and off is None, off=off, **self._book.times(name),
-                     waiting=sum(r.peer == name and r.state == "waiting" for r in sent),
-                     unanswered=sum(r.peer == name and r.state in ("arrived", "accepted") for r in sent),
-                     received=sum(r.peer == name and r.state in ("arrived", "accepted") for r in received),
+                     waiting_count=sum(r.peer == name and r.state == "waiting" for r in sent),
+                     unanswered_count=sum(r.peer == name and r.state in ("arrived", "accepted") for r in sent),
+                     received_count=sum(r.peer == name and r.state in ("arrived", "accepted") for r in received),
                      failure=None if state.connected or off else self._keyless(name) or state.failure or None)
                 for name, state in link.states.items() for off in (self._book.off(name),)]
 

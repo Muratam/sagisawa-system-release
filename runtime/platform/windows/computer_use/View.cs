@@ -11,16 +11,16 @@ namespace ComputerUse;
 
 /// <summary>
 /// 裏の画面の表示の窓。Windows に入っているリモートデスクトップの部品で、この PC の子セッションにつなぐ。
-/// ランタイムとは別に動き続け、サインインを保つ。普段は隠し、本人がトレイの専用のアイコンから出して見たり、終えたりする。
+/// ランタイムとは別に動き続け、サインインを保つ。普段は隠し、本人が管理の画面（Manage.cs）か、ランタイムが止まっていても使える専用のアイコンから、出して見たり、終えたりする。
 /// サインインの画面は Windows が出す。パスワードは、このプロセスにも届かない。
 /// </summary>
 sealed class View : Form
 {
-    public const string See = "see", Quit = "end";  // 窓口が伝える、本人の指示
-    const int Version = 1;  // 窓口との電文の形。変えたら増やす。
+    public const string See = "see", End = "end", Quit = "quit", Cancel = "cancel";  // 窓口が伝える、本人の指示。出すか隠す、確かめてから終える、確かめずに終える、サインインの前ならやめる
+    const int Version = 1;  // 窓口との電文の形。増やすと、開いている裏の画面が使えなくなる。省ける項目を足すだけなら、増やさない。
 
-    /// <summary>窓口に伝える状態。Session は裏の画面の番号で、サインインの前なら null。</summary>
-    public sealed record Said(int Version, uint? Session)
+    /// <summary>窓口に伝える状態。Session は裏の画面の番号で、サインインの前なら null。Quits は Quit と Cancel を受けられるかで、前の版の窓なら偽。Ended は、本人が終えたのではなく閉じるときの理由。</summary>
+    public sealed record Said(int Version, uint? Session, bool Quits = false, string? Ended = null)
     {
         /// <summary>版が違うか、読めなければ null。</summary>
         public static Said? Read(string line)
@@ -47,7 +47,9 @@ sealed class View : Form
     readonly long began = Environment.TickCount64;
     readonly DateTime since = DateTime.UtcNow;
     uint? session;  // サインインの後の、裏の画面の番号
-    bool leaving;
+    Thread? serving;
+    string? ended;  // 本人が終えたのではなく閉じるときの理由
+    volatile bool leaving;
 
     /// <summary>server は、窓口（Back.cs）が接続するパイプ。</summary>
     public View(NamedPipeServerStream server)
@@ -66,7 +68,7 @@ sealed class View : Form
         icon.Text = Texts.BackTitle;
         icon.ContextMenuStrip = new ContextMenuStrip();
         var (see, hide) = (new ToolStripMenuItem(Texts.BackSee, null, (_, _) => Reveal(true)), new ToolStripMenuItem(Texts.BackHide, null, (_, _) => Reveal(false)));
-        icon.ContextMenuStrip.Items.AddRange([see, hide, new ToolStripSeparator(), new ToolStripMenuItem(Texts.BackEnd, null, (_, _) => End())]);
+        icon.ContextMenuStrip.Items.AddRange([see, hide, new ToolStripSeparator(), new ToolStripMenuItem(Texts.BackEnd, null, (_, _) => Close(ask: true))]);
         icon.ContextMenuStrip.Opening += (_, _) => (see.Visible, hide.Visible) = (!Seen, Seen);
         icon.MouseClick += (_, press) => { if (press.Button == MouseButtons.Left) Reveal(!Seen); };
         icon.Visible = true;
@@ -100,7 +102,8 @@ sealed class View : Form
         rdp.Set("DeviceScaleFactor", 100u);
         control.Connect();
         timer.Start();
-        new Thread(Serve) { IsBackground = true }.Start();
+        serving = new Thread(Serve) { IsBackground = true };
+        serving.Start();
     }
 
     /// <summary>つないできた窓口に状態を伝え続け、本人の指示を受け取る。窓口が切れたことは、書いてみて分かる。</summary>
@@ -116,7 +119,14 @@ sealed class View : Form
                         continue;
                     new Thread(Hear) { IsBackground = true }.Start();
                     for (; ; Thread.Sleep(200))
-                        server.Write([.. JsonSerializer.SerializeToUtf8Bytes(new Said(Version, session)), (byte)'\n']);
+                    {
+                        var last = leaving;
+                        server.Write([.. JsonSerializer.SerializeToUtf8Bytes(new Said(Version, session, true, ended)), (byte)'\n']);
+                        if (!last)
+                            continue;
+                        server.WaitForPipeDrain();
+                        return;
+                    }
                 }
                 catch (IOException) { }
         }
@@ -133,8 +143,10 @@ sealed class View : Form
                 {
                     if (order == See)
                         Reveal(!Seen);
-                    else if (order == Quit)
-                        End();
+                    else if (order is End or Quit)
+                        Close(ask: order == End);
+                    else if (order == Cancel && session is null)  // サインインが済んだことは、窓口に遅れて伝わる。終えてよいかは、ここで決める。
+                        Close(ask: false);
                 });
         }
         catch (Exception error) when (Pipes.Cut(error) || error is InvalidOperationException) { }  // 切れた。
@@ -183,12 +195,12 @@ sealed class View : Form
         }
     }
 
-    /// <summary>本人が終えることを選んだ。中のアプリも終わる。</summary>
-    void End()
+    /// <summary>本人が終えることを選んだ。中のアプリも終わる。サインインの前なら、つなぐのをやめるだけで、前から中にあるアプリは残る。管理の画面で確かめてあれば、尋ねない。離れた所からは答えられない。</summary>
+    void Close(bool ask)
     {
         if (session is { } mine)
         {
-            if (MessageBox.Show(Texts.BackEnding, Texts.BackTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+            if (ask && MessageBox.Show(Texts.BackEnding, Texts.BackTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
                 return;
             if (Session.Child == mine)
                 PInvoke.WTSLogoffSession(default, mine, false);
@@ -196,18 +208,19 @@ sealed class View : Form
         Finish(null);
     }
 
+    /// <summary>why は、本人が終えたのではなく閉じる理由で、窓口を通して管理の画面に出る。</summary>
     void Finish(string? why)
     {
         if (leaving)
             return;
+        ended = why;
         leaving = true;
         timer.Stop();
         icon.Visible = false;
+        serving?.Join(500);  // 窓口がつながっていれば、理由が届くのを待つ。
         server.Dispose();
         if (rdp.Control.Connected != 0)
             rdp.Control.Disconnect();
-        if (why is not null)
-            MessageBox.Show(why, Texts.BackTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
         Close();
     }
 

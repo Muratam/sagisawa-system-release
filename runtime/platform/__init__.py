@@ -6,7 +6,7 @@ import sys
 
 if sys.platform == "win32":
     from .windows import (
-        CALL, CERTIFICATES, CHROME, CLAUDE_DENY, CLAUDE_STRICT, CODEX_VARIABLES, COMPUTER_USE, NAME, SHELL_FIELDS, SHELL_INTRO, SHELL_TIPS, TRAITS,
+        CALL, CERTIFICATES, CHROME, CLAUDE_DENY, CLAUDE_STRICT, CODEX_VARIABLES, COMPUTER_USE, NAME, SHELL_FIELDS, TRAITS,
         UNQUOTABLE, UNQUOTABLE_NAMES, claude_login, create_command, decode, metrics, policies, program, remove_command,
         remove_tmp_command,
     )
@@ -27,26 +27,19 @@ else:
     )
     if sys.platform == "darwin":
         from .macos import (
-            CERTIFICATES, CHROME, CLAUDE_DENY, CLAUDE_STRICT, CODEX_VARIABLES, COMPUTER_USE, NAME, SHELL_INTRO, SHELL_TIPS, TRAITS, Peer, Seat, addresses, claude_login, control,
+            CERTIFICATES, CHROME, CLAUDE_DENY, CLAUDE_STRICT, CODEX_VARIABLES, COMPUTER_USE, NAME, TRAITS, Peer, Seat, addresses, claude_login, control,
             create_command, exited, fold, guard, identity, inside, kill, local, location, metrics, occupied, owner, peer, personal,
             policies, private, protect, real, remove_command, remove_tmp_command, secluded, shell, spawn, stop_group,
         )
     else:
         from .linux import (
-            CERTIFICATES, CHROME, CLAUDE_DENY, CLAUDE_STRICT, CODEX_VARIABLES, COMPUTER_USE, NAME, SHELL_INTRO, SHELL_TIPS, TRAITS, Peer, Seat, addresses, claude_login, control,
+            CERTIFICATES, CHROME, CLAUDE_DENY, CLAUDE_STRICT, CODEX_VARIABLES, COMPUTER_USE, NAME, TRAITS, Peer, Seat, addresses, claude_login, control,
             create_command, exited, fold, guard, identity, inside, kill, local, location, metrics, occupied, owner, peer, personal,
             policies, private, protect, real, remove_command, remove_tmp_command, secluded, shell, spawn, stop_group,
         )
 
-SHELL_NOTE = SHELL_INTRO + (
-    "runtime_api・jq・rg も使える。"
-    "\ncwd は実行先の絶対パスか、会話の作業場所からの相対パス。\n"
-    "background が真ならすぐにジョブ番号だけを返す。偽なら終了を待ち、番号・出力・終了コードを返す。"
-    "more が真なら続きは output(number, offset=next_offset) で読む。"
-) + SHELL_TIPS
-
 __all__ = [
-    "CALL", "CERTIFICATES", "CHROME", "CLAUDE_DENY", "CLAUDE_STRICT", "CODEX_VARIABLES", "COMPUTER_USE", "KILLED", "NAME", "SHELL_FIELDS", "SHELL_NOTE", "STOPS", "TRAITS",
+    "CALL", "CERTIFICATES", "CHROME", "CLAUDE_DENY", "CLAUDE_STRICT", "CODEX_VARIABLES", "COMPUTER_USE", "KILLED", "NAME", "SHELL_FIELDS", "STOPS", "TRAITS",
     "UNQUOTABLE", "UNQUOTABLE_NAMES", "LocalServer", "Peer", "Seat", "addresses", "claude_login", "clear", "connect", "control", "create_command",
     "create_private", "decode", "descend", "entries", "exited", "farewell", "fold", "forward", "guard", "hang_up", "hold", "identity", "inside",
     "inspect", "kill", "kind", "link_folder", "link_target", "linked", "listen", "local", "location", "mark", "metrics",

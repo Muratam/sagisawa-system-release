@@ -17,7 +17,7 @@ const PIECE = 4 * 1024 * 1024; // download で 1 度に返す大きさ
 
 const holding = new Map(); // 中身を溜めているページ。documentId → 送り先
 
-// 切断か緊急停止。溜めた中身を捨てる。
+// 停止。溜めた中身を捨てる。
 export function discard() {
   for (const target of holding.values()) chrome.scripting.executeScript({ target, func: () => page.run("discard", {}, Infinity) }).catch(() => {});
   holding.clear();
@@ -114,7 +114,7 @@ async function follow(owner, id, turn, end) {
       return { id, name: item.filename.split(/[\\/]/).pop(), state, received: item.bytesReceived, size: complete ? item.fileSize : item.totalBytes > 0 ? item.totalBytes : null };
     }
     await sleep(200);
-    await turn.check(); // end は turn の期限より前なので、ここで断るのは切断か緊急停止だけ。
+    await turn.check(); // end は turn の期限より前なので、ここで断るのは停止だけ。
   }
 }
 

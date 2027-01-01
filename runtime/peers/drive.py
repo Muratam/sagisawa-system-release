@@ -24,7 +24,8 @@ _ALL = 50  # 相手の確認も含めて待つ秒数。相手が拡張や操作�
 
 
 class Drive(Relay):
-    """name は、電文の種類と、通す経路の先頭の段を兼ねる。"""
+    """name は電文の種類、place は通す経路の先頭の段。"""
+    place = ""
     refusal = "{peer} が混み合っているか、要求の形式が正しくないため、操作しませんでした"
     unsent = 503
     old = ""  # 相手の版が古く、操作していないときの文。{peer} は相手の名前
@@ -69,7 +70,7 @@ class Drive(Relay):
 
     def _ask_roles(self, peer: str, due: float) -> list[str]:
         try:
-            code, data = self._remote.wait(self._remote.read(peer, f"/api/v1/{self.name}/status", "", None, due=due))
+            code, data = self._remote.wait(self._remote.read(peer, f"/api/v1/{self.place}/status", "", None, due=due))
         except Failed as error:
             raise Failed(503 if error.code in (502, 504) else error.code, str(error)) from None  # まだ何も操作していない。
         if code != 200:
@@ -84,7 +85,7 @@ class Drive(Relay):
         if not all(isinstance(value, str) for value in values):
             return None
         method, target, instance, body, conversation, link, title = cast(list[str], values)
-        if not target.startswith(f"/api/v1/{self.name}/"):
+        if not target.startswith(f"/api/v1/{self.place}/"):
             return None
         act, request = frame.get("act", "0"), frame.get("request", "")  # 送らない版がある。
         try:

@@ -19,18 +19,18 @@ def api(method: str, path: str, body: object = None) -> Any:
 
 
 def _tasks() -> list[dict[str, Any]]:
-    found = api("GET", "/tasks")
-    return found if isinstance(found, list) else []
+    found: list[dict[str, Any]] = api("GET", "/tasks")["items"]
+    return found
 
 
 def _begin(request: str) -> dict[str, Any]:
     found = api("GET", "/supervisor")
-    if not isinstance(found, dict) or not found.get("front_running"):
+    if not found["front_running"]:
         raise OSError("統括が動いていません。sagisysctl status を見てください")
-    known = [task["number"] for task in _tasks()]
-    api("POST", f"/conversations/{found['front']}/messages", {"text": request})
-    print(f"統括（{found['front']}）に、小さな作業を 1 件頼みました")
-    return {"supervisor": found["front"], "known": known, "at": time.time()}
+    known = [task["id"] for task in _tasks()]
+    api("POST", f"/conversations/{found['front_id']}/messages", {"text": request})
+    print(f"統括（{found['front_id']}）に、小さな作業を 1 件頼みました")
+    return {"supervisor": found["front_id"], "known": known, "at": time.time()}
 
 
 def trial(request: Path, anew: bool) -> int:
@@ -44,11 +44,10 @@ def trial(request: Path, anew: bool) -> int:
     marks = dict.fromkeys(("タスク", "ワーカー", "レビュワー", "PR", "報告", "完了"), False)
     deadline = time.monotonic() + 45 * 60
     while time.monotonic() < deadline:
-        task = next((task for task in _tasks() if task["number"] not in saved["known"]), None)
+        task = next((task for task in _tasks() if task["id"] not in saved["known"]), None)
         if task:
-            number, work = task["number"], task.get("work") or {}
-            talks = api("GET", "/conversations")
-            roles = {talk["role"] for talk in talks if talk["number"] == number} if isinstance(talks, list) else set()
+            number, work = task["id"], task["work"]
+            roles = {talk["role"] for talk in api("GET", "/conversations")["items"] if talk["task_id"] == number}
             found = {
                 "タスク": True, "ワーカー": "worker" in roles, "レビュワー": "reviewer" in roles, "PR": bool(work.get("pull_requests")),
                 "報告": bool(task.get("report")), "完了": bool(task.get("completed")),

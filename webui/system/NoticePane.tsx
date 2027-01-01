@@ -1,4 +1,4 @@
-/** 右の欄の知らせから開く一覧: 確認が要るもの（TurnPane）と、システムの異常・未処理（NoticePane）。全部のホストの分をまとめ、読んだ状態から出す。ここでできる操作は、許可の確認の取り消しだけ */
+/** 右の欄の知らせから開く一覧: 確認が要るもの（TurnPane）と、システムの異常・未処理（NoticePane）。全部のホストの分をまとめ、読んだ状態から出す。ここでできる操作は、操作の確認を開くことと、その取り消しだけ */
 import { isValidElement, useCallback, useState } from "react";
 import { Icon } from "../shared/icons/Icon.tsx";
 import { chatWhen } from "./chats.ts";
@@ -9,6 +9,7 @@ import { useMinute } from "./Lists.tsx";
 import { callName, callState, featureName, leadOf, leftWord, needsWord, noticesOf, partnerOf, permissionPlace, providerName, questionOf, questionTarget, shortName, taskTitle, turnsOf, waitsFor, type Alert, type Notices, type QuestionTarget } from "../core/model.ts";
 import { requestId } from "../core/session.ts";
 import { Face, Line, PartnerFace, canAct, isCut, jobSource, urlOf, useIcon, whyNot, type Host, type Open, type System } from "./parts.tsx";
+import type { OnView } from "./Pc.tsx";
 import s from "./system.module.css";
 
 /** 一覧の画面の枠。unknown は今のことを確かめられないホストで、いる間は「なし」と言わない。empty は、出すものが無いか */
@@ -49,7 +50,7 @@ function Group({ title, note = "", lines }: { title: string; note?: string; line
 }
 
 /** 確認が要るもの: 本人の対応待ち（turnsOf）だけを出す。タスクは質問の全文まで出し、押すと担当の統括の会話へ、チャットとパートナーと操作の許可待ちはその会話へ移る。切れているホストの分は、前回の内容に「切断中」を付ける */
-export function TurnPane({ hosts, onOpen }: { hosts: readonly Host[]; onOpen: Open }) {
+export function TurnPane({ hosts, onOpen, onView }: { hosts: readonly Host[]; onOpen: Open; onView: OnView }) {
   const parts = hosts.map((host) => ({ host, ...turnsOf(host.sys.state) }));
   return (
     <Board title="確認が要るもの" hosts={hosts} unknown={hosts.filter((h) => !h.sys.state.status)} empty={!parts.some((x) => x.count)}>
@@ -58,14 +59,14 @@ export function TurnPane({ hosts, onOpen }: { hosts: readonly Host[]; onOpen: Op
         lines={parts.flatMap(({ host, tasks }) =>
           tasks.map((t) => {
             const { sys } = host;
-            const lead = leadOf(t, sys.state.calls, sys.state.status?.supervisor.front) ?? "";
-            const word = isCut(host) ? CUT_WORD : `担当 ${t.supervisor}`;
-            return <Line key={`${sys.machine}/${t.number}`} face={<Icon name="agent" className={s.rowIcon} />} lamp="ask" id={t.number} name={taskTitle(t)} host={host} text={questionOf(t)} word={word} label={[`${t.number}: ${taskTitle(t)}`, word, questionOf(t)].join("・")} href={urlOf(sys, lead)} onClick={() => onOpen(sys, lead)} />;
+            const lead = leadOf(t, sys.state.calls, sys.state.status?.supervisor.front_id) ?? "";
+            const word = isCut(host) ? CUT_WORD : `担当 ${t.supervisor_id}`;
+            return <Line key={`${sys.machine}/${t.id}`} face={<Icon name="agent" className={s.rowIcon} />} lamp="ask" id={t.id} name={taskTitle(t)} host={host} text={questionOf(t)} word={word} label={[`${t.id}: ${taskTitle(t)}`, word, questionOf(t)].join("・")} href={urlOf(sys, lead)} onClick={() => onOpen(sys, lead)} />;
           }),
         )}
       />
       <Group title="返事を待つ会話" lines={parts.flatMap(({ host, calls }) => calls.map((c) => <TurnCall key={`${host.sys.machine}/${c.id}`} host={host} call={c} onOpen={onOpen} />))} />
-      <Group title="操作の許可待ち" note="操作先の Chrome 拡張か、タスクトレイの「鷺沢 アプリ操作」で回答してください。「取り消す」でその依頼の通知だけを止めます。" lines={parts.flatMap(({ host, requests }) => requests.map((x) => <TurnRequest key={`${host.sys.machine}/${x.id}`} host={host} x={x} onOpen={onOpen} />))} />
+      <Group title="操作の許可待ち" note="「確認する」で「PC操作」と同じ確認画面が開きます。「取り消す」は会話への通知だけを止めます。" lines={parts.flatMap(({ host, requests }) => requests.map((x) => <TurnRequest key={`${host.sys.machine}/${x.id}`} hosts={hosts} host={host} x={x} onOpen={onOpen} onView={onView} />))} />
     </Board>
   );
 }
@@ -90,8 +91,8 @@ function TurnCall({ host, call, onOpen }: { host: Host; call: Call; onOpen: Open
   return <Line face={<TurnFace sys={sys} call={call} />} lamp="ask" id={shortName(call)} name={name} host={host} word={word} when={when} label={[callName(call), name, word, when].filter(Boolean).join("・")} href={urlOf(sys, call.id)} onClick={() => onOpen(sys, call.id)} />;
 }
 
-/** 操作の許可待ちの 1 行。押すと依頼元の会話へ移る。host は会話のあるホストで、操作先のホストは文の中に出す */
-function TurnRequest({ host, x, onOpen }: { host: Host; x: PermissionRequest; onOpen: Open }) {
+/** 操作の許可待ちの 1 行。押すと依頼元の会話へ移り、「確認する」で操作先のホストの確認を開く。host は会話のあるホストで、操作先のホストは文の中に出す */
+function TurnRequest({ hosts, host, x, onOpen, onView }: { hosts: readonly Host[]; host: Host; x: PermissionRequest; onOpen: Open; onView: OnView }) {
   const { sys } = host;
   const { calls, acting, failed } = sys.state;
   const now = useMinute();
@@ -99,11 +100,16 @@ function TurnRequest({ host, x, onOpen }: { host: Host; x: PermissionRequest; on
   const word = isCut(host) ? CUT_WORD : chatWhen(x.at, now);
   const texts = [permissionPlace(x), `${needsWord(x)}の許可待ち`];
   const id = requestId(x.id);
+  // ホストが 1 つなら、名前を読めていなくても操作先はこのホスト
+  const to = hosts.find((h) => h.name === x.host) ?? (hosts.length === 1 ? hosts[0] : null);
   return (
     <>
       <div className={`${s.rowItem} ${s.requestItem}`}>
-        <Line face={<TurnFace sys={sys} call={calls.find((c) => c.id === x.conversation)} />} lamp="ask" id={x.conversation} name={featureName(x)} host={host} text={texts.join("\n")} word={word} label={[x.conversation, featureName(x), ...texts, word].filter(Boolean).join("・")} href={urlOf(sys, x.conversation)} onClick={() => onOpen(sys, x.conversation)} />
-        <button type="button" className={s.withdraw} aria-label={`${x.conversation} の許可待ちを取り消す`} title={whyNot(sys)} disabled={!canAct(sys) || acting !== null} onClick={() => void sys.cancel(x.id)}>
+        <Line face={<TurnFace sys={sys} call={calls.find((c) => c.id === x.conversation_id)} />} lamp="ask" id={x.conversation_id} name={featureName(x)} host={host} text={texts.join("\n")} word={word} label={[x.conversation_id, featureName(x), ...texts, word].filter(Boolean).join("・")} href={urlOf(sys, x.conversation_id)} onClick={() => onOpen(sys, x.conversation_id)} />
+        <button type="button" className={s.withdraw} aria-label={`${x.conversation_id} の許可待ちを確認する`} onClick={() => onView({ kind: "ask", machine: to?.sys.machine ?? null, host: x.host, request: true, id: x.id })}>
+          確認する
+        </button>
+        <button type="button" className={s.withdraw} aria-label={`${x.conversation_id} の許可待ちを取り消す`} title={whyNot(sys)} disabled={!canAct(sys) || acting !== null} onClick={() => void sys.cancel(x.id)}>
           {acting === id ? "取り消し中…" : "取り消す"}
         </button>
       </div>
@@ -171,8 +177,8 @@ function partOf(host: Host, x: Notices | null, opened: readonly string[], { onOp
     );
   };
   const taskLine = (t: Task, { note = "", text = "", word }: { note?: string; text?: string; word: string }) => {
-    const title = `${t.number}: ${taskTitle(t)}`;
-    return <Line key={at(t.number)} face={<Icon name="agent" className={s.rowIcon} />} id={t.number} name={taskTitle(t)} host={host} note={note} text={text} word={word} current={false} label={[title, note, word, text].filter(Boolean).join("・")} onClick={() => onOpen(sys, leadOf(t, calls, status?.supervisor.front) ?? "")} />;
+    const title = `${t.id}: ${taskTitle(t)}`;
+    return <Line key={at(t.id)} face={<Icon name="agent" className={s.rowIcon} />} id={t.id} name={taskTitle(t)} host={host} note={note} text={text} word={word} current={false} label={[title, note, word, text].filter(Boolean).join("・")} onClick={() => onOpen(sys, leadOf(t, calls, status?.supervisor.front_id) ?? "")} />;
   };
   const endedLine = ({ call, first, count }: Notices["ended"][number]) => {
     const meta = `発言 #${first.id}${count > 1 ? ` ほか ${count - 1} 件` : ""}`;
@@ -198,7 +204,7 @@ function partOf(host: Host, x: Notices | null, opened: readonly string[], { onOp
     return waits.length ? `${waits.join("、")} の後` : "";
   };
   // 右端は担当の番号で、回答を待つ相手ではない。相手は見出しで分ける
-  const asking = (target: QuestionTarget) => x.questions.filter((t) => questionTarget(t) === target).map((t) => taskLine(t, { text: questionOf(t), word: `担当 ${t.supervisor}` }));
+  const asking = (target: QuestionTarget) => x.questions.filter((t) => questionTarget(t) === target).map((t) => taskLine(t, { text: questionOf(t), word: `担当 ${t.supervisor_id}` }));
   const own = opened.filter((key) => key.startsWith(at(""))).map((key) => Number(key.slice(at("").length)));
   const lost = [...new Set([...x.lost, ...own])].sort((a, b) => b - a);
   return {
@@ -206,11 +212,11 @@ function partOf(host: Host, x: Notices | null, opened: readonly string[], { onOp
     alerts: x.alerts.map(alertLine),
     chats: x.chats.map(alertLine),
     ended: x.ended.map(endedLine),
-    jobs: lost.map((n) => <LostJob key={at(n)} host={host} number={n} note={[host.tag, (jobs[n] ?? details[n])?.conversation, hhmm((jobs[n] ?? details[n])?.started_at)].filter(Boolean).join("・")} onJob={onJob} onOpen={onOpen} />),
+    jobs: lost.map((n) => <LostJob key={at(n)} host={host} number={n} note={[host.tag, (jobs[n] ?? details[n])?.conversation_id, hhmm((jobs[n] ?? details[n])?.started_at)].filter(Boolean).join("・")} onJob={onJob} onOpen={onOpen} />),
     asked: asking("supervisor"),
     unknown: asking("unknown"),
-    reports: x.reports.map((t) => taskLine(t, { text: t.report?.text.trim(), word: `宛先 ${t.report?.supervisor ?? t.supervisor}` })),
-    unstarted: x.unstarted.map((t) => taskLine(t, { note: after(t), word: `担当 ${t.supervisor}` })),
+    reports: x.reports.map((t) => taskLine(t, { text: t.report?.text.trim(), word: `宛先 ${t.report?.supervisor_id ?? t.supervisor_id}` })),
+    unstarted: x.unstarted.map((t) => taskLine(t, { note: after(t), word: `担当 ${t.supervisor_id}` })),
   };
 }
 

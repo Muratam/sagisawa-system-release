@@ -9,6 +9,7 @@ from time import monotonic
 
 from runtime import Control, platform
 from runtime.client import INSTANCE_HEADER
+from runtime.events import shown
 from .base import Error, Stream, Waiting, encode
 from .routes import STRAY, choose_host, dispatch, forward
 from .validation import check_size
@@ -56,12 +57,12 @@ class Server(platform.LocalServer):
                         if self._closing.is_set():
                             return
                         cursor += 1
-                        sender.sendall(b"id: %d\ndata: %b\n\n" % (cursor, encode(event)))
+                        sender.sendall(b"id: %d\ndata: %b\n\n" % (cursor, encode(shown(event))))
             except OSError:
                 pass  # 切断・送信タイムアウト。最後に読めた番号から再接続できる。
 
     def relay(self, connection: socket.socket, waiting: Waiting) -> None:
-        """別のホストと Chrome の応答、ファイルの閲覧を、操作ループの外で待って返す。同時の数は、それぞれの側で限ってある。"""
+        """別のホストと Chrome の応答、ファイルの閲覧、配信の変化を、操作ループの外で待って返す。配信の変化のほかは、同時の数をそれぞれの側で限ってある。"""
         self._waits = {t for t in self._waits if t.is_alive()}
         sender = platform.take(connection)
         thread = Thread(target=self._relay, args=(sender, waiting), daemon=True)
@@ -105,9 +106,15 @@ def listen(path: Path, control: Control) -> Iterator[Server]:
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 2
+    raw_requestline: bytes  # mypy が型を決められないので書く。
 
     def log_message(self, format: str, *args: object) -> None:
         pass
+
+    def parse_request(self) -> bool:
+        """符号化していない日本語を % で符号化する。標準の処理は、UTF-8 の途中の 0x85 と 0xA0（「全」や「ム」など）を空白とみなして行を切る。"""
+        self.raw_requestline = re.sub(rb"[\x80-\xff]", lambda found: b"%%%02X" % found[0][0], self.raw_requestline)
+        return super().parse_request()
 
     def _reply(self, code: int, result: object, allow: str = "") -> None:
         data = encode(result)

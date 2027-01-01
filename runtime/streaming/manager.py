@@ -2,15 +2,17 @@
 
 want と have は、ホストの中の機能（chrome は拡張、computer_use は操作プログラム）ごとに分ける。同じホストが、タブの取得と合成の両方を受け持つことがあるため。
 送るのも受け取るのも、いつもその相手に関わる分の全部で、差分や取り消しはない。同じものが何度届いても、途中が抜けても、結果は変わらない。
+AI の操作した所は、GET /streaming/events で見ている人がいる間だけ、want のソースの pointer で頼み、have のソースの pointer で受け取る。
 SDP も want と have に載る。取得元の offer を合成側の want に、合成側の answer を取得元の want に写すだけで、中身は読まない。
 記録は残さない。ランタイムが起動し直すと空の want を送るので、前の配信は相手がすぐにやめる。
 """
 import json
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from threading import Condition
-from time import monotonic
+from threading import Condition, Timer
+from time import monotonic, time
 from typing import Any
 from uuid import uuid4
 
@@ -18,20 +20,25 @@ from runtime.chrome import Refused
 from runtime.peers.relay import Failed
 from runtime.steps import now
 
+from .events import LASTING, Mark, Pane, add
+from .events import show as show_mark
 from .settings import CHROME, COMPUTER_USE, NUMBERS
-from .texts import AWAY, CROWDED, HALTED, LARGE, LATE, MISSING, REASONS, UNREADABLE, UNSHARED
+from .texts import AWAY, CLOSING, CROWDED, HALTED, LARGE, LATE, MISSING, REASONS, UNREADABLE, UNSHARED
 
 Parts = dict[str, dict[str, Any]]  # 機能の名前 → want か have。機能が使えないときの have は {"down": 理由}
 Change = Callable[[str], None]
 
 _ANSWER = 10  # 視聴の answer を待つ秒数
+_HOLD = 25  # 変化がないとき、GET /streaming/events を待たせる秒数。画面の中継（web/gateway.py）や runtime_api が諦めるより短くする。
+_LEASE = 30  # 見る人がいなくなってから、操作した所を頼むのをやめるまでの秒数。次の待ち受けまでの間に、頼み直さない。
+_MARKS = 64  # 配信ごとに覚える操作の数
 _SETTLE = 5  # PUT で、どのソースも準備中でなくなるのを待つ秒数
 
 
 SDP = 16 * 1024  # SDP 1 件の上限（バイト）。Chrome では 5〜7 KB
 _ROOM = 1_000_000  # ホスト間の 1 通に載せる量の上限（バイト）。通信の上限（peers/wire.py の MAX）より少し小さくする。
 STOPPED = "stopped_by_user"
-_AWAY = "peer", "disconnected", "off", "stopped"  # つながれば戻る理由
+_AWAY = "peer", "disconnected", "off"  # つながれば戻る理由
 
 
 # 見る相手。本人なら None。会話なら、computer_use を割り当ててあるか
@@ -59,6 +66,7 @@ class _Source:
     pin: str | None = None
     told: bool = False  # 今の許可待ちを、会話の台帳に載せた。
     seen_at: str | None = None  # 会話が最後に見た時刻
+    traced: int = 0  # 最後に受け取った操作の、取得する側の時刻
 
     @property
     def place(self) -> tuple[object, ...]:
@@ -82,8 +90,20 @@ class _Stream:
     settings: dict[str, Any]
     keys: list[str]  # windows と同じ順の、ソースの key
     viewers: dict[str, _Viewer] = field(default_factory=dict)
+    marks: deque[Mark] = field(default_factory=lambda: deque[Mark](maxlen=_MARKS))
+    last: Mark | None = None  # 最後の操作。そのソースが使えなくなったら None。marks に残る前の操作には戻さない。
     seen_at: str | None = None
     stopped: bool = False  # 本人が合成するホストで止めた。破棄するまで戻さない。操作プログラムは起動し直すと忘れるので、ここで覚える。
+
+
+@dataclass
+class _Watch:
+    """GET /streaming/events で見られている名前。配信がまだなくてもよい。"""
+    waiting: int = 0
+    left: float = 0  # 最後の 1 人がいなくなった時刻（monotonic）
+    rev: int = 0
+    view: dict[str, object] | None = None  # rev のときの姿
+    mark: int = 0  # rev のときの、最後の操作の rev。同じ時刻に同じ所を続けて押すと、姿は変わらない。
 
 
 class Manager:
@@ -100,6 +120,17 @@ class Manager:
         self._sources = dict[str, _Source]()
         self._haves = dict[str, Parts]()
         self._fresh = set[str]()  # 今の接続で have を受け取ったホスト
+        self._watches = dict[str, _Watch]()
+        self._rev = 0
+        self._lapse: Timer | None = None  # 見られなくなった名前を外す予定
+        self._closing = False
+
+    def close(self) -> None:
+        with self._moved:
+            self._closing = True
+            if self._lapse:
+                self._lapse.cancel()
+            self._moved.notify_all()
 
     # --- 操作 ---
 
@@ -114,7 +145,7 @@ class Manager:
             known = {source.place: source for source in self._sources.values() if not self._dead(source)}
             keys = list[str]()
             for window in settings["windows"]:
-                found = window["source"]
+                found = window["capture"]
                 fresh = _Source(uuid4().hex, found["host"], found["type"], found[NUMBERS[found["type"]]], settings["compositor"], asker)
                 source = known.setdefault(fresh.place, fresh)
                 self._sources[source.key] = source
@@ -195,6 +226,36 @@ class Manager:
         with self._moved:
             return [self._show(stream) for stream in self._streams.values()]
 
+    def events(self, name: str, after: int | None) -> dict[str, object]:
+        """after が今の rev と同じ間は待って、今の姿と、after より後の操作を返す。"""
+        due = monotonic() + _HOLD
+        with self._moved:
+            if known := self._watches.get(name):
+                known.waiting += 1
+        if not known:
+            with self._change():  # 取得する側に、操作した所を頼む。
+                self._watches.setdefault(name, _Watch()).waiting += 1
+        try:
+            with self._moved:
+                while True:
+                    if self._closing:
+                        raise Failed(503, CLOSING)
+                    watch, until = self._look(name)
+                    if watch.rev != after or (left := due - monotonic()) <= 0:
+                        break
+                    self._moved.wait(min(left, until - time()) if until else left)
+                assert watch.view is not None
+                stream = self._streams.get(name)
+                panes = self._panes(stream) if stream else []
+                actions = [show_mark(panes, mark) for mark in stream.marks if mark.action in LASTING and mark.rev > after] if stream and after is not None else []
+                return {"rev": watch.rev, "server_time": now(), "name": name, **watch.view, "actions": [each for each in actions if each]}
+        finally:
+            with self._moved:
+                watch = self._watches[name]
+                watch.waiting -= 1
+                watch.left = monotonic()
+                self._plan()
+
     # --- 取得・合成するホストとのやり取り ---
 
     def wants(self, host: str) -> Parts:
@@ -205,7 +266,7 @@ class Manager:
                              "streams": []},
                     COMPUTER_USE: {
                         "sources": [self._describe(source, taking=False) for source in self._sources.values() if source.compositor == host],
-                        "streams": [{"id": stream.id, **{name: stream.settings[name] for name in ("name", "width", "height", "fps", "background", "volume")},
+                        "streams": [{"id": stream.id, **{name: stream.settings[name] for name in ("name", "width", "height", "fps", "volume")}, "background": stream.settings["background_color"],
                                      "windows": [{"source": key, **{name: window[name] for name in ("rect", "z", "fit", "visible", "volume")}}
                                                  for key, window in zip(stream.keys, stream.settings["windows"], strict=True)],
                                      "viewers": [{"id": identifier, "offer": viewer.offer, "by": "user" if viewer.reader is None else "conversation"} for identifier, viewer in stream.viewers.items()],
@@ -218,12 +279,14 @@ class Manager:
         return {"key": source.key, "type": source.type, "number": source.number, "pin": source.pin, "asker": vars(source.asker),
                 "video": {name: max(settings[name] for settings in using) for name in ("width", "height", "fps")},
                 "offer": self._found(source.host, CHROME, source.key).get("offer") if chrome and not taking else None,
-                "answer": self._found(source.compositor, COMPUTER_USE, source.key).get("answer") if taking else None, "ice": [], "seen_at": source.seen_at}
+                "answer": self._found(source.compositor, COMPUTER_USE, source.key).get("answer") if taking else None, "ice": [], "seen_at": source.seen_at,
+                "pointer": taking == chrome and any(settings["name"] in self._watches for settings in using)}
 
     def receive(self, host: str, haves: Parts) -> None:
         asks = list[tuple[str, str, str, str, Asker]]()
         with self._change():
             self._haves[host] = haves
+            fresh = host in self._fresh
             self._fresh.add(host)
             for each in self._sources.values():  # つなぎ直しなどでまた許可待ちになったら、台帳に載せ直す。
                 if each.host == host and self._found(host, each.type, each.key).get("status") != "waiting":
@@ -233,6 +296,7 @@ class Manager:
                 if source is None or (source.host, source.type) != (host, feature):
                     continue
                 source.pin = source.pin or state["pin"]
+                self._trace(source, state.get("pointer") or [], fresh)
                 if state["status"] == "waiting" and state["target"] and not source.told:
                     source.told = True
                     asks.append((source.key, source.host, source.type, state["target"], source.asker))
@@ -275,6 +339,7 @@ class Manager:
                     yield
                 finally:
                     for stream in self._streams.values():
+                        self._drop_marks(stream)
                         away = self._down(stream.settings["compositor"], COMPUTER_USE)  # 切れた先では、会話の視聴はもう切ってある（agent.py の parted）。
                         stream.viewers = {key: viewer for key, viewer in stream.viewers.items()
                                           if not stream.stopped and (viewer.reader is None or not away and not self._blocked(stream, viewer.reader))}
@@ -300,7 +365,7 @@ class Manager:
         if reader is None:
             return []
         return [window["name"] for window, key in zip(stream.settings["windows"], stream.keys, strict=True)
-                if not self._shareable(self._sources[key]) or not reader and window["source"]["type"] == COMPUTER_USE]
+                if not self._shareable(self._sources[key]) or not reader and window["capture"]["type"] == COMPUTER_USE]
 
     def _shareable(self, source: _Source) -> bool:
         """取得する側が、会話に見せてよいと今も答えているか。確かめられなければ偽"""
@@ -362,6 +427,80 @@ class Manager:
         found: Mapping[str, Any] = next((each for each in self._part(host, COMPUTER_USE).get("streams", ()) if each["id"] == stream.id), {})
         return found.get("status", "starting"), found.get("reason")
 
+    # --- 内部。GET /streaming/events ---
+
+    def _next(self) -> int:
+        """次の rev。ランタイムが起動し直しても戻らないように、時刻から決める。"""
+        self._rev = max(self._rev + 1, int(time() * 1000))
+        return self._rev
+
+    def _look(self, name: str) -> tuple[_Watch, float | None]:
+        """今の姿を見て、前に見たときと違えば rev を進める。見る人がいるときにだけ呼ぶ。2 つ目は、最後の操作が失効する Unix 時刻"""
+        view, until = dict[str, object](status="absent", reason=None, width=None, height=None, windows=[], pointer=None), None
+        last = 0
+        if stream := self._streams.get(name):
+            last = stream.last.rev if stream.last else 0
+            (status, reason), panes = self._state(stream), self._panes(stream)
+            mark = stream.last if stream.last and stream.last.until > time() * 1000 else None
+            view = {"status": status, "reason": reason, "width": stream.settings["width"], "height": stream.settings["height"],
+                    "windows": [pane.show() for pane in panes], "pointer": mark and show_mark(panes, mark)}
+            until = mark.until / 1000 if mark else None
+        watch = self._watches[name]
+        if (view, last) != (watch.view, watch.mark):
+            watch.view, watch.mark, watch.rev = view, last, self._next()
+        return watch, until
+
+    def _panes(self, stream: _Stream) -> list[Pane]:
+        """奥から手前の順"""
+        live = self._state(stream)[0] == "running"
+
+        def pane(key: str, window: dict[str, Any]) -> Pane:
+            status, _, found = self._state_of(self._sources[key])
+            picture = (found["width"], found["height"]) if live and status == "running" and found.get("width") and found.get("height") else None
+            return Pane(key, window, picture, (stream.settings["width"], stream.settings["height"]))
+
+        return [pane(key, window) for key, window in sorted(zip(stream.keys, stream.settings["windows"], strict=True), key=lambda each: each[1]["z"])]
+
+    def _trace(self, source: _Source, found: list[dict[str, Any]], fresh: bool) -> None:
+        """取得する側から届いた最近の操作のうち、新しい分を覚える。fresh が偽なら、切れていた間のものでいつのことか分からないので、飛ばす。
+
+        時刻は取得する側の時計なので、一番新しいものを今とみなして、このホストの時計に直す。
+        """
+        news = [each for each in found if each["at"] > source.traced]
+        if not news:
+            return
+        source.traced = news[-1]["at"]
+        late = int(time() * 1000) - source.traced
+        for stream in self._streams.values():
+            if fresh and source.key in stream.keys and stream.settings["name"] in self._watches:
+                for each in news:
+                    stream.last = Mark(self._next(), each["at"] + late, each["action"], source.key, each["x"], each["y"])
+                    add(stream.marks, stream.last)
+
+    def _drop_marks(self, stream: _Stream) -> None:
+        """切断・許可の取り消し・本人の停止で使えなくなったソースの操作を忘れる。すぐに戻っても、前の操作をもう一度見せないため。最小化や、映像だけのつなぎ直し（media）では忘れない。"""
+        if not stream.marks:
+            return
+        states = {key: self._state_of(self._sources[key]) for key in stream.keys}
+        lost = {key for key, (status, reason, _) in states.items() if stream.stopped or status in ("disconnected", "waiting", "denied") and reason != "media"}
+        if lost:
+            stream.marks = deque((mark for mark in stream.marks if mark.source not in lost), _MARKS)
+            stream.last = None if stream.last and stream.last.source in lost else stream.last
+
+    def _plan(self) -> None:
+        """見る人のいなくなった名前を、_LEASE 秒後に外す。"""
+        idle = [watch.left for watch in self._watches.values() if not watch.waiting]
+        if idle and self._lapse is None and not self._closing:
+            self._lapse = Timer(max(0, min(idle) + _LEASE - monotonic()), self._forget)
+            self._lapse.daemon = True
+            self._lapse.start()
+
+    def _forget(self) -> None:
+        with self._change():
+            self._lapse = None
+            self._watches = {name: watch for name, watch in self._watches.items() if watch.waiting or monotonic() - watch.left < _LEASE}
+            self._plan()
+
     def _show(self, stream: _Stream) -> dict[str, Any]:
         def shown(window: dict[str, Any], key: str) -> dict[str, Any]:
             status, reason, found = self._state_of(self._sources[key])
@@ -369,6 +508,6 @@ class Manager:
                     "width": found.get("width"), "height": found.get("height")}
 
         status, reason = self._state(stream)
-        return {**stream.settings, "status": status, "reason": reason, "viewers": sum(viewer.connected for viewer in stream.viewers.values()) if status == "running" else 0,
+        return {**stream.settings, "status": status, "reason": reason, "viewer_count": sum(viewer.connected for viewer in stream.viewers.values()) if status == "running" else 0,
                 "shareable": not self._blocked(stream, True), "seen_at": stream.seen_at,
                 "windows": [shown(window, key) for window, key in zip(stream.settings["windows"], stream.keys, strict=True)]}

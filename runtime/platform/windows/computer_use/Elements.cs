@@ -32,6 +32,7 @@ sealed partial class Elements
     /// <summary>会話に見せた部品。Print と Value は見せたときの中身で、操作の前に今と比べる。</summary>
     sealed record Seen(nint Window, IUIAutomationElement Element, string Print, string? Value);
 
+    readonly Action<Mark> show;
     readonly IUIAutomation2 automation = (IUIAutomation2)new CUIAutomation8();
     readonly IUIAutomationCacheRequest request;
     readonly string prefix = string.Concat(Enumerable.Range(0, 3).Select(_ => (char)('a' + Random.Shared.Next(26))));
@@ -42,8 +43,10 @@ sealed partial class Elements
     bool doubtful;  // 今の窓を開いた窓を、確かめられなかった。
     int count;  // これまでに付けた ref の数。忘れた ref の番号も使い回さない。
 
-    public Elements()
+    /// <summary>show には、操作の位置と種類を渡す。</summary>
+    public Elements(Action<Mark> show)
     {
+        this.show = show;
         automation.AutoSetFocus = false;  // 既定では、部品を操作するときに相手の窓を前面に出す。
         automation.ConnectionTimeout = automation.TransactionTimeout = Timeout;
         request = automation.CreateCacheRequest();

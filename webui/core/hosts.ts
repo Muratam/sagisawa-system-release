@@ -26,7 +26,7 @@ export function createHosts(changed: () => void) {
   const set = (got: Peers | null, failed: boolean) => {
     if (failed === view.failed && (!got || JSON.stringify(got) === JSON.stringify(body))) return;
     body = got ?? body;
-    view = { own: body?.name ?? "このホスト", list: body?.peers ?? null, failed };
+    view = { own: body?.name ?? "このホスト", list: body?.items ?? null, failed };
     changed();
   };
   const poll = () => {
@@ -38,9 +38,9 @@ export function createHosts(changed: () => void) {
         const got = await getPeers(own.signal);
         if (own.signal.aborted) return;
         // ランタイムが答えられないとき、窓口は名前の無い空の一覧を返す。前に相手がいたなら、登録が消えたのではなく読めなかったとみなす（画面と転送中の添付を残す）。隠れている間は、復旧後に相手を見張れるように、いつも読めなかったとみなす
-        if (!got.name && (mode === "hidden" || body?.peers.length)) throw new SystemError("一覧を読めない", 503);
+        if (!got.name && (mode === "hidden" || body?.items.length)) throw new SystemError("一覧を読めない", 503);
         set(got, false);
-        if (!got.peers.length || mode !== "shown") return;
+        if (!got.items.length || mode !== "shown") return;
       } catch {
         if (own.signal.aborted) return;
         wait = DOWN_MS;

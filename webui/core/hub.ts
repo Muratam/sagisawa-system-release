@@ -7,10 +7,11 @@ import { createHosts, type Hosts } from "./hosts.ts";
 import { feedOf } from "./feed.ts";
 import { alertMark, hasNewAlert, marksOf, samePlace, type Mark } from "./model.ts";
 import type { ConversationTarget, Place } from "./place.ts";
+import { createPc, type Pc, type PcStore } from "./pc.ts";
 import { createSession, type Level, type Session, type System } from "./session.ts";
 
-/** active は画面を見せているか、on は会話を開いているホスト（このホストなら ""）、systems は一覧にあるホスト（"" はこのホスト） */
-export type HubView = Hosts & { active: boolean; on: string; systems: Readonly<Record<string, System>> };
+/** active は画面を見せているか、on は会話を開いているホスト（このホストなら ""）、systems と pcs は一覧にあるホスト（"" はこのホスト）の、会話と PC 操作の状態 */
+export type HubView = Hosts & { active: boolean; on: string; systems: Readonly<Record<string, System>>; pcs: Readonly<Record<string, Pc>> };
 /** replace は、開いていた会話が無くなって移ったか。履歴に積まず、今の場所を置き換える */
 export type Navigation = { target: ConversationTarget; replace: boolean };
 
@@ -24,6 +25,7 @@ const seen = () => !document.hidden && document.hasFocus();
 
 function createHub() {
   const sessions = new Map<string, Session>();
+  const pcs = new Map<string, PcStore>();
   // ホストごとの、題名の印のために前に見た値
   const marks = new Map<string, string>();
   // ホストごとの、開いている場所（無いか null なら表の統括）と、外に知らせた今の場所
@@ -38,11 +40,11 @@ function createHub() {
   const navigates = new Set<(x: Navigation) => void>();
 
   const hosts = createHosts(() => arrange());
-  const shot = (): HubView => ({ ...hosts.view(), active: mode === "shown", on, systems: Object.fromEntries([...sessions].map(([machine, x]) => [machine, x.view()])) });
+  const shot = (): HubView => ({ ...hosts.view(), active: mode === "shown", on, systems: Object.fromEntries([...sessions].map(([machine, x]) => [machine, x.view()])), pcs: Object.fromEntries([...pcs].map(([machine, x]) => [machine, x.view()])) });
   let view = shot();
   const publish = () => {
     view = shot();
-    mark = marksOf(Object.values(view.systems)).tab;
+    mark = marksOf(Object.values(view.systems), Object.values(view.pcs)).tab;
     for (const run of [...listeners]) run();
   };
 
@@ -72,6 +74,7 @@ function createHub() {
       if (!names.has(machine)) {
         session.dispose();
         sessions.delete(machine);
+        pcs.delete(machine);
         marks.delete(machine);
       }
     for (const machine of names) {
@@ -83,8 +86,14 @@ function createHub() {
         },
       });
       sessions.set(machine, session);
+      const pc = createPc(
+        () => publish(),
+        () => void session.view().sync(),
+      );
+      pcs.set(machine, pc);
       session.subscribe(() => {
         watchAlerts(machine, session);
+        pc.see(session.view().state);
         publish();
       });
       session.view().goTo(places.get(machine) ?? null);

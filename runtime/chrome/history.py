@@ -11,6 +11,7 @@ from threading import Lock
 from typing import Any
 
 from runtime.events import Events
+from runtime.shape import rename
 from runtime.steps import now
 
 from .operations import TARGET
@@ -20,6 +21,9 @@ _KEEP = 100  # 会話ごとに残す件数
 _AGAIN = timedelta(minutes=10)  # 結果を伝えられなかった操作と同じものを、知らせる間
 _LONG = 60  # 対象の名前の長さ
 _PRESSES = {"click", "double_click", "right_click", "drag", "press", "upload", "download"}  # 2 回行うと困るもの
+
+
+_SHAPE = {"number": "id", "job": "job_id", "tab": "tab_id", "tabs": "tab_ids", "target": "target_name", "steps": ("steps", {"target": "target_name"})}
 
 
 @dataclass(frozen=True)
@@ -43,7 +47,10 @@ class Act:
     unsure: bool = False  # 結果を、呼んだ側に伝えられていない。
 
     def shown(self) -> dict[str, object]:
-        return {name: None if value == "" else value for name, value in asdict(self).items() if name not in ("host", "mark", "unsure")}
+        """API に出す形。保存の形は変えない。"""
+        found = {name: None if value == "" else value for name, value in asdict(self).items() if name not in ("host", "mark", "unsure")}
+        result: dict[str, object] = rename(found, _SHAPE)
+        return result
 
     @property
     def acted(self) -> bool:
@@ -58,9 +65,9 @@ def _aim(given: Mapping[str, Any], operation: str) -> str:
     if not found and "x" in given:
         found = f"({given['x']}, {given.get('y')})"
     found = found if len(found) <= _LONG else found[:_LONG] + "…"
-    if "tabs" in given:  # handover。to は会話の番号
+    if "tab_ids" in given:  # handover。to は会話の番号
         return str(given.get("to", ""))
-    return f"{found} → {_aim(to, operation)}" if isinstance(to := given.get("to"), dict) else found
+    return f"{found} → {_aim(to, operation)}" if isinstance(to := given.get("destination"), dict) else found
 
 
 def _key(given: Mapping[str, Any]) -> str:
@@ -77,7 +84,7 @@ def _steps(given: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _mark(given: Mapping[str, Any]) -> str:
     def pick(each: Mapping[str, Any]) -> list[object]:
         dialog = each.get("action") == "dialog"  # text は入力した値なので、比べない。
-        return [each.get("action"), [each.get(name) for name in (*TARGET, "frame", "x", "y", "to", "id", "accept") if not (dialog and name == "text")], _key(each)]
+        return [each.get("action"), [each.get(name) for name in (*TARGET, "frame", "x", "y", "to", "destination", "id", "accept") if not (dialog and name == "text")], _key(each)]
     return sha256(json.dumps([pick(given), [pick(step) for step in _steps(given)]]).encode()).hexdigest()[:16]
 
 
@@ -104,13 +111,13 @@ class Acts:
         return act
 
     def begin(self, conversation: str, host: str, job: int | None, operation: str, given: Mapping[str, Any]) -> int:
-        tab = given.get("tab")
+        tab = given.get("tab_id")
         steps = [{"operation": str(step.get("action")), **{name: value for name, value in (("target", _aim(step, str(step.get("action")))), ("key", _key(step))) if value}} for step in _steps(given)]
         with self._lock:
             number = next(iter(self._load(conversation)), 0) + 1
             self._live.add((conversation, number))
             self._put(conversation, Act(number, host, job, now(), operation, tab if type(tab) is int else None, _mark(given), _aim(given, operation), _key(given), steps,
-                                       tabs=[each for each in tabs if type(each) is int] if isinstance(tabs := given.get("tabs"), list) else []))
+                                       tabs=[each for each in tabs if type(each) is int] if isinstance(tabs := given.get("tab_ids"), list) else []))
         return number
 
     def finish(self, conversation: str, number: int, code: int, reason: str, note: Mapping[str, Any] | None) -> str:
@@ -167,7 +174,7 @@ class Acts:
         mark = _mark(given)
         with self._lock:
             for act in self._load(conversation).values():
-                if (act.host, act.operation, act.tab, act.mark) == (host, operation, given.get("tab"), mark):
+                if (act.host, act.operation, act.tab, act.mark) == (host, operation, given.get("tab_id"), mark):
                     recent = datetime.fromisoformat(now()) - datetime.fromisoformat(act.finished_at or act.started_at) < _AGAIN
                     return act.number if recent and (act.unsure or act.state == "running") else None
         return None

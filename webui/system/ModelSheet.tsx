@@ -38,8 +38,8 @@ export function ModelSheet({ sys, at, onClose }: { sys: System; at: SheetAt | nu
   // 終わった会話には変えられるものが無いので、開いている間に終わったら閉じる。パートナーの今の会話は、止まっていても新しくできる
   const running = !!call?.running;
   const partner = call && partnerOf(call, sys.state.status);
-  const renewable = partner?.conversation === id;
-  const able = running || renewable || (!!call && call.number === sys.state.status?.supervisor.front);
+  const renewable = partner?.conversation_id === id;
+  const able = running || renewable || (!!call && call.id === sys.state.status?.supervisor.front_id);
   useEffect(() => {
     const p = ref.current;
     if (!p || !at || !able) return;
@@ -100,17 +100,17 @@ function Body({ sys, call }: { sys: System; call: Call }) {
   const x = state.heads[id];
   const able = state.capabilities?.find((c) => c.provider === call.provider);
   // エフォートを選べないモデルと、まだ分からないものを分ける
-  const plain = !!x?.models && x.choices.models.some((m) => m.id === x.choices.model && !m.efforts.length);
-  const diff = x ? diffOf(x.choices, pickOf(x.choices, chosen)) : KEEP;
+  const plain = !!x?.models && x.selection.models.some((m) => m.id === x.selection.model && !m.efforts.length);
+  const diff = x ? diffOf(x.selection, pickOf(x.selection, chosen)) : KEEP;
   const last = state.changes[id];
   const can = !readOnlyReason(call) && startable(call.provider, state.capabilities) && able?.switch === "next";
   return (
     <>
-      <p className={s.sheetNow} title={x?.choices.model}>
-        <b>{(x && nowModelName(x)) || "不明"}</b>・エフォート <b>{x?.choices.effort || (plain ? "なし" : "不明")}</b>
+      <p className={s.sheetNow} title={x?.selection.model}>
+        <b>{(x && nowModelName(x)) || "不明"}</b>・エフォート <b>{x?.selection.effort || (plain ? "なし" : "不明")}</b>
       </p>
       {x?.models ? null : <p className={s.sheetNote}>読み込み中…</p>}
-      {x ? <ModelPick choices={x.choices} chosen={chosen} disabled={!can} onPick={setChosen} /> : null}
+      {x ? <ModelPick choices={x.selection} chosen={chosen} disabled={!can} onPick={setChosen} /> : null}
       <button
         type="button"
         className={s.primaryWide}

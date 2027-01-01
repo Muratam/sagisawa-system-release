@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 from runtime import platform
 from runtime.config import Environment, load, web_port
+from runtime.pc import operations as pc
 from runtime.web import gateway, loopback, server
 
 MARK = "見えてはいけない中身"
@@ -376,23 +377,26 @@ class AllowedTest(_Loopback):
     def test_allowed(self) -> None:
         """通す操作の全部。経路を足したら、ここにも足す。"""
         c, an = "conversations/C1/", "conversations/AN1/"
-        gets = (*(an + p for p in ("messages", "progress?message=1", "settings", "prompt")), "status", "conversations", "tasks", "capabilities", "models",
-                "limits", "host-metrics", "events", "events?after=0", "overview", "overview?after=0", "conversations?id=C1", "conversations?id=C1,AN1",
-                c + "messages", c + "settings", c + "prompt", c + "progress", c + "progress?message=1", c + "added?message=1",
-                "jobs/1", "jobs/1/output", "jobs/1/output?offset=65536", c + "detail?message=1&step=2&offset=0", c + f"detail?blob={'a' * 64}&offset=0",
-                c + "details?message=1&after=1000", "attachments/" + FID, DATA, DATA + "?offset=524288", c + "attachments", "conversations/P1/messages", "partners/sagisawa/icon", "user/icon", "streaming")
+        gets = (*(an + p for p in ("messages", "messages/1/progress", "settings", "prompt")), "status", "conversations", "tasks", "capabilities", "models",
+                "limits", "host-metrics", "events", "events?after=0", "overview", "overview?after=0", "conversations?ids=C1", "conversations?ids=C1,AN1",
+                c + "messages", c + "settings", c + "prompt", c + "progress", c + "messages/1/progress", c + "messages/1/added",
+                "jobs/1", "jobs/1/output", "jobs/1/output?offset=65536", c + "messages/1/steps/2/data?offset=0", c + f"blobs/{'a' * 64}?offset=0",
+                c + "messages/1/steps?after=1000", "attachments/" + FID, DATA, DATA + "?offset=524288", c + "attachments", "conversations/P1/messages", "partners/sagisawa/icon", "user/icon", "streaming")
         posts = (*(("conversations", {"provider": p, "role": "chat", **x}) for p in ("claude", "codex", "agy")
                    for x in ({}, {"model": "opus"}, {"effort": "low"}, CHOICE, {"model": "", "effort": ""})),
                  *((path, {"provider": "agy", **x}) for path in ("models", "limits") for x in ({}, {"refresh": True})),
-                 (c + "messages", {"text": "x"}), (c + "messages", {"text": "", "files": [FID]}), (c + "attachments", {"name": "あ.png", "size": 0}),
+                 (c + "messages", {"text": "x"}), (c + "messages", {"text": "", "file_ids": [FID]}), (c + "attachments", {"name": "あ.png", "size": 0}),
                  ("conversations/SV1/resume", {}), ("conversations/A1/resume", CHOICE), (an + "messages", {"text": "x"}), (an + "resume", {}),
-                 (an + "steer", {"message": 1, "text": "x"}), (c + "steer", {"message": 1, "text": "x"}), ("conversations/P1/messages", {"text": "x"}),
-                 ("partners/sagisawa/conversation", {}), (f"requests/{FID}/cancel", {}),
+                 (an + "steer", {"message_id": 1, "text": "x"}), (c + "steer", {"message_id": 1, "text": "x"}), ("conversations/P1/messages", {"text": "x"}),
+                 ("partners/sagisawa/conversation", {}), (f"permission-requests/{FID}/cancel", {}),
                  ("streaming/connect", {"name": "sagisawa"}), ("streaming/connect", {"name": "sagisawa", "offer": "v=0"}), ("streaming/destroy", {"name": "sagisawa"}))
         puts = ((DATA, PART), (c + "settings", CHOICE), (c + "archive", {"archived": False}), (an + "settings", CHOICE), (an + "archive", {"archived": True}),
                 ("supervisor/next", {"provider": "codex"}))
+        values = {"profile_id": "0123abcd", "level": "read", "answer": "once", "name": "history", "choice": "ask", "feature": "chrome", "tab_ids": ["a-1"], "window_ids": ["a-1"], "from": ["signing"]}
+        gets = (*gets, *(f"pc/{route}" + "".join(f"?{name}={values[name]}" for name in rules) for route, (_, rules) in pc.READS.items()))
+        writes = {each: [("pc/" + route.replace("{id}", "windows-k1"), {name: values.get(name, "x") for name in rules}) for route, (method, _, rules) in pc.WRITES.items() if method == each] for each in ("POST", "PUT")}
         want = list[tuple[str, str]]()
-        calls: tuple[tuple[str, Any], ...] = ("GET", [(path, None) for path in gets]), ("POST", posts), ("PUT", puts)
+        calls: tuple[tuple[str, Any], ...] = ("GET", [(path, None) for path in gets]), ("POST", (*posts, *writes["POST"])), ("PUT", (*puts, *writes["PUT"]))
         for method, group in calls:
             for path, body in group:
                 self.assertEqual(self.status(method, self.api + path, body), 200, (method, path, body))
@@ -427,8 +431,8 @@ class AllowedTest(_Loopback):
                      "tasks/T1/return", "tasks/T1/steer", "conversations/C1", "conversations/C0/resume", "conversations/C1/progress", "conversations/C1/archive",
                      "conversations/C1/settings", "conversations/C1/interrupt", "supervisor/next", "status", "capabilities", "models/claude", "limits/", "limits/claude",
                      DATA, "attachments/" + FID, "search", "tasks", "tasks/T1/complete", "supervisor/handover", "tasks/T1/report", "tasks/T1/receive", "tasks/T1/cleanup",
-                     "files", "attachments", "messages"),
-            "PUT": ("title", "tasks/T1", "tasks/T1/progress", "tasks/T1/work", "tasks/T1/stage", "tasks/T1/question", "tasks/T1/pull-requests", "limits", "models",
+                     "files", "self/attachments", "self/messages"),
+            "PUT": ("self/title", "self/response/metadata", "tasks/T1", "tasks/T1/progress", "tasks/T1/work", "tasks/T1/stage", "tasks/T1/question", "tasks/T1/pull-requests", "limits", "models",
                     "conversations", "conversations/C1/attachments", "conversations/C1/messages", "conversations/C0/archive", "attachments/" + FID,
                     "attachments/../x/data", "supervisor", "restart"),
             "GET": ("version", "health", "openapi.json", "events/stream", "supervisor", "jobs", "restart", "stop", "title", "messages", "files", "attachments", "files/roots",
@@ -444,12 +448,12 @@ class AllowedTest(_Loopback):
         """通す経路でも、決めた項目と形だけ。"""
         c = "conversations/C1/"
         for path in ("status?details", "tasks?path=/", "models?refresh=true", "limits?refresh=true", "host-metrics?x=1", "events?after=-1", "events?after=0&after=1",
-                     "events?offset=0", "overview?after=", "overview?after=0&host=desktop-pc", "conversations?id=", "conversations?id=C1,", "conversations?id=T1",
-                     "conversations?id=C1&id=C2", "conversations?id=" + ",".join(["C1"] * 201), "jobs/1?offset=0", "jobs/1/output?offset=", "jobs/1/output?offset=-1",
-                     "jobs/1/output?offset=" + "1" * 20, "jobs/1/output?after=0", DATA + "?path=/", c + "messages?message=1", c + "progress?message=0",
-                     c + "progress?message=1&path=/", c + "progress?message=1%0a"):
+                     "events?offset=0", "overview?after=", "overview?after=0&host=desktop-pc", "conversations?ids=", "conversations?ids=C1,", "conversations?ids=T1",
+                     "conversations?ids=C1&ids=C2", "conversations?ids=" + ",".join(["C1"] * 201), "jobs/1?offset=0", "jobs/1/output?offset=", "jobs/1/output?offset=-1",
+                     "jobs/1/output?offset=" + "1" * 20, "jobs/1/output?after=0", DATA + "?path=/", c + "messages?message=1", c + "progress?message=1",
+                     c + "messages/1/progress?path=/", c + "messages/1/steps?after=", c + "messages/1/steps/2/data?after=0"):
             self.assertEqual(self.status("GET", self.api + path), 400, path)
-        steer = {"message": 1, "text": "x"}
+        steer = {"message_id": 1, "text": "x"}
         bad_choice = ({"model": "--resume"}, {"model": "a b"}, {"model": "a" * 101}, {"model": "x\n"}, {"model": None}, {"effort": "HIGH"},
                       {"effort": "a" * 17}, {"effort": ["high"]}, {"tools": ["shell"]}, {"permissions": ["shell"]}, {"cwd": "/"}, {"session": "x"})
         bad_engine = tuple({"provider": x} for x in ("", "x", "Codex", "codex\n", "agy ", "../agy", "claude|codex", ["codex"], None, 1))
@@ -460,10 +464,13 @@ class AllowedTest(_Loopback):
             ("POST", "models", {"provider": "claude", "refresh": True}, (*bad_engine, {"refresh": 1}, {"refresh": None}, {"args": "x"}, {"cwd": "/"}, {"model": "x"})),
             ("PUT", "supervisor/next", {"provider": "codex"}, (*bad_engine, {"model": "x"}, {"supervisor": "SV1"})),
             ("PUT", c + "archive", {"archived": True}, ({"archived": 1}, {"archived": None}, {"stop": True})),
-            ("POST", c + "steer", steer, (*({"message": x} for x in (0, -1, True, "1", 1.0, None, 2**63)), {"text": " "}, {"text": "a\0"}, {"files": [FID]}, {"command": "x"})),
-            ("POST", c + "messages", {"text": "x"}, ({"text": " "}, {"command": "x"}, *({"files": x} for x in (
+            ("POST", c + "steer", steer, (*({"message_id": x} for x in (0, -1, True, "1", 1.0, None, 2**63)), {"text": " "}, {"text": "a\0"}, {"file_ids": [FID]}, {"command": "x"})),
+            ("POST", c + "messages", {"text": "x"}, ({"text": " "}, {"command": "x"}, *({"file_ids": x} for x in (
                 [], None, FID, [FID, FID], ["../x"], [[FID]], [f"{i:032x}" for i in range(9)])))),
             ("POST", c + "attachments", {"name": "x", "size": 1}, ({"name": " "}, {"name": "a\0"}, {"size": -1}, {"size": True}, {"size": 1.5}, {"path": "/x"})),
+            ("PUT", "pc/chrome/permissions/site", {"profile_id": "0123abcd", "site": "x", "level": None}, ({"level": "always"}, {"level": True}, {"site": " "}, {"site": None}, {"host": "x"})),
+            ("POST", "pc/computer-use/back/quit", {"from": ["signing"]}, ({"from": []}, {"from": ["x"]}, {"from": "signing"}, {"from": None}, {"order": "open"})),
+            ("POST", "pc/asks/windows-k1/answer", {"revision": "x", "answer": "once"}, ({"answer": "always"}, {"revision": None}, {"conversation_id": "C1"})),
             ("PUT", DATA, PART, ({"offset": -1}, {"offset": "0"}, {"offset": True}, {"data": ""}, {"data": 1}, {"path": "/x"})))
         for method, path, good, bads in cases:
             for bad in bads:

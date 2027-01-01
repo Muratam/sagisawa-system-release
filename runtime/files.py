@@ -282,13 +282,14 @@ class Files:
         with self._lock:
             file, received = self._receiving.get(identifier) or (self._files[identifier], None)
         shown = asdict(file)
-        del shown["saved"]
-        return {**shown, "messages": list(file.messages),
+        for name in ("saved", "conversation", "messages"):
+            del shown[name]
+        return {**shown, "conversation_id": file.conversation, "message_ids": list(file.messages),
                 "received": file.size if received is None else received, "ready": received is None}
 
     def owner(self, identifier: str) -> str:
         """ファイルが属する会話。会話からの読み取りを自分の分に限るために使う。"""
-        return str(self.detail(identifier)["conversation"])
+        return str(self.detail(identifier)["conversation_id"])
 
     def listing(self, conversation: str) -> list[dict[str, object]]:
         """登録済みのものを登録順に返す。"""

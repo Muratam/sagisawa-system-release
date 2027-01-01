@@ -69,15 +69,15 @@ export function toolName(tool: string): string {
 /** ツールの 1 件を、畳んだ行にする。state は、番号のあるコマンドの様子（stateOf。分からなければ undefined）。入力と出力は経過に無く、番号があれば開いた中（Job.tsx の JobBody）で読む。別のコマンドの番号を持つ行（出力の読み取りと停止）だけ、この行の結果と時刻を先に出す。cut は、そのコマンドを再起動で止めたか */
 export function toolItem(x: Step, key: string, known: JobState | undefined, cut = false): FoldItem {
   const job = x.background ? known : undefined;
-  const word = known === "failed" ? jobWord("failed") : { running: "実行中", done: x.background && x.job !== null ? "裏で実行を始めた" : "終了", failed: "失敗", unknown: "終わりを確認できなかった" }[x.state];
+  const word = known === "failed" ? jobWord("failed") : { running: "実行中", done: x.background && x.job_id !== null ? "裏で実行を始めた" : "終了", failed: "失敗", unknown: "終わりを確認できなかった" }[x.state];
   const time = [hhmm(x.at), x.ended_at ? hhmm(x.ended_at) : ""].filter(Boolean).join(" 〜 ");
-  const number = x.job === null ? "" : `#${x.job}`;
+  const number = x.job_id === null ? "" : `#${x.job_id}`;
   return {
     key,
     icon: (Object.hasOwn(ICONS, x.tool) ? ICONS[x.tool] : undefined) ?? (Object.hasOwn(TOOLS, x.tool) ? "terminal" : "settings"),
     name: toolName(x.tool),
     tone: x.state === "running" ? "wait" : x.state === "failed" || (x.returncode && !cut) ? "err" : "plain",
-    parts: x.tool === "shell" && x.job !== null ? [] : [{ label: "", text: [x.returncode === null ? word : cut ? CUT : `${word}（コード ${x.returncode}）`, time].filter(Boolean).join("・") }],
+    parts: x.tool === "shell" && x.job_id !== null ? [] : [{ label: "", text: [x.returncode === null ? word : cut ? CUT : `${word}（コード ${x.returncode}）`, time].filter(Boolean).join("・") }],
     bg: job && cut ? { state: "stop", status: CUT } : job ? { state: job === "running" ? "run" : job === "finished" && !x.returncode ? "done" : "fail", status: job === "unknown" || job === "failed" ? jobWord(job) : null } : null,
     desc: x.text || number ? { text: x.text || number } : null,
     at: x.at,
@@ -89,7 +89,7 @@ export function toolItem(x: Step, key: string, known: JobState | undefined, cut 
  * 裏のコマンドは呼び出しがすぐ終わるので、コマンド自体の時間（job は読んだ詳細）を使う
  */
 export function tookText(x: Step, job: JobDetail | undefined): string | null {
-  const own = x.background && x.job !== null;
+  const own = x.background && x.job_id !== null;
   if (!own && x.state !== "done" && x.state !== "failed") return null;
   const [from, to] = own ? (job?.state === "finished" ? [job.started_at, job.finished_at] : []) : [x.at, x.ended_at];
   return from && to ? elapsedText(from, Date.parse(to)) : null;

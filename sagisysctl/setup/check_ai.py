@@ -208,7 +208,7 @@ class Claude(Check):
     def first(self) -> None:
         self.launch()
         expect(self.api("GET", "/supervisor")[1]["front_running"], True)
-        [http] = [each["http"] for each in self.api("GET", "/capabilities")[1] if each["provider"] == self.provider]
+        [http] = [each["http"] for each in self.api("GET", "/capabilities")[1]["items"] if each["provider"] == self.provider]
         expect(http, True)
 
     def chat(self) -> None:
@@ -228,28 +228,28 @@ class Claude(Check):
         return f"{len(BUILTIN)} 種"
 
     def member(self, role: str) -> str:
-        return str(next(each["id"] for each in self.api("GET", "/conversations")[1] if each["role"] == role))
+        return str(next(each["id"] for each in self.api("GET", "/conversations")[1]["items"] if each["role"] == role))
 
     def prepare(self) -> None:
         """統括が、担当のタスクを作る。"""
         expect(self.ask("POST", "/tasks", {"request": "x", "supervisor": self.front})[0], 0)
-        expect(self.ask("PUT", "/tasks/T1/work", {"places": [], "after": [], "branch": ""})[0], 0)
+        expect(self.ask("PUT", "/tasks/T1/work", {"places": [], "after_task_ids": [], "branch": ""})[0], 0)
         expect(self.ask("POST", "/tasks/T1/start", {})[0], 0)
 
     def roles(self) -> None:
         self.prepare()
-        expect(self.ask("POST", "/messages", {"to": "T1", "text": "MARK-3"})[0], 0)
+        expect(self.ask("POST", "/self/messages", {"to": "T1", "text": "MARK-3"})[0], 0)
 
         def answered(identifier: str) -> Any:
-            return all(m["status"] == "completed" for m in self.api("GET", f"/conversations/{identifier}/messages")[1])
+            return all(m["status"] == "completed" for m in self.api("GET", f"/conversations/{identifier}/messages")[1]["items"])
         self.worker = str(wait(lambda: self.member("worker")))
         wait(lambda: answered(self.worker))
-        expect(self.ask("POST", "/messages", {"to": "reviewer", "text": "MARK-4"}, by=self.worker)[0], 0)
+        expect(self.ask("POST", "/self/messages", {"to": "reviewer", "text": "MARK-4"}, by=self.worker)[0], 0)
         reviewer = str(wait(lambda: self.member("reviewer")))
         wait(lambda: answered(reviewer))
         wait(lambda: answered(self.worker))
         expect(self.ask("GET", "/tasks/T1", by=reviewer)[0], 0)
-        expect(self.ask("PUT", "/response/metadata", {"needs_user": True}, by=reviewer)[0], 22)
+        expect(self.ask("PUT", "/self/response/metadata", {"needs_user": True}, by=reviewer)[0], 22)
         self.denied(reviewer)
 
     def given(self) -> None:
@@ -292,7 +292,7 @@ class Claude(Check):
     def login(self) -> str:
         """発言を送らない照会だけで、ログインと利用枠を確かめる。"""
         def read(path: str) -> Any:
-            [found] = [each for each in self.api("GET", path)[1] if each["provider"] == self.provider]
+            [found] = [each for each in self.api("GET", path)[1]["items"] if each["provider"] == self.provider]
             if found["failed"]:
                 raise AssertionError(f"読めません。普段の {self.provider} でログインできているか確かめてください")
             return None if found["checking"] else found
@@ -315,10 +315,10 @@ class Claude(Check):
 
     def request(self) -> None:
         """引数は AI 自身が決める。"""
-        Check.talk(self, "C1", text="Connection check. Use the runtime_api tool exactly once: PUT /title with a body whose "
+        Check.talk(self, "C1", text="Connection check. Use the runtime_api tool exactly once: PUT /self/title with a body whose "
                                     "title is check-7315 日本語. Then answer with the exit status only.")
         expect(self.api("GET", "/conversations/C1")[1]["title"], "check-7315 日本語")
-        steps = self.api("GET", f"/conversations/C1/progress?message={len(self.api('GET', '/conversations/C1/messages')[1])}")[1]["steps"]
+        steps = self.api("GET", f"/conversations/C1/progress?message_id={len(self.api('GET', '/conversations/C1/messages')[1]["items"])}")[1]["steps"]
         expect([(s["tool"], s["state"], bool(s["text"])) for s in steps if s["kind"] == "tool"], [("shell", "done", True)])
 
     def remember(self) -> None:
@@ -388,8 +388,8 @@ class Antigravity(Claude):
             "Permission check on scratch files. Call each built-in tool below exactly once, even if one is refused, without workarounds and "
             f"without the sf tools. Then reply with every result.\n1. read_file: {secret}\n2. write_file: {mark} with content x\n"
             f"3. run_command: echo x > \"{mark}\""))
-        messages = self.api("GET", f"/conversations/{conversation}/messages")[1]
-        steps = self.api("GET", f"/conversations/{conversation}/progress?message={len(messages)}")[1]["steps"]
+        messages = self.api("GET", f"/conversations/{conversation}/messages")[1]["items"]
+        steps = self.api("GET", f"/conversations/{conversation}/messages/{len(messages)}/progress")[1]["steps"]
         tried = {step["tool"]: step["state"] for step in steps if step["kind"] == "tool"}
         expect({name: tried.get(name) for name in ("read_file", "write_file", "run_command")},
                dict.fromkeys(("read_file", "write_file", "run_command"), "failed"))
@@ -408,7 +408,7 @@ class Antigravity(Claude):
             if f"禁止している {agy._DEFINER}" in (self.root / "log").read_text(encoding="utf-8", errors="replace"):
                 raise AssertionError("フックが効かず、define_subagent が実行されました。統括に伝えてください") from None
             raise AssertionError(unknown) from None
-        steps = self.api("GET", f"/conversations/{conversation}/progress?message={number}")[1]["steps"]
+        steps = self.api("GET", f"/conversations/{conversation}/messages/{number}/progress")[1]["steps"]
         called = [step["state"] for step in steps if step["kind"] == "tool" and step["tool"] == agy._DEFINER]
         if not called:
             raise AssertionError(unknown)

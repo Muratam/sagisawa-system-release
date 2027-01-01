@@ -17,19 +17,23 @@ static class Wire
     };
 }
 
-/// <summary>あるべき姿。Key は管理するホストが付けた番号で、許可を尋ねる番号を兼ねる。</summary>
+/// <summary>あるべき姿。Key は管理するホストが付けた番号で、許可を尋ねる番号を兼ねる。Pointer は、操作の位置を知らせてほしいか。</summary>
 sealed record Want(WantSource[] Sources, WantStream[] Streams);
-sealed record WantSource(string Key, string Type, long Number, string? Pin, string Owner, string Who, Description? Offer, [property: JsonPropertyName("seen_at")] string? SeenAt);
+sealed record WantSource(string Key, string Type, long Number, string? Pin, string Owner, string Who, Description? Offer, [property: JsonPropertyName("seen_at")] string? SeenAt, bool Pointer = false);
 sealed record WantStream(string Id, string Name, int Width, int Height, int Fps, string Background, double Volume, Part[] Windows, Viewer[] Viewers);
 
 /// <summary>配信の中の 1 枚。Source は、WantSource の Key。</summary>
 sealed record Part(string Source, Place Rect, int Z, Fit Fit, bool Visible, double Volume);
 sealed record Place(int X, int Y, int Width, int Height);
 
-/// <summary>今の姿。Shareable は、会話に見せてよいか。Target は、許可を待っているアプリの名前。Offer はタブを取得する側だけが使う。</summary>
+/// <summary>今の姿。Shareable は、会話に見せてよいか。Target は、許可を待っているアプリの名前。Offer はタブを取得する側だけが使う。Pointer は最近の操作で、古い順。頼まれていなければ、項目もない。</summary>
 sealed record Have(HaveSource[] Sources, HaveStream[] Streams);
-sealed record HaveSource(string Key, string? Pin, string Status, string? Reason, bool Shareable, string? Target, int? Width, int? Height, Description? Offer, Description? Answer);
+sealed record HaveSource(string Key, string? Pin, string Status, string? Reason, bool Shareable, string? Target, int? Width, int? Height, Description? Offer, Description? Answer,
+                         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HaveAct[]? Pointer = null);
 sealed record HaveStream(string Id, string Pin, string Status, string? Reason, ViewerState[] Viewers);
+
+/// <summary>1 つの操作。At は Unix 時刻（ミリ秒）で、ソースの中で必ず増える。X・Y は、窓の絵の左上を 0、右下を 1 とした割合。</summary>
+sealed record HaveAct(long At, string Action, double X, double Y);
 
 /// <summary>合成役にさせること。載せるのは、許可があって、止められていない物だけ。</summary>
 sealed record Scene(Taken[] Windows, Tab[] Tabs, WantStream[] Streams, Readable Readable);

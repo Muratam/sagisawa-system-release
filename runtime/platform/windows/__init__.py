@@ -24,14 +24,6 @@ TRAITS = (NAME,)
 UNQUOTABLE = re.compile(r'["“”„$`\x00-\x1f]')
 UNQUOTABLE_NAMES = "二重引用符・$・`・制御文字"
 CALL = "& "  # 引用符で囲んだ実行ファイルを動かすときに、前に付ける。
-SHELL_INTRO = "PowerShell 7 でコマンドを一つのスクリプトとして実行する。"
-SHELL_TIPS = (
-    '\n実行ファイルのパスを引用符で囲むときは & "C:\\場所\\x.exe" と書き、? & , {} を含むパスは引用符で囲む。\n'
-    "stdin は UTF-8 の標準入力。長文や記号も外部コマンドにそのまま渡せる。PowerShell では [Console]::In.ReadToEnd() で読む。\n"
-    "PowerShell の命令の失敗や構文エラーでは終了コード 1 で停止する。外部コマンドの失敗では止まらないので、成功時だけ続けるには && でつなぐ。"
-    "終了コードは exit の指定値か、最後の外部コマンドの終了コード（なければ 0）。\n"
-    "異なる型の出力を続けて表示すると一部が欠けることがあるため、各出力に | Out-String を付ける。"
-)
 SHELL_FIELDS = {"stdin": "string"}
 CLAUDE_DENY = "PowerShell", "Glob", "Grep"  # Windows 版の Claude Code だけが既定で持つ内蔵の道具
 CLAUDE_STRICT = True
@@ -136,7 +128,7 @@ def metrics() -> dict[str, dict[str, int]]:
     free, size, empty = c_uint64(), c_uint64(), c_uint64()  # 本人が使える残り、全体、空き全体
     GetDiskFreeSpaceEx(Path(folder.value).anchor, byref(free), byref(size), byref(empty))
     return {
-        "cpu": {"busy": total - number(idle), "total": total, "cores": os.cpu_count() or 1},
+        "cpu": {"busy": total - number(idle), "total": total, "core_count": os.cpu_count() or 1},
         "memory": {"used": memory.numbers[0] - memory.numbers[1], "total": memory.numbers[0]},
         "storage": {"used": size.value - empty.value, "free": free.value, "total": size.value},
     }

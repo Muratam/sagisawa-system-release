@@ -4,6 +4,7 @@ import type { Call, Partner, Peer } from "../core/api.ts";
 import { cutWord } from "../core/hosts.ts";
 import { hub, type HubView } from "../core/hub.ts";
 import { callName, canOperate, knownAlerts, placeOf, type Lamp } from "../core/model.ts";
+import type { Pc } from "../core/pc.ts";
 import { queryOfTarget } from "../core/place.ts";
 import type { System } from "../core/session.ts";
 import { AgentFace, HostTag, Photo } from "../shared/components/Identity.tsx";
@@ -13,16 +14,16 @@ import type { JobSource } from "./Job.tsx";
 import s from "./system.module.css";
 
 export type { System };
-/** 画面に出す 1 つのホスト。name は画面に出す名前、peer は接続の様子（このホストなら null）、tag は行に付ける印（このホストなら ""） */
-export type Host = { sys: System; name: string; peer: Peer | null; tag: string };
+/** 画面に出す 1 つのホスト。pc はその PC 操作、name は画面に出す名前、peer は接続の様子（このホストなら null）、tag は行に付ける印（このホストなら ""） */
+export type Host = { sys: System; pc: Pc; name: string; peer: Peer | null; tag: string };
 /** 会話を開く。id が "" なら、そのホストの表の統括 */
 export type Open = (sys: System, id: string) => void;
 
 /** ページに 1 つの状態 */
 export const useHub = (): HubView => useSyncExternalStore(hub.subscribe, hub.view);
 /** 画面に出すホストの全部（先頭がこのホスト） */
-export const hostsOf = ({ own, list, systems }: HubView): Host[] =>
-  ["", ...(list ?? []).map((x) => x.name)].flatMap((tag) => (systems[tag] ? [{ sys: systems[tag], name: tag || own, peer: list?.find((x) => x.name === tag) ?? null, tag }] : []));
+export const hostsOf = ({ own, list, systems, pcs }: HubView): Host[] =>
+  ["", ...(list ?? []).map((x) => x.name)].flatMap((tag) => (systems[tag] ? [{ sys: systems[tag], pc: pcs[tag], name: tag || own, peer: list?.find((x) => x.name === tag) ?? null, tag }] : []));
 
 /** 前回の内容を出しているだけか（一覧で切断と分かったか、最後の読み込みに失敗した） */
 export const isCut = ({ sys, peer }: Pick<Host, "sys" | "peer">): boolean => !!sys.state.error || (!!peer && !peer.connected);

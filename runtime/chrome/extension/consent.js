@@ -1,16 +1,16 @@
-// 本人の許可。サイトごとの段階と、全タブ一覧と閲覧履歴の取得の扱いと、重要操作などの 1 回だけの許可。決められるのは拡張の画面（webui/chrome/）だけで、ランタイムからの操作では変えられない。
+// 本人の許可。サイトごとの段階と、全タブ一覧と閲覧履歴の取得の扱いと、重要操作などの 1 回だけの許可。決められるのは、管理用の接続（manage.js）からと、配信だけは拡張の画面からで、会話の操作では変えられない。
 //
 // storage.local の sites は { サイト: "deny"・"read"・"operate" }、newcomer は決めていないサイトの扱い（"ask"・"read"・"operate"）。
 // lookups は、全タブ一覧（tabs）と閲覧履歴（history）の取得の扱い（"deny"（初めの値）・"ask"・"always"）。閲覧履歴には Chrome の任意権限も要る。
 // Chrome 自体のサイトの権限（optional_host_permissions）も、本人が許可したときにそのサイトだけ求める。両方がそろって初めて使える。
-// storage.session の asks は、本人に尋ねていること。画面はこれを表示し、答えを書く。
+// storage.session の asks は、本人に尋ねていること。本人に見せる形と、答えの受け付けは review.js にある。
 // 埋め込みの枠のことなら、枠の番号（frame）と、外側のページ（page: { title, sites: 外から順のサイト }）も付く。
 //   サイト: { id, kind: "site", owner, tab, place, who, site, needs }。許可がそろうか断られると消える。place は Chrome でのタブの番号で、閉じたら消す。重要操作は、ページが移っても消す。
 //   重要操作: { id, kind: "act", owner, tab, place, who, site, document, print, important, answer: null・"once"・"no", until }。important.files があれば、ファイルを渡すこと。
 //     important.lookup（"tabs"・"browsing"・"visits"）があれば、全タブ一覧か閲覧履歴の取得で、タブには結び付かない（tab・place・document・site がない）。
 //   配信: { id, kind: "stream", owner, tab, place, who, site, answer }。タブの映像と音の配信（stream.js）。request はソースの key。答えは stream.js がすぐに受け取って消す。
 // どれも、答えを依頼した会話に届けられるなら、ランタイムが付けた番号（request）が付く。サイトの chosen は、本人がその確認で選んだこと。Chrome の権限がそろうまで、答えたことにはしない。
-// storage.session の answers は、request のある依頼への本人の答え（{ request, owner, kind, tab, frame, site, needs, document, print, result: "allowed"・"denied" }）。会話が操作の応答で結果を知ると消える。
+// storage.session の answers は、request のある依頼への本人の答え（{ id, request, owner, kind, tab, frame, site, needs, document, print, result: "allowed"・"denied" }）。会話が操作の応答で結果を知ると消える。
 //   設定の変更やほかの会話への許可で済んだ依頼は、ここに入れずに asks から消す。ランタイムは、どちらにもない依頼を、知らせずに終える。
 import { Refused, inTurn } from "./turns.js";
 
@@ -41,15 +41,15 @@ export async function loadAsks() {
   return asks.filter(({ until }) => !until || until > Date.now());
 }
 
-const loadAnswers = async () => (await chrome.storage.session.get({ answers: [] })).answers;
+export const loadAnswers = async () => (await chrome.storage.session.get({ answers: [] })).answers;
 
-// 画面とここの両方が書くので、いつも読み直して変える。change は残す配列を返す。本人が答えた依頼は、change に渡す tell で答えを残す。
+// いつも読み直して変える。change は残す配列を返す。本人が答えた依頼は、change に渡す tell で答えを残す。
 export const changeAsks = (change) => inTurn("asks", async () => {
   let answers = await loadAnswers();
-  const tell = ({ request, owner, kind, tab, frame, site, needs, document, print }, result) => {
-    if (request) answers = [...answers.filter((each) => each.request !== request), { request, owner, kind, tab, frame, site, needs, document, print, result }].slice(-KEEP);
+  const tell = ({ id, request, owner, kind, tab, frame, site, needs, document, print }, result) => {
+    if (request) answers = [...answers.filter((each) => each.request !== request), { id, request, owner, kind, tab, frame, site, needs, document, print, result }].slice(-KEEP);
   };
-  const asks = change(await loadAsks(), tell);
+  const asks = await change(await loadAsks(), tell);
   await chrome.storage.session.set({ asks, answers });
 });
 
@@ -66,24 +66,34 @@ export const reportAsks = (send) => inTurn("asks", async () => {
   send([...waiting, ...(await loadAnswers())].map(({ request, owner, result = null }) => ({ request, owner, result })));
 });
 
-// 緊急停止。尋ねたことは画面に残すが、答えは届けない。
-export const abandon = () => inTurn("asks", async () => chrome.storage.session.set({ asks: (await loadAsks()).map(({ request: _, ...ask }) => ask), answers: [] }));
-
-// 本人が、サイトの確認（id）で選んだ。設定から選んだなら id はなく、前に確認で選んだ分も、答えとして届けない。
-export const choose = (site, id) => changeAsks((asks) => asks.map((ask) => (ask.kind === "site" && ask.site === site ? { ...ask, chosen: ask.id === id } : ask)));
+// 停止。1 回だけの許可と、その確認は消す。サイトの確認は画面に残すが、答えは届けない。
+export const abandon = () => inTurn("asks", async () => chrome.storage.session.set({ asks: (await loadAsks()).filter(({ kind }) => kind === "site").map(({ request: _, ...ask }) => ask), answers: [] }));
 
 const identify = () => crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
 
 // siteOf が決めた名前の、代表の URL
 export const addressOf = (site) => (site.startsWith("http://") ? site : `https://${site}`);
 
+// 本人が書いたサイト（URL でもよい）の、siteOf での名前。サイトでなければ空
+export const siteNamed = (text) => siteOf(text) || siteOf(addressOf(text));
+
+// このサイトの、Chrome の権限があるか。
+export const permitted = (address) => chrome.permissions.contains({ origins: originsOf(address).slice(0, 1) });
+
+async function levelOf(address) {
+  const { sites, newcomer } = await chrome.storage.local.get({ sites: {}, newcomer: "ask" });
+  return sites[siteOf(address)] ?? newcomer;
+}
+
 // 今の許可。"granted"・"denied"・""（まだ）。本人の段階と Chrome の権限の両方を見る。
 async function standing(address, needs) {
-  const { sites, newcomer } = await chrome.storage.local.get({ sites: {}, newcomer: "ask" });
-  const level = sites[siteOf(address)] ?? newcomer;
+  const level = await levelOf(address);
   if (level === "deny") return "denied";
-  return RANK[level] >= RANK[needs] && (await chrome.permissions.contains({ origins: originsOf(address).slice(0, 1) })) ? "granted" : "";
+  return RANK[level] >= RANK[needs] && (await permitted(address)) ? "granted" : "";
 }
+
+// 本人は許可したのに、Chrome の権限がないか。
+export const ungranted = async (address, needs) => RANK[await levelOf(address)] >= RANK[needs] && !(await permitted(address));
 
 // 尋ねずに確かめる。
 export const granted = async (address, needs) => siteOf(address) !== "" && (await standing(address, needs)) === "granted";
@@ -109,7 +119,7 @@ export async function allow(address, needs, from) {
 }
 
 // 全タブ一覧（tabs）と閲覧履歴（history）の、今の扱い（choice）と、要る Chrome の権限があるか（granted）。どちらも Chrome の権限の名前と同じ。
-const LOOKUPS = { tabs: "tabs", browsing: "history", visits: "history" }; // 操作の名前ごとの、許可の単位
+export const LOOKUPS = { tabs: "tabs", browsing: "history", visits: "history" }; // 操作の名前ごとの、許可の単位
 export async function readLookups() {
   const { lookups } = await chrome.storage.local.get({ lookups: {} });
   const names = [...new Set(Object.values(LOOKUPS))];
@@ -202,11 +212,11 @@ export async function keepStreams(wanted, waiting) {
   await learn((each) => each.kind === "stream" && !wanted.includes(each.request));
 }
 
-export const decide = (id, answer) => changeAsks((asks, tell) => asks.map((ask) => {
-  if (ask.id !== id) return ask;
+// 本人が答えた（"once"・"no"）後の ask
+export function decided(ask, answer, tell) {
   tell(ask, answer === "once" ? "allowed" : "denied");
   return { ...ask, answer, until: Date.now() + VALID };
-}));
+}
 
 // 今のページと、その中の枠（frames。ページ自体も含む）について尋ねていることに、本人が答えたか。サイトは、答えではなく実際の許可を見る。Chrome の確認に答えるまで使えないため。
 export async function answered({ owner, tab, address, frames }) {

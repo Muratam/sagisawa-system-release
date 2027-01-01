@@ -149,10 +149,15 @@ class Partners:
     def _row(self, partner: _Partner) -> dict[str, object]:
         found = partner.definition
         return dict(id=found.id, name=found.name, icon=found.icon.version if found.icon else None,
-                    conversation=self.current(found.id) or None, starting=partner.starting, failure=partner.failure or None)
+                    conversation_id=self.current(found.id) or None, starting=partner.starting, failure=partner.failure or None)
 
-    def listing(self) -> dict[str, object]:
-        return dict(partners=[self._row(partner) for partner in self._partners.values()], partners_failure=self._failure or None)
+    @property
+    def failure(self) -> str | None:
+        """どの個体のものか決まらない、設定の誤り。"""
+        return self._failure or None
+
+    def rows(self) -> list[dict[str, object]]:
+        return [self._row(partner) for partner in self._partners.values()]
 
     def conversations(self) -> set[str]:
         """設定で有効なパートナーの、今の会話。"""

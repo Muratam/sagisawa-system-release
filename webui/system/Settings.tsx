@@ -1,13 +1,13 @@
 /** モデルとエフォートを選ぶ部品（新しいチャット・再開・動いている会話の変更で共用）と、候補の取り直し */
 import { hhmm } from "../core/format.ts";
-import type { Choice, Choices } from "../core/api.ts";
+import type { Choice, Selection } from "../core/api.ts";
 import { pickOf } from "../core/model.ts";
 import { Seg, canAct, whyNot, type System } from "./parts.tsx";
 import { catalogId } from "../core/session.ts";
 import s from "./system.module.css";
 
 /** chosen は押して選んだ項目だけ。選んでいない項目は、開いたときの値が選択中になる */
-export function ModelPick({ choices, chosen, disabled, onPick }: { choices: Choices; chosen: Partial<Choice>; disabled: boolean; onPick: (x: Partial<Choice>) => void }) {
+export function ModelPick({ choices, chosen, disabled, onPick }: { choices: Selection; chosen: Partial<Choice>; disabled: boolean; onPick: (x: Partial<Choice>) => void }) {
   const pick = pickOf(choices, chosen);
   const efforts = choices.models.find((m) => m.id === pick.model)?.efforts ?? [];
   return (
