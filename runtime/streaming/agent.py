@@ -26,8 +26,8 @@ class Feature(Protocol):
 
 
 def _unwatched(want: dict[str, Any]) -> dict[str, Any]:
-    """会話の視聴者を外した want"""
-    return {**want, "streams": [{**each, "viewers": [viewer for viewer in each["viewers"] if viewer["by"] == "user"]} for each in want["streams"]]}
+    """会話の視聴者と履歴を外した want"""
+    return {**want, "streams": [{**each, "history": None, "viewers": [viewer for viewer in each["viewers"] if viewer["by"] == "user"]} for each in want["streams"]]}
 
 
 class Agent:
@@ -40,6 +40,7 @@ class Agent:
         self._moved = Condition()  # 以下を守るロックを兼ねる。
         self._wants = dict[str, Parts]()
         self._haves = dict[tuple[str, str], dict[str, Any]]()  # 管理するホストと機能ごとの、最後に届いた have
+        self._lapses = dict[tuple[str, str], dict[str, int]]()  # ソースごとの、会話に見せてよくなくなった回数
         self._due = set[tuple[str, str]]()  # まだ渡していない want
         self._passing = set[tuple[str, str]]()  # 今渡している want
         self._closing = False
@@ -61,7 +62,7 @@ class Agent:
         self.changed(manager)  # 使えない理由だけなら、すぐに返せる。
 
     def parted(self, manager: str) -> None:
-        """管理するホストと切れた。会話に見せる条件が崩れても分からないので、会話の視聴だけをすぐに切る。"""
+        """管理するホストと切れた。会話に見せる条件が崩れても分からないので、会話の視聴だけをすぐに切り、履歴を消させる。"""
         with self._moved:
             if (wants := self._wants.get(manager)) is not None:
                 self._wants[manager] = {name: _unwatched(want) for name, want in wants.items()}
@@ -78,6 +79,11 @@ class Agent:
         with self._moved:
             if self._haves.get((manager, feature)) == have:
                 return
+            # 電文は溜まると最後の 1 通だけになるので、見せてよくなかった間があったことを、回数で残す（manager.py の _record）。
+            old, lapses = self._haves.get((manager, feature), _NOTHING), self._lapses.get((manager, feature), {})
+            shared = {each["key"] for each in old["sources"] if each.get("shareable") is True}
+            now = {each["key"]: each.get("shareable") is True for each in have["sources"]}
+            self._lapses[manager, feature] = {key: lapses.get(key, 0) + (key in shared and not able) for key, able in now.items()}
             self._haves[manager, feature] = have
         self.changed(manager)
 
@@ -86,6 +92,7 @@ class Agent:
         with self._moved:
             for manager, wants in self._wants.items():
                 self._haves.pop((manager, feature), None)
+                self._lapses[manager, feature] = {key: count + 1 for key, count in self._lapses.get((manager, feature), {}).items()}
                 if wants.get(feature, _NOTHING) != _NOTHING:
                     self._due.add((manager, feature))
             managers = list(self._wants)
@@ -96,7 +103,11 @@ class Agent:
     def haves(self, manager: str) -> Parts:
         reasons = {name: feature.down(manager) for name, feature in self._features.items()}
         with self._moved:
-            return {name: {"down": reason} if reason else self._haves.get((manager, name), _NOTHING) for name, reason in reasons.items()}
+            return {name: {"down": reason} if reason else self._counted(manager, name) for name, reason in reasons.items()}
+
+    def _counted(self, manager: str, name: str) -> dict[str, Any]:
+        have, lapses = self._haves.get((manager, name), _NOTHING), self._lapses.get((manager, name), {})
+        return {**have, "sources": [{**each, "lapses": lapses.get(each["key"], 0)} for each in have["sources"]]}
 
     def _run(self) -> None:
         beat = monotonic()

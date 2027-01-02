@@ -4,7 +4,7 @@ import type { FoldItem } from "./fold.ts";
 import type { Block, Inline } from "../core/markdown.ts";
 import { FoldRow } from "./Fold.tsx";
 import { Markdown } from "./Markdown.tsx";
-import md from "./markdown.module.css";
+import md from "../shared/components/Markdown.module.css";
 import type { Message } from "../core/api.ts";
 import { toQuoted } from "./Bubbles.tsx";
 import s from "./system.module.css";

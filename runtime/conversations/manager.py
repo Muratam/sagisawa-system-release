@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from .. import adaptors, notices
 from ..adaptors.base import (
-    DRAW, EXTRA, SHELL, WEB, Adaptor, Capabilities, Event, Model, Options, Status, Unsupported,
+    DRAW, EXTRA, SHELL, SOUND, VIDEO, WEB, Adaptor, Capabilities, Event, Model, Options, Status, Unsupported,
 )
 from ..catalog import Catalog
 from ..checks import Checks
@@ -53,6 +53,8 @@ def _http_tools(role: str, able: frozenset[str] = frozenset()) -> frozenset[str]
     tools = WEB if role == ANONYMOUS else SHELL | WEB
     if role != "reviewer":
         tools |= {DRAW}
+    if role == PARTNER:
+        tools |= {VIDEO, SOUND}
     return tools - (EXTRA - able)
 
 
@@ -171,7 +173,7 @@ class Conversations:
     def _orphans(self, jobs: list[Job]) -> list[Job]:
         """再起動で止めたもののうち、起動した会話が動いておらず、表が代わりに知る分。ロックを取ってから呼ぶ。
 
-        動いている会話には、復帰の通知か次の発言で本人に伝わる。
+        動いている会話には、復帰の通知か次の発言でユーザーに伝わる。
         """
         running = {c.history.id for c in self._active if c.running()}
         return [job for job in jobs if job.origin not in running and job.number not in self._telling]
@@ -328,7 +330,7 @@ class Conversations:
     def _switch(self, front: str) -> None:
         self.tasks.events.put("supervisor", "current", dict(front=front))
         self._front = front
-        self.start_failure = ""  # 本人が先に起動した。
+        self.start_failure = ""  # ユーザーが先に起動した。
 
     def _count(self, role: str) -> int:
         return sum(h.role == role for h in self._history.values())
@@ -526,7 +528,7 @@ class Conversations:
                     self._mcp.jobs.noticed(missed)  # 次に復帰したときに重ねて伝えない。
                 self._mcp.jobs.noticed([job.number for job in stopped])
                 if noted:
-                    history.hand(noted[0])  # 本人が続けるので、古い覚え書きを後の後任に渡さない。
+                    history.hand(noted[0])  # ユーザーが続けるので、古い覚え書きを後の後任に渡さない。
 
             room = self.places.room(role, history.number)
             prefix = "" if role == ANONYMOUS else resumed(

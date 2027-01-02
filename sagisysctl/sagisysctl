@@ -1,5 +1,5 @@
 #!/bin/sh
-# install だけは、env を作り直せるように本人の Python で始める。ほかは env の仮想環境で動かし、なければ main.py が install を案内する。
+# install だけは、env を作り直せるようにユーザーの Python で始める。ほかは env の仮想環境で動かし、なければ main.py が install を案内する。
 # SSH など、Homebrew の場所が PATH にない端末からも使えるようにする。
 PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
 here=$(dirname "$(readlink -f "$0")")

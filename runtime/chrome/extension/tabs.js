@@ -7,8 +7,9 @@
 // 会話が使えるのは、自分で開いたか、自分の click で開いたか、渡されて、今も自分のグループの中にあるタブだけ。操作のたびに find で確かめる。
 
 import "./address.js";
-import { lookUp } from "./consent.js";
+import { lookUp, siteOf } from "./consent.js";
 import { dialogOn, leaving, untilDialog } from "./dialogs.js";
+import { moveInstruction } from "./instruction.js";
 import { inTurn, Refused } from "./turns.js";
 
 // グループか記録を変える仕事の順番。両方がそろうまでを 1 つにして、途中を handover.js に見せない。すぐに終わることだけを行い、中で会話の操作を待たない。
@@ -19,6 +20,7 @@ chrome.tabs.onReplaced.addListener(async (added, removed) => {
     for (const { owner, ...saved } of await owners()) {
       if (saved.tabs.includes(removed)) await save(owner, { ...saved, tabs: saved.tabs.map((id) => (id === removed ? added : id)) });
     }
+    await moveInstruction(removed, added);
   });
 });
 
@@ -52,18 +54,36 @@ export const tabs = {
   },
 
   async close(owner, { tab }) {
-    // ページが閉じる確認を出すと、本人が閉じるまで終わらない。次の操作まで待たせないように、途中で諦める。
+    // ページが閉じる確認を出すと、ユーザーが閉じるまで終わらない。次の操作まで待たせないように、途中で諦める。
     const found = await own(owner, tab);
     const shown = dialogOn(found.id);
     if (shown?.type === "beforeunload") throw new Refused("dialog", { dialog: shown }); // ほかのダイアログは、出たままでも閉じられる。
     return leaving(found, async () => {
       const closed = Promise.race([chrome.tabs.remove(found.id).then(() => true), new Promise((done) => setTimeout(done, 5000))]);
       const { result, dialog } = shown ? { result: await closed } : await untilDialog(found.id, closed);
-      if (!result) throw new Refused("held", dialog && { dialog });
+      if (!result) throw new Refused("leaving", dialog && { dialog });
       return { tab };
     });
   },
 };
+
+// --- 担当によらない番号 ---
+
+// ユーザーの画面（manage.js）と全タブ一覧に出すタブの番号には、この起動の印を付ける。Chrome を開き直すと、Chrome での番号は別のタブを指す。
+const pin = chrome.storage.session.get("pin").then(async (saved) => {
+  const mark = saved.pin ?? crypto.randomUUID().slice(0, 4);
+  await chrome.storage.session.set({ pin: mark });
+  return mark;
+});
+export const nameOf = async (id) => `${await pin}-${id}`;
+
+export async function idOf(name) {
+  const [mark, id] = name.split("-");
+  const find = async () => chrome.tabs.get(Number(id)); // 番号の形でなければ、待たずに失敗する。
+  const tab = mark === (await pin) && (await find().catch(() => null));
+  if (!tab) throw new Refused("gone");
+  return tab.id;
+}
 
 const PREFIX = "owner:";
 const load = async (owner) => (await chrome.storage.session.get({ [PREFIX + owner]: { group: null, tabs: [], who: "" } }))[PREFIX + owner];
@@ -90,18 +110,21 @@ export async function survey() {
   });
 }
 
-// 会話に返す全タブ一覧。番号は、この会話が使えるタブにだけ付ける。holder の持ち主は、ランタイムが読める形に直す。
+// 会話が扱えるページのタブか。ほかは、未割当でも取得できない。
+export const usable = ({ url, pendingUrl }) => siteOf(url || pendingUrl || "") !== "";
+
+// 会話に返す全タブ一覧。番号は、この会話が使えるタブにだけ付ける。target は、未割当のタブを担当する（handover.js の attach）ときの番号。holder の持ち主は、ランタイムが読める形に直す。
 async function everyTab(owner) {
   const [windows, all, groups, mine] = await Promise.all([chrome.windows.getAll({ windowTypes: ["normal"] }), survey(), chrome.tabGroups.query({}), find(owner)]);
-  return all.map((tab) => {
+  return Promise.all(all.map(async (tab) => {
     const group = groups.find(({ id }) => id === tab.groupId);
     return {
       ...describe({ ...tab, number: mine.tabs.find(({ id }) => id === tab.id)?.number ?? null }),
       window: tab.windowId, index: tab.index, focused: windows.some(({ id, focused }) => id === tab.windowId && focused), pinned: tab.pinned, audible: tab.audible ?? false, muted: tab.mutedInfo?.muted ?? false,
       group: group ? { title: maskText(group.title ?? ""), color: group.color, collapsed: group.collapsed } : null,
-      holder: tab.holder,
+      holder: tab.holder, target: !tab.holder && usable(tab) ? await nameOf(tab.id) : null,
     };
-  });
+  }));
 }
 
 export async function own(owner, number) {
@@ -113,10 +136,10 @@ export async function own(owner, number) {
 // グループに入れる。なければ作る。
 const gather = (ids, windowId, group) => chrome.tabs.group({ tabIds: ids, ...(group ? { groupId: group.id } : { createProperties: { windowId } }) });
 
-// 本人に見せる、この会話の名前。
+// ユーザーに見せる、この会話の名前。
 export const whoIs = async (owner) => (await load(owner)).who;
 
-// click が開いたタブ（ids）を、この会話のグループに加える。前に出たら、本人が見ていたタブ（seen）に戻す。
+// click が開いたタブ（ids）を、この会話のグループに加える。前に出たら、ユーザーが見ていたタブ（seen）に戻す。
 export const adopt = (owner, ids, seen) => arrange(async () => {
   const saved = await load(owner);
   let { group } = await find(owner); // 押したタブが閉じて、グループがなくなっていることがある。
@@ -160,8 +183,9 @@ async function grouped() {
   return all.filter(({ group }) => group).map(({ owner, who, tabs }) => ({ owner, who, ids: tabs.map(({ id }) => id) }));
 }
 
-// ids を to（{ owner, who, title }）のグループに入れる。to が null なら、グループの外に出す。できなければ、どれも動かさない。
-export const regroup = (ids, to) => arrange(async () => {
+// ids を to（{ owner, who, title }）のグループに入れる。to が null なら、グループの外に出す。できなければ、どれも動かさない。free なら、ほかの会話のグループにあるものは動かさずに断る。
+export const regroup = (ids, to, free = false) => arrange(async () => {
+  if (free && (await places(ids)).some(({ now }) => now && now !== to.owner)) throw new Refused("held");
   const moved = (work) => work.catch(() => { throw new Refused("unmoved"); });
   if (!to) return moved(chrome.tabs.ungroup(ids));
   const { group: old } = await find(to.owner);
@@ -194,7 +218,7 @@ export const numberIn = async (owner, id) => (await load(owner)).tabs.indexOf(id
 const LEFT = "left:";
 export const leftAt = async (id) => (await chrome.storage.session.get({ [LEFT + id]: 0 }))[LEFT + id];
 
-// 本人が見ている画面を切り替えないように、裏で開く。
+// ユーザーが見ている画面を切り替えないように、裏で開く。
 async function create(url, windowId) {
   if (windowId === undefined) {
     const last = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);

@@ -103,7 +103,7 @@ class History:
         self.http = http
         self.link = link  # 会話ごとに変わらない識別子。番号が再利用されても別の会話と見分ける。
         self.archived = archived
-        self.needs_user = needs_user  # 本人の返事や操作を待っているチャットかパートナー。発言や返答に残る印とは別に変わる。
+        self.needs_user = needs_user  # ユーザーの返事や操作を待っているチャットかパートナー。発言や返答に残る印とは別に変わる。
         self._named = title  # AI が付けた題。なければ空
         self.told = told  # AI に最後に伝えた場所
         self.resident = resident  # 返答を終えても休止しない。
@@ -198,7 +198,7 @@ class History:
         self.link, self.archived, self.needs_user = link, archived, needs_user
 
     def archive(self, archived: bool) -> None:
-        """一覧での印だけを変える。接続・発言・記録には作用しない。アーカイブすると、本人の対応待ちも消す。"""
+        """一覧での印だけを変える。接続・発言・記録には作用しない。アーカイブすると、ユーザーの対応待ちも消す。"""
         with self._lock:
             self._put_catalog(archived=archived, needs_user=False if archived else None)
 
@@ -495,7 +495,7 @@ class History:
     ) -> Message:
         """attach と、発言で変わる一覧の印は、発言の記録と一緒に確定する。
 
-        needs_user はアーカイブを外し、本人の対応待ちにする。本人の発言は対応待ちを消す。
+        needs_user はアーカイブを外し、ユーザーの対応待ちにする。ユーザーの発言は対応待ちを消す。
         """
         with self._lock:
             message = Message(len(self._messages) + 1, source, text, metadata=metadata or None, sender=sender)
@@ -679,7 +679,7 @@ class History:
             return step.id
 
     def steered(self, number: int, step: int, state: str) -> None:
-        """追加指示の結果を残す。チャットに追加指示を送れるのは本人だけなので、伝われば対応待ちを消す。"""
+        """追加指示の結果を残す。チャットに追加指示を送れるのはユーザーだけなので、伝われば対応待ちを消す。"""
         with self._lock, self._events.settle():
             self._change(number, step, state=state)
             self._events.emit("message.steered" if state == "done" else "message.steer_failed",

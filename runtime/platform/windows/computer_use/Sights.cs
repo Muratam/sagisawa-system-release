@@ -16,9 +16,9 @@ readonly record struct Identity(long Handle, Living Program, uint Thread, string
 readonly record struct Display(int X, int Y, int Width, int Height);
 
 /// <summary>
-/// 窓の、調べた時点の姿。裏の画面の窓は、操作役（Hand.cs）が調べて、この形のまま窓口に渡す。
+/// 窓の、調べた時点の姿。Child Session の窓は、操作役（Hand.cs）が調べて、この形のまま窓口に渡す。
 /// Inside は中身を持つプロセス。ストアアプリの枠は Windows のプロセスが持つので、Identity の方とは違う。分からなければ null。
-/// Owners は、この窓を開いた窓、その窓を開いた窓、と順にたどったもの。Loose は、開いた窓との関係が Windows に残らないことのあるメニューなどか。
+/// Owners は、この窓を開いた窓、その窓を開いた窓、と順にたどったもの。分からなければ空。Loose は、開いた窓との関係が Windows に残らないことのあるメニューなどか。
 /// Display は、Hidden なら null。そのときの X・Y は、画面の上での位置として当てにならない。
 /// </summary>
 sealed record Sight(Identity Identity, Living? Inside, App App, long[] Owners, bool Loose, string Title, int X, int Y, int Width, int Height, double Scale, string? Hidden, Display? Display)
@@ -56,9 +56,13 @@ sealed class Sights
         return new(identity, inside, app, [.. Owners(window)], Loose(window), Title(window), frame.X, frame.Y, frame.Width, frame.Height, Surface.Scale(window), hidden, hidden is null ? Surface.Display(window) : null);
     }
 
+    /// <summary>この窓を開いた窓。関係の残らないメニューなどは、前面にならないので、同じスレッドで使われている窓が開いたとみなす。手前の窓だと、いつも最前面にある別の文書と取り違える。</summary>
     static IEnumerable<long> Owners(HWND window)
     {
-        for (var next = PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER); !next.IsNull; next = PInvoke.GetWindow(next, GET_WINDOW_CMD.GW_OWNER))
+        var opener = PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER);
+        if (opener.IsNull && Loose(window) && Surface.Active(window) is var active && Surface.Plain(active))
+            opener = active;
+        for (var next = opener; !next.IsNull; next = PInvoke.GetWindow(next, GET_WINDOW_CMD.GW_OWNER))
             yield return (nint)next;
     }
 
@@ -68,7 +72,7 @@ sealed class Sights
         return new string(text[..PInvoke.InternalGetWindowText(window, text)]);  // 相手に尋ねないので、固まっていても止まらない。
     }
 
-    /// <summary>本人が切り替えて使う窓か、そこから開いた窓。タスクバーやデスクトップなど、Windows の部品は含めない。</summary>
+    /// <summary>ユーザーが切り替えて使う窓か、そこから開いた窓。タスクバーやデスクトップなど、Windows の部品は含めない。</summary>
     public static bool Shown(HWND window)
     {
         if (!PInvoke.IsWindowVisible(window))
@@ -79,18 +83,34 @@ sealed class Sights
     }
 
     /// <summary>
-    /// 開いた窓との関係が Windows に残らないことのある、メニューやツールチップか。標準のメニューとコンボボックスの一覧、WPF などの前面にならない窓。
+    /// 開いた窓との関係が Windows に残らないことのある、メニューやツールチップか。標準のメニューとコンボボックスの一覧、WPF などの前面にならない窓、アプリが独自に作るメニュー。
     /// 標準のメニューの下の段には持ち主があるが、アプリが隠し持つ窓のこともある。
     /// </summary>
     public static bool Loose(HWND window) =>
         PInvoke.IsWindowVisible(window) && !Surface.Frame(window).IsEmpty && (Surface.Class(window) == "#32768" || PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER).IsNull
             && (Surface.Class(window) == "ComboLBox" || Style(window).HasFlag(WINDOW_EX_STYLE.WS_EX_NOACTIVATE) || Dropped(window)));
 
-    /// <summary>WinForms のメニューか。裏で開くと、開いた窓との関係が残らない。枠のない普通の窓と取り違えないように、最前面・影・後ろの保存の印がそろうものだけにする。</summary>
+    /// <summary>
+    /// 持ち主のない、独自のメニューか。枠のない最前面の窓のうち、タスクバーに出ないもの（JUCE など）と、影と後ろの保存の印がそろうもの（裏で開いた WinForms のメニュー）。
+    /// 別の文書の窓は、枠がなくてもタスクバーに出るので入らない。JUCE のメニューの影とツールチップも同じ形の窓だが、クリックを後ろに通すので外す。
+    /// </summary>
     static bool Dropped(HWND window)
     {
         const uint Shadow = 0x20000, SaveBits = 0x800;  // CS_DROPSHADOW、CS_SAVEBITS
-        return Surface.Bare(window) && Style(window).HasFlag(WINDOW_EX_STYLE.WS_EX_TOPMOST) && (PInvoke.GetClassLong(window, GET_CLASS_LONG_INDEX.GCL_STYLE) & (Shadow | SaveBits)) == (Shadow | SaveBits);
+        if (!Surface.Bare(window) || !Style(window).HasFlag(WINDOW_EX_STYLE.WS_EX_TOPMOST))
+            return false;
+        return (PInvoke.GetClassLong(window, GET_CLASS_LONG_INDEX.GCL_STYLE) & (Shadow | SaveBits)) == (Shadow | SaveBits)
+            || Style(window).HasFlag(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW) && !Style(window).HasFlag(WINDOW_EX_STYLE.WS_EX_TRANSPARENT) && !Passing(window);
+    }
+
+    /// <summary>真ん中のクリックを後ろに通す窓か。通すかはアプリが決めるので、尋ねる。すぐに答えなければ、通さないとみなす。</summary>
+    static unsafe bool Passing(HWND window)
+    {
+        const uint Answer = 100;  // 待つ時間（ミリ秒）
+        var frame = Surface.Frame(window);
+        var (x, y) = (frame.X + frame.Width / 2, frame.Y + frame.Height / 2);
+        nuint found = 0;
+        return PInvoke.SendMessageTimeout(window, PInvoke.WM_NCHITTEST, 0, (y << 16) | (x & 0xFFFF), SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, Answer, &found) != 0 && (int)found == PInvoke.HTTRANSPARENT;
     }
 
     static WINDOW_EX_STYLE Style(HWND window) => (WINDOW_EX_STYLE)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);

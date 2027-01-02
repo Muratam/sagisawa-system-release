@@ -11,7 +11,7 @@ from math import inf
 from time import monotonic
 from typing import TYPE_CHECKING, cast
 
-from runtime.chrome import DRIVERS
+from runtime.owners import DRIVERS
 from .link import Frame
 from .relay import BODY, Failed, Relay, Work
 from .remote import Remote
@@ -44,7 +44,7 @@ class Drive(Relay):
     def ask(self, peer: str, method: str, target: str, instance: str, body: bytes, driver: "Driver", due: float = inf, act: int = 0,
             request: str = "") -> tuple[int, bytes]:
         """driver は、ランタイムが確かめた手元の会話。応答まで戻らないので、操作ループの外で呼ぶ。due は待つ期限（monotonic）、act は手元の履歴の番号、
-        request は本人に尋ねるときの番号（runtime/requests.py の asking）。
+        request はユーザーに尋ねるときの番号（runtime/requests.py の asking）。
 
         Failed の状態コードが 502 と 504 なら、相手が操作したか分からない。ほかなら、していない。
         """

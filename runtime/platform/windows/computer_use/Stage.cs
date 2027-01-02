@@ -16,7 +16,7 @@ sealed class Stage
 {
     const int Hold = 50;  // アプリの音をためる長さ（ミリ秒）。届く間隔の乱れを吸収し、混ぜてはいけないと分かったら、流す前に捨てる（Ears.cs）。
     const int Check = 100;  // 描いていない間も、窓の様子を調べる間隔（ミリ秒）
-    const int Pause = 500;  // GPU か裏の取得役を、作り直すまで待つ時間（ミリ秒）
+    const int Pause = 500;  // GPU か Child Session の取得役を、作り直すまで待つ時間（ミリ秒）
     const int Most = 640 * 1024;  // 1 コマの画像の上限（バイト）。ホスト間の 1 通に収める。
 
     /// <summary>1 つの配信。</summary>
@@ -35,18 +35,19 @@ sealed class Stage
     readonly Alarm alarm = new();
     readonly IWebRtc rtc = Connect();
     readonly Mixer mixer = new();
+    readonly Takes takes = new(Shrink);
     readonly Ears ears;
-    readonly ConcurrentDictionary<(bool Back, uint Process), SoundBuffer> sounds = [];  // 音の元のプロセス → 届いた音
+    readonly ConcurrentDictionary<(bool ChildSession, uint Process), SoundBuffer> sounds = [];  // 音の元のプロセス → 届いた音
     volatile bool ended;
 
     // ここから下は、合成のスレッドだけが使う。
-    Scene scene = new([], [], [], new(false, []));
+    Scene scene = new([], [], [], new(false, [], 0));
     Gpu? gpu;
     readonly Dictionary<string, Subject> near = [];
     readonly Dictionary<string, ITab> tabs = [];
     readonly Dictionary<string, Output> outputs = [];
     Fed? far;
-    long retry, look;  // 裏の取得役を作り直してよい時刻と、次に様子を調べる時刻（Environment.TickCount64）
+    long retry, look;  // Child Session の取得役を作り直してよい時刻と、次に様子を調べる時刻（Environment.TickCount64）
     byte[] told = [];
 
     public static void Run(string pipe)
@@ -75,7 +76,7 @@ sealed class Stage
         }
     }
 
-    SoundBuffer Sound(bool back, uint process) => sounds.GetOrAdd((back, process), _ => new(Hold));
+    SoundBuffer Sound(bool childSession, uint process) => sounds.GetOrAdd((childSession, process), _ => new(Hold));
 
     void Wake() => signal.Set();
 
@@ -92,10 +93,29 @@ sealed class Stage
                 orders.Enqueue(() => Show(source, mark, now));  // 次のコマまでに取り込めばよいので、起こさない。
                 return;
             }
+            if (operation is "part" or "drop")  // できたものを渡すだけなので、描くのを待たせない。
+            {
+                var (from, take) = (given.GetProperty("from").GetString()!, given.GetProperty("take").GetString()!);
+                line.Send(Reply.Of(id, () => operation == "part" ? takes.Give(from, take, given.GetProperty("index").GetInt32()) : takes.Drop(from, take)));
+                return;
+            }
             orders.Enqueue(() =>
             {
                 try
                 {
+                    if (operation == "history")
+                    {
+                        var (history, asked) = (Kept(given.GetProperty("stream").GetString()!), given.GetProperty("history").GetString()!);
+                        var stock = history.Look(asked, null, long.MaxValue, long.MaxValue) ?? throw new Refused("missing");
+                        line.Send(Reply.Of(id, () => new { now = History.Now, start = stock.Start, end = stock.End }));
+                        return;
+                    }
+                    if (operation == "take")
+                    {
+                        var taking = given.Deserialize<Taking>(Wire.Names)!;
+                        takes.Add(taking, Kept(taking.Stream), make => line.Send(Reply.Of(id, make)));
+                        return;
+                    }
                     if (operation == "frame")
                     {
                         var (picture, width, height) = Frame(given.GetProperty("stream").GetString()!);
@@ -159,7 +179,7 @@ sealed class Stage
 
     // --- GPU で作った物 ---
 
-    /// <summary>GPU で作った物を、すべて離す。視聴者・タブ・裏の取得役との接続は保つ。</summary>
+    /// <summary>GPU で作った物を、すべて離す。視聴者・タブ・Child Session の取得役との接続は保つ。</summary>
     void Leave()
     {
         foreach (var each in near.Values)
@@ -190,8 +210,9 @@ sealed class Stage
 
     void Set(Scene wanted)
     {
+        var revoked = scene.Readable.Revoked != wanted.Readable.Revoked;
         scene = wanted;
-        var windows = scene.Windows.Where(each => !each.Back).ToDictionary(each => each.Key);
+        var windows = scene.Windows.Where(each => !each.ChildSession).ToDictionary(each => each.Key);
         Drop(near, windows.ContainsKey);
         foreach (var (key, taken) in windows)
             if (!near.ContainsKey(key))
@@ -224,9 +245,13 @@ sealed class Stage
             if (fresh || (old.Width, old.Height, old.Fps) != (want.Width, want.Height, want.Fps))
                 output.Outlet.Use(gpu!, want.Width, want.Height, want.Fps);
             output.Outlet.Set(want.Viewers);
+            output.Outlet.History?.Set(want.History);
+            if (revoked)  // 窓から起動した別のアプリの音が、混ざっているかもしれない。どれに入っているかは分からないので、全部を消す。
+                output.Outlet.History?.Forget();
             output.Pointer.Keep(source => Shows(want, source));
         }
-        ears.Set(Groups(back: false), scene.Readable);
+        takes.Sweep();
+        ears.Set(Groups(childSession: false), scene.Readable);
         far?.Set(Beyond());
         look = 0;  // 今の様子を、すぐに返す。
     }
@@ -253,16 +278,16 @@ sealed class Stage
         }
     }
 
-    Order Beyond() => new(gpu!.Luid, [.. scene.Windows.Where(each => each.Back)], Groups(back: true), scene.Readable);
+    Order Beyond() => new(gpu!.Luid, [.. scene.Windows.Where(each => each.ChildSession)], Groups(childSession: true), scene.Readable);
 
     /// <summary>配信ごとの、音を取る窓のプロセス。scene.Streams と同じ順</summary>
-    uint[][] Groups(bool back) => [.. scene.Streams.Select(stream => scene.Windows.Where(each => each.Back == back && stream.Windows.Any(part => part.Source == each.Key)).Select(each => each.Inside.Process).Distinct().ToArray())];
+    uint[][] Groups(bool childSession) => [.. scene.Streams.Select(stream => scene.Windows.Where(each => each.ChildSession == childSession && stream.Windows.Any(part => part.Source == each.Key)).Select(each => each.Inside.Process).Distinct().ToArray())];
 
     // --- 映像 ---
 
     void Tick()
     {
-        var beyond = scene.Windows.Any(each => each.Back);
+        var beyond = scene.Windows.Any(each => each.ChildSession);
         if (far is not null && (!beyond || far.Ended))
         {
             far.Dispose();
@@ -292,6 +317,7 @@ sealed class Stage
         if (Environment.TickCount64 >= look)
         {
             look = Environment.TickCount64 + Check;
+            takes.Sweep();
             far?.Look();
             far?.Done();
             foreach (var each in near.Values)
@@ -306,7 +332,7 @@ sealed class Stage
     {
         var want = output.Want;
         var parts = want.Windows.Where(each => each.Visible).OrderBy(each => each.Z).ToList();
-        if (parts.Any(part => scene.Windows.Any(each => each.Back && each.Key == part.Source)))
+        if (parts.Any(part => scene.Windows.Any(each => each.ChildSession && each.Key == part.Source)))
             far?.Look();
         var layers = new List<(string Source, Layer Layer)>();
         foreach (var part in parts)
@@ -326,6 +352,8 @@ sealed class Stage
         }
     }
 
+    History Kept(string stream) => (outputs.TryGetValue(stream, out var output) ? output.Outlet : throw new Refused("missing")).History ?? throw new Refused("failed");
+
     /// <summary>今の 1 コマ。前に描いた絵は使わない。</summary>
     (byte[] Picture, int Width, int Height) Frame(string stream)
     {
@@ -335,8 +363,14 @@ sealed class Stage
         return (output.Canvas!.Read(), output.Want.Width, output.Want.Height);
     }
 
-    /// <summary>上限に収まるまで画質を下げ、それでも超えるときだけ縮める。</summary>
     static object Encode(byte[] data, int width, int height)
+    {
+        var (file, wide, high) = Shrink(data, width, height);
+        return new { image = Convert.ToBase64String(file), width = wide, height = high };
+    }
+
+    /// <summary>JPEG にする。上限に収まるまで画質を下げ、それでも超えるときだけ縮める。</summary>
+    static (byte[] Data, int Width, int Height) Shrink(byte[] data, int width, int height)
     {
         var held = GCHandle.Alloc(data, GCHandleType.Pinned);
         try
@@ -350,7 +384,7 @@ sealed class Stage
                 {
                     using var file = Capture.Jpeg(shown, quality);
                     if (file.Length <= Most)
-                        return new { image = Convert.ToBase64String(file.GetBuffer(), 0, (int)file.Length), width = shown.Width, height = shown.Height };
+                        return (file.ToArray(), shown.Width, shown.Height);
                 }
             }
         }
@@ -390,11 +424,11 @@ sealed class Stage
                 return tab.Sound;
             if (scene.Windows.FirstOrDefault(each => each.Key == source) is not { } window)
                 return null;
-            var covers = window.Back ? beyond : own;
+            var covers = window.ChildSession ? beyond : own;
             if (index >= covers.Length || !covers[index].TryGetValue(window.Inside.Process, out var root))
                 return null;
-            used.Add((window.Back, root));
-            return Sound(window.Back, root);
+            used.Add((window.ChildSession, root));
+            return Sound(window.ChildSession, root);
         }
     }
 
@@ -402,7 +436,7 @@ sealed class Stage
 
     void Tell()
     {
-        SourceState State(Taken window) => window.Back ? far?.State(window.Key) ?? new(window.Key, "starting") : near[window.Key].State;
+        SourceState State(Taken window) => window.ChildSession ? far?.State(window.Key) ?? new(window.Key, "starting") : near[window.Key].State;
         SourceState Received(string key)
         {
             var (tab, picture) = (tabs[key], tabs[key].Take());
@@ -411,7 +445,7 @@ sealed class Stage
         var now = JsonSerializer.SerializeToUtf8Bytes(new
         {
             shown = new Shown([.. scene.Windows.Select(State), .. scene.Tabs.Select(each => Received(each.Key))],
-                              [.. outputs.Select(each => new StreamState(each.Key, each.Value.Outlet.Trouble, [.. each.Value.Outlet.Viewers]))], far?.Pipe),
+                              [.. outputs.Select(each => new StreamState(each.Key, each.Value.Outlet.Trouble, [.. each.Value.Outlet.Viewers], each.Value.Outlet.History?.Kept ?? new(null, [])))], far?.Pipe),
         }, Wire.Names);
         if (now.AsSpan().SequenceEqual(told))
             return;

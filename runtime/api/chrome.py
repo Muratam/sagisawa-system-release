@@ -15,29 +15,30 @@ from time import monotonic
 from typing import Any, cast
 
 from runtime import Control, platform
-from runtime.chrome import Owner, Refused
+from runtime.chrome.guide import FIELDS as GUIDES
 from runtime.chrome.history import Act
 from runtime.chrome.operations import CARRIED, LOOKUPS, check, parse_query
-from runtime.chrome.receivers import resolve
 from runtime.chrome.shape import sent, shown
 from runtime.chrome.texts import ERRORS, LARGE_FILE, SLOW
-from runtime.files import MAX_COLLECT, fold_name, open_plain, safe_name
+from runtime.files import MAX_COLLECT, open_plain, settle
 from runtime.history import History
+from runtime.owners import Owner, Refused, holder
 from runtime.partners import PARTNER
 from runtime.peers.relay import Failed
+from runtime.receivers import resolve
 from .base import Driver, Error, Sender, Waiting, decode, encode
 
 _PIECE = 360 * 1024  # upload で 1 度に運ぶ大きさ（バイト）。base64 と JSON にしても、ホスト間の要求の上限（peers/relay.py の BODY）に収まる。
 _ALL = 40  # ファイルを運ぶ操作の全体で待つ秒数。ほかの操作と同じくらいにする。
 _REST = 15  # そのうち、中身を運んだ後の手順に残す秒数
 
-Send = Callable[[bytes, float, int, str], tuple[int, bytes]]  # 本文・期限（monotonic）・履歴の番号・本人に尋ねるときの番号を渡し、手元か別のホストの Chrome の応答を待つ。
+Send = Callable[[bytes, float, int, str], tuple[int, bytes]]  # 本文・期限（monotonic）・履歴の番号・ユーザーに尋ねるときの番号を渡し、手元か別のホストの Chrome の応答を待つ。
 Recall = Callable[[float], tuple[int, bytes]]  # 期限を渡し、拡張の控えを読む。
 _RECALL = 8  # その秒数
 
 
 def identify(control: Control, caller: History) -> Driver:
-    """title は、本人が見分けるための名前。パートナーには題名がないので、設定の名前を使う。"""
+    """title は、ユーザーが見分けるための名前。パートナーには題名がないので、設定の名前を使う。"""
     title = control.conversations.partners.name(caller.number) if caller.role == PARTNER else caller.detail()["title"]
     return Driver("", caller.id, caller.role, caller.link, cast(str, title or ""))
 
@@ -60,8 +61,12 @@ def parse(operation: str, data: bytes, sender: object = None) -> dict[str, objec
 
 def parse_get(operation: str, query: str) -> dict[str, object]:
     """クエリで条件を受け取る GET。別のホストに送る前にも、形を確かめる。"""
+    return examined(lambda: parse_query(name_of(operation), query))
+
+
+def examined(read: Callable[[], dict[str, object]]) -> dict[str, object]:
     try:
-        return parse_query(name_of(operation), query)
+        return read()
     except UnicodeError:
         raise Error(400, "クエリを UTF-8 として読めません。% で符号化してください") from None
     except ValueError as error:
@@ -77,11 +82,16 @@ def keep(result: dict[str, Any], folder: Path) -> None:
     for each in (result, *result.get("results", ())):
         if (image := each.pop("image", None)) is None:
             continue
-        folder.mkdir(exist_ok=True)
-        stem, kind = f"{datetime.now():%Y%m%d-%H%M%S}", each.pop("format")
-        path = next(path for number in count(1) if not (path := folder / f"{stem}-{number}.{kind}").exists())
-        path.write_bytes(b64decode(image))
-        each["path"] = str(path)
+        each["path"] = store(b64decode(image), each.pop("format"), folder)
+
+
+def store(data: bytes, kind: str, folder: Path) -> str:
+    """時刻の名前で保存し、パスを返す。kind は拡張子"""
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{datetime.now():%Y%m%d-%H%M%S}"
+    path = next(path for number in count(1) if not (path := folder / f"{stem}-{number}.{kind}").exists())
+    path.write_bytes(data)
+    return str(path)
 
 
 def _denied(reason: str, **more: object) -> Refused:
@@ -121,11 +131,11 @@ Step = Callable[[str, dict[str, object]], dict[str, Any]]  # 手順の名前と�
 
 
 def _upload(room: Path, body: dict[str, object], step: Step, due: float) -> dict[str, Any]:
-    """名前とハッシュで本人の許可を得てから中身を運び、もう一度頼んで入れる。運んだ分はページに残るので、途中で終わっても続きから送れる。"""
+    """名前とハッシュでユーザーの許可を得てから中身を運び、もう一度頼んで入れる。運んだ分はページに残るので、途中で終わっても続きから送れる。"""
     files, bodies = _load(room, cast(list[str], body["paths"]))
     given = {**{name: value for name, value in body.items() if name != "paths"}, "files": files}
     place = dict[str, object]({name: body[name] for name in ("tab_id", "frame", "ref") if name in body})  # 渡す文書を決めるもの
-    answer = step("attach", given)
+    answer = step("deliver", given)
     for each in answer.get("wanted", ()):
         data = bodies[each["hash"]]
         for offset in range(each["offset"], len(data), _PIECE):
@@ -133,7 +143,7 @@ def _upload(room: Path, body: dict[str, object], step: Step, due: float) -> dict
                 raise Failed(503, SLOW)
             step("piece", {**place, "hash": each["hash"], "offset": offset, "data": b64encode(data[offset:offset + _PIECE]).decode()})
     if "wanted" in answer:
-        answer = step("attach", given)
+        answer = step("deliver", given)
     if "wanted" in answer:  # 運ぶ間にページが移った。
         raise _denied("moved")
     return answer
@@ -157,18 +167,6 @@ def _alone(part: Path, identifier: str) -> Iterator[None]:
             _receiving.discard(part)
 
 
-def _settle(part: Path, name: str) -> Path:
-    """既存のファイルと重ならない名前を付ける。"""
-    taken = {fold_name(each) for each in os.listdir(part.parent)}
-    while True:
-        path = part.with_name(safe_name(name, taken))
-        try:
-            platform.rename_new(part, path)
-            return path
-        except FileExistsError:  # 名前を決める間に、ほかのものが取った。
-            taken.add(fold_name(path.name))
-
-
 def _receive(part: Path, name: str, total: int, take: Callable[[int], bytes], due: float) -> tuple[Path, str] | int:
     """中身を受け取って保存し、パスとハッシュを返す。時間が足りなければ、受け取った大きさ。"""
     part.parent.mkdir(exist_ok=True)
@@ -184,7 +182,7 @@ def _receive(part: Path, name: str, total: int, take: Callable[[int], bytes], du
     if offset != total:
         part.unlink()  # 続きからではなく、初めから受け取り直せるように。
         raise _denied("unsaved", cause=f"{total} バイトのはずが {offset} バイトになりました")
-    return _settle(part, name), mark
+    return settle(part, part.parent, name), mark
 
 
 def _download(folder: Path, body: dict[str, object], step: Step, due: float) -> dict[str, Any]:
@@ -246,7 +244,7 @@ def drive(control: Control, chat: History, operation: str, data: bytes, send: Se
     def step(due: float, request: str) -> Step:
         def run(order: str, arguments: dict[str, object]) -> dict[str, Any]:
             # 状況を決めるのは、ファイルをページに渡す手順と、ダウンロードを始める手順だけ。
-            deciding = order in ("attach", "download") and "id" not in arguments
+            deciding = order in ("deliver", "download") and "id" not in arguments
             code, result = ask(encode({"step": order, "arguments": arguments}), due, number if deciding else 0, request)
             if code != 200:
                 raise Refused(code, result)
@@ -274,7 +272,7 @@ def drive(control: Control, chat: History, operation: str, data: bytes, send: Se
         given = given if isinstance(given, dict) else {}  # 誤りは、受けた側が断る。
         if name == "tabs" and "scope" not in given:
             return send(data, inf, 0, "")
-        if name == "guide":  # ページを操作しないので、履歴には残さない。
+        if name in GUIDES:  # ページを操作しないので、履歴には残さない。
             with control.requests.asking(chat) as request:
                 code, result = ask(data, inf, 0, request)
                 return code, encode(control.requests.note(chat, "chrome", host, name, result))
@@ -313,7 +311,7 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
         given = json.loads(data)
         order, arguments = (given["step"], given["arguments"]) if name_of(operation) in CARRIED else (name_of(operation), given)
         arguments, names = sent(arguments), owner.names(driver.role, driver.title)
-        if operation == "chromeOpen":
+        if operation in ("chromeOpen", "chromeAttach"):  # グループを作る。
             arguments.update(names)
         elif order in LOOKUPS:  # 確認の画面に出す。タブを開いたことのない会話の名前は、拡張が知らない。
             arguments["who"] = names["who"]
@@ -325,7 +323,7 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
                     raise _denied("receiver") from None
             result = control.chrome.ask(owner, order, arguments, due, act, request)
             if order == "tabs" and "scope" in arguments:
-                result["tabs"] = [{**tab, "holder": control.chrome.holder(tab["holder"], owner)} for tab in result["tabs"]]
+                result["tabs"] = [{**tab, "holder": holder(tab["holder"], owner, control.name)} for tab in result["tabs"]]
             elif order == "tabs":
                 group = control.chrome.ask(owner, "group", {}, due)["group"]
                 result["group"] = group and {name: group[name] for name in ("title", "color", "collapsed")}  # タブの数は items で分かる。

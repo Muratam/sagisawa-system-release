@@ -4,15 +4,16 @@ import { browsing } from "./browsing.js";
 import { files } from "./files.js";
 import { guides } from "./guides.js";
 import { handover } from "./handover.js";
+import { instructions } from "./instruct.js";
 import { pages } from "./pages.js";
 import { tabs, turnOf } from "./tabs.js";
 import { inTurn, reasonOf, Refused } from "./turns.js";
 import { touchView } from "./viewport.js";
 
-const OPERATIONS = { ...tabs, ...pages, ...files, ...handover, ...guides, ...browsing, history };
+const OPERATIONS = { ...tabs, ...pages, ...files, ...handover, ...guides, ...instructions, ...browsing, history };
 const LIMIT = 25000; // 受け付けてから応答するまで。ランタイムが待つ時間（connection.py の _ANSWER）より短くする。
 
-// 同じタブの操作は届いた順に行い、別のタブは並行できる。live は、操作が届いた接続がまだ続いているか。act があれば、状況を控える。request は、本人に尋ねるときの番号。
+// 同じタブの操作は届いた順に行い、別のタブは並行できる。live は、操作が届いた接続がまだ続いているか。act があれば、状況を控える。request は、ユーザーに尋ねるときの番号。
 export function answer(message, live) {
   const { owner, operation, arguments: given, act, request } = message;
   const due = Date.now() + LIMIT;

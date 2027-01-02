@@ -98,7 +98,7 @@ function createFeed(machine: string) {
     const from = snap;
     if (from && !from.past) add(from, await getCalls(from.status.instance), true);
   };
-  /** 見る役で断られた（403）。本人として全体を読み直すまで、何も残さない */
+  /** 見る役で断られた（403）。ユーザーとして全体を読み直すまで、何も残さない */
   function forget(): void {
     snap = null;
     readAt = null;

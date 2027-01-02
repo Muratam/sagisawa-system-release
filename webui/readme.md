@@ -52,9 +52,9 @@ system.openConversation({ host: "", conversation: null }); // 読み込んだと
 - ページを開いたときとブラウザで戻る・進む操作をしたときに、[URL のクエリ](core/place.ts)からホストと会話を読み、`openConversation()` に渡す。この呼び出しでは `navigate` は起きない。
 - 画面内の移動は `navigate` で受け取り、ページ側で URL を更新する。`replace` が真なら今の履歴を置き換える。[localhost の実装例](standalone/main.tsx)も参照。
 - 表示を隠すには、部品の定義後に `active` プロパティを `false` にする。隠れている間も `navigate` は届くので、別の画面を表示中なら移動先だけを覚えておく。
-- `alertchange` は異常（`bad`）、本人の対応待ち（`ask`）、どちらもない状態（`null`）を知らせる。
-- 新しい異常か本人の対応待ちが、見ていない間に出たら、ページの題名に「● 」を付け、見たら外す。
-- API の場所は、読み込んだ JS の場所から決まる。書きかけは sessionStorage、欄の選択は localStorage に、置いたページのオリジンごとに残す。
+- `alertchange` は異常（`bad`）、ユーザーの対応待ち（`ask`）、どちらもない状態（`null`）を知らせる。
+- 新しい異常かユーザーの対応待ちが、見ていない間に出たら、ページの題名に「● 」を付け、見たら外す。
+- API の場所は、読み込んだ JS の場所から決まる。書きかけは sessionStorage、欄と PC 操作の設定のタブの選択は localStorage に、置いたページのオリジンごとに残す。
 
 ### `createPartner(id)`
 
@@ -132,7 +132,7 @@ function stopViewing() {
 
 ## PC操作
 
-[「PC操作」](../docs/system-chat.md#pc操作を開く)の一覧と接続・停止は `system/Pc.tsx`、確認と裏の画面の終了のダイアログは `PcDialog.tsx`、対象ごとの状態・許可と担当の設定は `PcSettings.tsx` が受け持つ。「確認が要るもの」からも同じ確認画面を開く。依頼元の通知の番号を操作先の `asks[].request_ids` で照合し、回答には確認の `id` と `revision` を使う。設定は会話の場所に出し、開いている対象は `session.ts` の `picked` に `pcSettingsId()` の番号で持つ。
+[「PC操作」](../docs/system-chat.md#pc操作を開く)の一覧と接続・停止は `system/Pc.tsx`、確認と Child Session の終了のダイアログは `PcDialog.tsx`、対象ごとの状態・許可と担当の設定は `PcSettings.tsx`、サイトの許可の一覧と一括編集は `PcSites.tsx` が受け持つ。一括編集の入力は拡張の `consent.js` の `siteNamed` で読み、`siteLists.ts` で現在の許可との差分を求める。「確認が要るもの」からも同じ確認画面を開く。依頼元の通知の番号を操作先の `asks[].request_ids` で照合し、回答には確認の `id` と `revision` を使う。設定は会話の場所に出し、開いている対象は `session.ts` の `picked` に `pcSettingsId()` の番号で持つ。拡張の歯車が付ける `?chrome=<プロファイルの印>` は、`place.ts` が同じ番号の場所に直す。
 
 ## 部品と CSS
 
@@ -151,7 +151,7 @@ function stopViewing() {
 
 - **Web 画面**（`env/webui/web/`）　`assets/` をそろえてから固定名の入口を置き換える。前の版の `assets/` は、使われなくなってから 7 日間残す。公開する入口は `vite.web.ts` の `PUBLIC` に加える。
 - **Chrome 拡張**（`runtime/chrome/extension/dist/`）　画面だけを、Chrome に読み込んだ拡張の中に置き、フォルダごと入れ替える。Git では無視する。worktree では、`npm run build:chrome` の後に、その worktree の `runtime/chrome/extension/` を Chrome に読み込んで試せる。
-  - 接続・停止、Chrome 自体の権限の取得、タブの配信許可を扱う。設定の変更や配信の停止は Web 画面で行う。更新時は[画面を作り直してから拡張を再読み込みする](../docs/chrome.md#更新する)。
-  - 入口は拡張の `popup.html` と `popup.js`。**状態と「接続」「停止」のヘッダはここに置き、React には移さない。** `dist/` がないか壊れていても止められるようにするため。
-  - 本体から取り込む `consent.js` などは、ビルドした時点のものが `popup.js` に入る。画面と本体は `chrome.storage` と `allow`（配信の許可）の電文だけでつながるので、その形を変えるときは、片方だけが新しい間も動くか確かめる。`dist/version.json`（ビルドした本体の版）が今の本体と違う間は、画面で配信を許可できないものとして扱い、尋ねずに `outdated` を返す。
+  - 接続・停止、今のタブのサイトの許可、Chrome 自体の権限の取得、配信を待っているタブの案内と、会話が置いた操作の説明の表示と消去を扱う。ほかの設定の変更や配信の停止は Web 画面で行う。更新時は[画面を作り直してから拡張を再読み込みする](../docs/chrome.md#更新する)。
+  - 入口は拡張の `popup.html` と `popup.js`。**状態・設定を開く歯車・「接続」「停止」のヘッダと、今のタブのサイトの許可はここに置き、React には移さない。** `dist/` がないか壊れていても、止めたり拒否したりできるようにするため。
+  - 本体から取り込む `consent.js` などは、ビルドした時点のものが `popup.js` に入る。画面と本体は `chrome.storage` と `desk`（今のタブの担当）の電文だけでつながるので、その形を変えるときは、片方だけが新しい間も動くか確かめる。
 - **依存**（`env/webui/dependencies/`）　`package-lock.json` か Node.js の版が変わったときだけ、npm のレジストリから取得する。

@@ -6,7 +6,7 @@ using ComputerUse.Media;
 namespace ComputerUse;
 
 /// <summary>
-/// 配信の窓口。管理するホストから届いた want を、窓の番号・アプリの許可・本人の停止と照らし、載せてよい物だけを合成役（Stage.cs）に渡して、今の姿を have で返す。
+/// 配信の窓口。管理するホストから届いた want を、窓の番号・アプリの許可・ユーザーの停止と照らし、載せてよい物だけを合成役（Stage.cs）に渡して、今の姿を have で返す。
 /// 合成役は、配信がある間だけ動かし、落ちたら起動し直す。窓との結び付きはここで持つので、合成役が落ちても窓は変わらない。
 /// 決めるのは 1 つのスレッドだけで行う。ほかのスレッドからは、orders に入れて頼む。時間のかかることは、その外で行い、結果を orders に入れる。
 /// </summary>
@@ -14,8 +14,10 @@ sealed class Streams
 {
     const int Expiry = 120 * 1000;  // want がこれだけ届かなければ（ミリ秒）、その管理するホストの分を全部やめる。
     const int Answer = 10 * 1000;  // 合成役の応答を待つ時間（ミリ秒）。過ぎたら、固まったとみなして起動し直す。
+    const int Making = 50 * 1000;  // 履歴からファイルを作るのを待つ時間（ミリ秒）
     const int Picture = 8 * 1000;  // 1 コマを待つ時間（ミリ秒）。頼んだ側は 10 秒で諦める。長く待たせると、ランタイムが操作プログラムの全体を終わらせる。
     const int Steady = 60 * 1000;  // これだけ動き続けたら（ミリ秒）、起動し直すまでの時間を最初に戻す。
+    const int Again = 1000;  // 前の起動で決めた窓が見つかるまで、探し直す間隔（ミリ秒）
     const int Pace = 100;  // 移動・ドラッグの途中・入力だけを知らせる間隔（ミリ秒）
     static readonly int[] Pauses = [0, 1000, 5000, 30000];  // 続けて落ちたときに、起動し直すまで待つ時間（ミリ秒）
 
@@ -33,7 +35,9 @@ sealed class Streams
     sealed class Source(WantSource want)
     {
         public readonly WantSource Want = want;
-        public (Sight Sight, bool Back)? Window;  // 番号から決めた窓。まだなら null
+        public (Sight Sight, bool ChildSession, int Number)? Window;  // 番号か、前の起動で決めた窓から決めた窓。まだなら null
+        public long Due;  // Window がまだのとき、次に探してよい時刻（Environment.TickCount64）。探している間は long.MaxValue
+        public (string Status, string? Reason) Wait = ("starting", null);  // Window がまだのときの様子
         public (string Status, string Reason)? End;  // 次の PUT まで戻らない
         public bool Asked;  // 許可を尋ねた。
         public Trail? Trail;  // 最近の操作。知らせる間だけ持つ。
@@ -41,19 +45,20 @@ sealed class Streams
 
     readonly Desk desk;
     readonly Permits permits;
-    readonly Back back;
+    readonly ChildSession childSession;
     readonly Func<bool> connected;
     readonly Action<string, byte[]> report;
+    readonly Action<IEnumerable<string>> keep;
     readonly BlockingCollection<Action> orders = [];
     readonly string pin = Guid.NewGuid().ToString("N");
 
     readonly Dictionary<string, Manager> managers = [];
     readonly Dictionary<string, Source> sources = [];
-    readonly HashSet<string> stopped = [];  // 本人が止めた配信とソースの番号。want から消えても忘れない。管理するホストとしばらく切れた後で、同じ番号がまた届いても、始め直さないため。
+    readonly HashSet<string> stopped;  // ユーザーが止めた配信とソースの番号。want から消えても、起動し直しても忘れない。管理するホストとしばらく切れた後で、同じ番号がまた届いても、始め直さないため。
     Shown shown = new([], [], null);
     long acted;  // 最後の操作の時刻（Unix 時刻、ミリ秒）。時計が戻っても、必ず増やす。
     long paced;  // 操作を最後に知らせた時刻（Stopwatch）
-    string? fed;  // 起動を頼み終えた裏の取得役の、パイプの名前
+    string? fed;  // 起動を頼み終えた Child Session の取得役の、パイプの名前
 
     // 合成役
     Link? link;
@@ -62,23 +67,23 @@ sealed class Streams
     int failures;
     long began, retry;
 
-    /// <summary>本人に見せる、配信の数と、AI が最後に見た時刻。</summary>
+    /// <summary>ユーザーに見せる、配信の数と、AI が最後に見た時刻。</summary>
     public (int Count, DateTime? Seen) Now { get; private set; }
 
     /// <summary>Now が変わった。</summary>
     public event Action? Changed;
 
-    /// <summary>connected は、本人が接続しているか。report には、管理するホストの名前と have を渡す。</summary>
-    public Streams(Desk desk, Permits permits, Back back, Func<bool> connected, Action<string, byte[]> report)
+    /// <summary>connected は、ユーザーが接続しているか。report には、管理するホストの名前と have を渡す。stopped は、前の起動までに止めた番号で、変わると keep に全部を渡す。</summary>
+    public Streams(Desk desk, Permits permits, ChildSession childSession, Func<bool> connected, Action<string, byte[]> report, IEnumerable<string> stopped, Action<IEnumerable<string>> keep)
     {
-        (this.desk, this.permits, this.back, this.connected, this.report) = (desk, permits, back, connected, report);
+        (this.desk, this.permits, this.childSession, this.connected, this.report, this.stopped, this.keep) = (desk, permits, childSession, connected, report, [.. stopped], keep);
         permits.Changed += Refresh;
-        back.Changed += Refresh;
+        childSession.Changed += Refresh;
         desk.Watch(Show);
         new Thread(Run) { IsBackground = true }.Start();
     }
 
-    /// <summary>接続・許可・裏の画面のどれかが変わった。</summary>
+    /// <summary>接続・許可・Child Session のどれかが変わった。</summary>
     public void Refresh() => orders.Add(() => { });
 
     /// <summary>管理するホストから want が届いた。変わっていなくても、have を返す。</summary>
@@ -90,18 +95,24 @@ sealed class Streams
     });
 
     /// <summary>今の 1 コマ。受け取り済みの want のとおりに描き直したもの。合成役が起動中か、時間内に描けなければ断る。</summary>
-    public object Frame(string from, string stream)
+    public object Frame(string from, string stream) => Ask("frame", from, stream, new { stream }, Picture);
+
+    /// <summary>履歴の範囲を調べるか、取り出すか、できたものを渡すか、捨てる。できたものの番号（take）は、合成役が from と照らす。</summary>
+    public object Fetch(string operation, JsonElement given) => Ask(operation, given.GetProperty("from").GetString()!, given.TryGetProperty("stream", out var stream) ? stream.GetString() : null, given, operation == "take" ? Making : Picture);
+
+    /// <summary>合成役に頼んで待つ。受け取り済みの want を、先に渡す。stream が null なら、配信は確かめない。</summary>
+    object Ask(string operation, string from, string? stream, object given, int limit)
     {
-        var due = Environment.TickCount64 + Picture;
+        var due = Environment.TickCount64 + limit;
         var asked = new TaskCompletionSource<Task<JsonElement>>();
         orders.Add(() =>
         {
             Settle();  // 受け取り済みの want を、先に合成役に渡す。
             try
             {
-                if (!managers.TryGetValue(from, out var manager) || manager.Want.Streams.All(each => each.Id != stream) || stopped.Contains(stream))
+                if (stream is not null && (!managers.TryGetValue(from, out var manager) || manager.Want.Streams.All(each => each.Id != stream) || stopped.Contains(stream)))
                     throw new Refused("missing");
-                asked.SetResult(link?.Begin("frame", new { stream }) ?? throw new Refused("failed"));
+                asked.SetResult(link?.Begin(operation, given) ?? throw new Refused("failed"));
             }
             catch (Refused refused)
             {
@@ -114,7 +125,7 @@ sealed class Streams
         return Reply.Open(answer.Result);
     }
 
-    /// <summary>本人が止めた。Now に出るまで待つ。同じ番号では、もう始めない。止めたことは、want に載っている間、have で返し続ける。</summary>
+    /// <summary>ユーザーが止めた。Now に出るまで待つ。同じ番号では、もう始めない。止めたことは、want に載っている間、have で返し続ける。</summary>
     public void Stop()
     {
         var done = new ManualResetEventSlim();
@@ -127,6 +138,7 @@ sealed class Streams
                 permits.Leave(key);
             }
             stopped.UnionWith(managers.Values.SelectMany(each => each.Want.Streams).Select(each => each.Id));
+            keep([.. stopped]);
             Settle();
             done.Set();
         });
@@ -134,10 +146,10 @@ sealed class Streams
     }
 
     /// <summary>操作の位置と種類を、合成役に渡し、頼まれたソースでは覚える。取らせていない窓の分は、合成役が捨てる。</summary>
-    void Show(bool back, Mark mark) => orders.Add(() =>
+    void Show(bool childSession, Mark mark) => orders.Add(() =>
     {
         acted = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), acted + 1);
-        foreach (var (key, source) in sources.Where(each => each.Value.Window is { } window && (window.Back, window.Sight.Identity.Handle) == (back, mark.Window)))
+        foreach (var (key, source) in sources.Where(each => each.Value.Window is { } window && (window.ChildSession, window.Sight.Identity.Handle) == (childSession, mark.Window)))
         {
             if (mark.Gesture != Gesture.Cancel)
                 link?.Tell("mark", new { source = key, mark });
@@ -176,6 +188,8 @@ sealed class Streams
         foreach (var want in wanted.Values)
             if (!sources.ContainsKey(want.Key))
                 Bind(sources[want.Key] = new(want));
+        foreach (var source in sources.Values.Where(each => each is { End: null, Window: null } && Environment.TickCount64 >= each.Due))
+            Seek(source);
         var states = sources.ToDictionary(each => each.Key, each => Judge(each.Value));
         Direct([.. streams.Where(each => !stopped.Contains(each.Id))], [.. sources.Values.Where(each => Takes(each, states[each.Want.Key]))]);
         Trace(wanted, states);
@@ -213,7 +227,7 @@ sealed class Streams
             trail.Tell();
     }
 
-    /// <summary>番号から窓を決める。以後は番号を見ない。前の起動で決めたものなら、同じ番号でも別の窓なので使わない。</summary>
+    /// <summary>窓を探してよいか。前の起動で番号を決めたのに、どの窓だったかを確かめる材料がなければ、同じ番号でも別の窓なので使わない。</summary>
     void Bind(Source source)
     {
         if (stopped.Contains(source.Want.Key))
@@ -221,28 +235,41 @@ sealed class Streams
             source.End = Halted;
             return;
         }
-        if (source.Want.Pin is { } old && old != pin)
-        {
+        if (source.Want is { Window: null, Pin: { } old } && old != pin)
             source.End = ("unavailable", "gone");
-            return;
-        }
+    }
+
+    /// <summary>番号か、前に決めた窓から、窓を決める。以後は番号を見ない。前に決めた窓がまだ残っているかもしれない間は、見つかるまで探し直す。</summary>
+    void Seek(Source source)
+    {
+        source.Due = long.MaxValue;
         Task.Run(() =>
         {
-            var found = desk.Seen(source.Want.Number);
+            var past = source.Want.Window;
+            var found = desk.Seen(source.Want.Number, past);
+            var wait = found is null && past is not null ? Remains(past) : null;
             orders.Add(() =>
             {
-                source.Window = found;
-                if (found is null)
-                    source.End ??= ("unavailable", "missing");
+                (source.Window, source.Due) = (found, Environment.TickCount64 + Again);
+                if (wait is { } state)
+                    source.Wait = state;
+                else if (found is null)
+                    source.End ??= ("unavailable", past is null ? "missing" : "gone");
             });
         });
     }
 
-    /// <summary>窓のソースの今の姿。許可がなければ、ここで本人に尋ねる。</summary>
+    /// <summary>一覧にない窓が、まだ残っているかもしれないときの様子。なくなっていれば null。Child Session の窓は、操作役が動くまで調べられないので、そのプロセスが終わるまで待つ。</summary>
+    static (string, string?)? Remains(Known past) =>
+        past.ChildSession ? Sights.Started(past.Identity.Program.Process) == past.Identity.Program ? ("disconnected", "child_session") : null
+            : Sights.Still(past.Identity, past.Inside) ? ("unavailable", "minimized") : null;
+
+    /// <summary>窓のソースの今の姿。許可がなければ、ここでユーザーに尋ねる。</summary>
     HaveSource Judge(Source source)
     {
         HaveSource State(string status, string? reason = null, string? target = null, int? width = null, int? height = null) =>
-            new(source.Want.Key, pin, status, reason, status != "denied" && source.Window is { } window && permits.Of(window.Sight.App) >= Level.Read, target, width, height, null, null);
+            new(source.Want.Key, pin, status, reason, status != "denied" && source.Window is { } window && permits.Of(window.Sight.App) >= Level.Read, target, width, height, null, null,
+                source.Window?.Number, source.Window is { Sight: { Inside: { } inside } sight, ChildSession: var childSession } ? new(sight.Identity, inside, childSession) : null);
         HaveSource End(string status, string reason)
         {
             source.End = (status, reason);
@@ -252,14 +279,14 @@ sealed class Streams
         if (source.End is var (ended, why))
             return State(ended, why);
         if (source.Window is not { } bound)
-            return State("starting");
+            return State(source.Wait.Status, source.Wait.Reason);
         var app = bound.Sight.App;
         if (app.Closed || bound.Sight.Inside is null)
             return End("unavailable", "restricted");
         var level = permits.Of(app);
         if (level == Level.Deny)
             return End("denied", "declined");
-        if (bound.Back && back.State == Back.Stage.Closed)
+        if (bound.ChildSession && childSession.State == ChildSession.Stage.Closed)
             return End("unavailable", "gone");
         if (!connected())
         {
@@ -271,7 +298,7 @@ sealed class Streams
             if (!source.Asked)
                 permits.Ask(app, source.Want.Owner, source.Want.Who, source.Want.Key);
             else if (!permits.Awaits(source.Want.Key))
-                return End("unavailable", "failed");  // 頼んだ会話が終わった。待ち続けず、次の PUT で、その会話の名前で尋ね直せるようにする。
+                return End("unavailable", "unasked");  // 頼んだ会話が終わった。待ち続けず、次の PUT で、その会話の名前で尋ね直せるようにする。
             source.Asked = true;
             return State("waiting", "permission", app.Name);
         }
@@ -293,10 +320,10 @@ sealed class Streams
     HaveStream State(WantStream want)
     {
         if (stopped.Contains(want.Id))
-            return new(want.Id, stage, "failed", "stopped_by_user", []);
+            return new(want.Id, stage, "failed", "stopped_by_user", [], new(null, []));
         var state = shown.Streams.FirstOrDefault(each => each.Id == want.Id);
         var trouble = state is not null ? state.Trouble : failures >= Pauses.Length ? "failed" : null;
-        return new(want.Id, stage, trouble is not null ? "failed" : state is null ? "starting" : "running", trouble, state?.Viewers ?? []);
+        return new(want.Id, stage, trouble is not null ? "failed" : state is null ? "starting" : "running", trouble, state?.Viewers ?? [], state?.History ?? new(null, []));
     }
 
     // --- 合成役 ---
@@ -310,7 +337,7 @@ sealed class Streams
             (link, stage, given, shown, failures, retry) = (null, "", null, new([], [], null), 0, 0);
             return;
         }
-        if (shown.Feed is { } feed && feed != fed && back.Feed(feed))
+        if (shown.Feed is { } feed && feed != fed && childSession.Feed(feed))
             fed = feed;
         if (link is null)
         {
@@ -320,7 +347,7 @@ sealed class Streams
         }
         var used = streams.SelectMany(each => each.Windows).Select(each => each.Source).ToHashSet();
         var tabs = managers.Values.SelectMany(each => each.Want.Sources).Where(each => each.Type == "chrome" && used.Contains(each.Key)).DistinctBy(each => each.Key);
-        var scene = new Scene([.. taken.Where(each => used.Contains(each.Want.Key)).Select(each => new Taken(each.Want.Key, each.Window!.Value.Back, each.Window.Value.Sight.Identity, each.Window.Value.Sight.Inside!.Value))],
+        var scene = new Scene([.. taken.Where(each => used.Contains(each.Want.Key)).Select(each => new Taken(each.Want.Key, each.Window!.Value.ChildSession, each.Window.Value.Sight.Identity, each.Window.Value.Sight.Inside!.Value))],
                               [.. tabs.Select(each => new Tab(each.Key, each.Offer))], streams, permits.Readable);
         var data = JsonSerializer.SerializeToUtf8Bytes(scene, Wire.Names);
         if (given is not null && data.AsSpan().SequenceEqual(given))

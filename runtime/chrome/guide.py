@@ -1,4 +1,4 @@
-"""ガイドカーソル（POST /chrome/guide）の引数。API の定義（runtime/api/spec.py）も、受け取った指定の確認も、ここから作る。
+"""ユーザーへの案内の引数。ガイドカーソル（POST /chrome/guide/cursor）と、操作の説明（PUT /chrome/guide/instruction）。API の定義（runtime/api/spec.py）も、受け取った指定の確認も、ここから作る。
 
 数式とパスの中身は、計算する拡張（extension/motion.js）が読んで確かめる。
 """
@@ -11,6 +11,7 @@ _FAR = 100_000  # 座標の上限（px）
 _LONG = 600_000  # 1 回の再生と、始まるまでの時間の上限（ms）
 _SHORT = 100  # 1 回の再生の下限（ms）
 _WIDE = 10  # 要素を基準にした x・y の上限。px と取り違えた指定に気づけるようにする。
+_TEXT = 4000  # 操作の説明の字数の上限
 
 
 def _number(low: float, high: float, text: str) -> dict[str, Any]:
@@ -50,13 +51,18 @@ _KINDS = dict[str, tuple[Fields, Fields]]({
 })
 _RECT: Fields = {"x": _ANCHOR["x"], "y": _ANCHOR["y"], "width": _number(1, _FAR, "幅（px）"), "height": _number(1, _FAR, "高さ（px）")}
 _DISMISS = dict[str, tuple[Fields, Fields]]({"ref": ({"ref": _REF}, {}), "rect": (_RECT, {"space": {"enum": ["viewport", "page"], "description": "矩形の左上の座標は表示範囲（viewport、既定）かページ（page）の左上からの px"}})})
-FIELDS: tuple[Fields, Fields] = ({"tab": {"type": "integer", "minimum": 1}}, {
+_TAB: Fields = {"tab_id": {"type": "integer", "minimum": 1}}
+_CURSOR: tuple[Fields, Fields] = (_TAB, {
     "anchor": {**schema_of({}, _ANCHOR), "description": "基準点。ref だけなら要素の中央に追従する。animation があるときだけ省略でき、その場合は表示範囲の左上"},
     "animation": {"type": "object", "anyOf": [schema_of(*fields) for fields in _KINDS.values()], "description": "動き。省略時は静止"},
     "trail": _number(0, 10_000, "軌跡を残す時間（ms）。0 なら軌跡を残さない。省略時は 250"),
     "lifetime": {"anyOf": [{"type": "number", "minimum": 1, "maximum": 86_400_000}, {"enum": [None]}], "description": "表示開始から消えるまでの時間（ms）。背面でも時間は進み、再生中でも消える。null または省略で時間制限なし"},
-    "dismiss": {"type": "object", "anyOf": [schema_of(*fields) for fields in _DISMISS.values()], "description": "本人の左クリックかタップで案内を消す対象。要素（ref）か矩形（x・y・width・height）を指定。省略時は anchor の要素。どちらもなければクリックでは消えない"},
+    "dismiss": {"type": "object", "anyOf": [schema_of(*fields) for fields in _DISMISS.values()], "description": "ユーザーの左クリックかタップで案内を消す対象。要素（ref）か矩形（x・y・width・height）を指定。省略時は anchor の要素。どちらもなければクリックでは消えない"},
 })
+_INSTRUCTION: tuple[Fields, Fields] = ({**_TAB, "markdown": {"anyOf": [{"type": "string", "pattern": r"\S", "maxLength": _TEXT}, {"enum": [None]}],
+                                                          "description": "拡張機能のポップアップに出す操作手順（Markdown）。ユーザーがそのタブを見ているときに自動で開き、ボタンでも読み返せる。同じタブの前の説明を置き換える。消すときは null を指定"}}, {})
+# 操作ごとの、必須の引数と省略できる引数。見せるだけでページには何もしないので、batch では使えず、履歴にも残さない。
+FIELDS = {"guide_cursor": _CURSOR, "guide_instruction": _INSTRUCTION}
 
 
 def _inside(value: object, where: str) -> dict[str, Any]:
@@ -109,8 +115,7 @@ def _check_animation(found: dict[str, Any], anchor: Mapping[str, Any]) -> None:
             raise ValueError(f"{where}duration が最後の時刻より短いため、frames の最後の time 以上にしてください")
 
 
-def check(found: Mapping[str, object]) -> None:
-    """違えば、どこが違うかを ValueError で伝える。"""
+def _check_cursor(found: Mapping[str, object]) -> None:
     parts = {name: _inside(found[name], name) for name in ("anchor", "animation", "dismiss") if name in found}
     anchor = parts.get("anchor", {})
     check_fields(anchor, {}, _ANCHOR, "anchor の ")
@@ -119,6 +124,13 @@ def check(found: Mapping[str, object]) -> None:
         _check_animation(parts["animation"], anchor)
     if "dismiss" in parts:
         check_fields(parts["dismiss"], *_DISMISS["ref" if "ref" in parts["dismiss"] else "rect"], "dismiss の ")
-    check_fields(found, *FIELDS, "")
+    check_fields(found, *_CURSOR, "")
     if not parts.keys() & {"anchor", "animation"}:
         raise ValueError("表示位置（anchor）と動き（animation）の少なくとも一方を指定してください")
+
+
+def check(operation: str, found: Mapping[str, object]) -> None:
+    """違えば、どこが違うかを ValueError で伝える。"""
+    if operation == "guide_cursor":
+        return _check_cursor(found)
+    check_fields(found, *FIELDS[operation], "")

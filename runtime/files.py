@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from . import platform
 from .events import Events
-from .places import Places
+from .places import RESERVED, Places
 
 CHUNK = 512 << 10
 MAX_FILES = 8
@@ -69,8 +69,8 @@ def _clip(text: str, size: int) -> str:
     return text.encode()[:size].decode(errors="ignore")
 
 
-def safe_name(original: str, taken: set[str]) -> str:
-    """元の名前から、taken（fold_name の形）と重ならない安全な保存名を決める。
+def safe_name(original: str, taken: set[str], first: int = 2) -> str:
+    """元の名前から、taken（fold_name の形）と重ならない安全な保存名を決める。first は、重なったときに付ける最初の番号。
 
     保存名しか見ない「ファイル」タブの判定が緩まないように、元の名前にあった秘密の語が消えたら印を付ける。
     """
@@ -84,8 +84,8 @@ def safe_name(original: str, taken: set[str]) -> str:
     stem, dot, extension = name.rpartition(".")
     if not stem or len(extension.encode()) > 20:
         stem, dot, extension = name, "", ""
-    for number in count(1):
-        tail = (f" ({number})" if number > 1 else "") + dot + extension
+    for number in count(first - 1):
+        tail = (f" ({number})" if number >= first else "") + dot + extension
         result = _clip(stem, 255 - len(tail.encode())) + tail
         if _hidden(original) and not _hidden(result):
             result = "secret-" + _clip(stem, 248 - len(tail.encode())) + tail
@@ -94,6 +94,18 @@ def safe_name(original: str, taken: set[str]) -> str:
         if fold_name(result) not in taken:
             return result
     raise AssertionError
+
+
+def settle(part: Path, folder: Path, name: str, first: int = 2, reserved: Iterable[str] = ()) -> Path:
+    """書き終えた part を folder に移し、既存のファイルとも reserved とも重ならない名前を付ける。"""
+    taken = {fold_name(each) for each in (*reserved, *os.listdir(folder))}
+    while True:
+        path = folder / safe_name(name, taken, first)
+        try:
+            platform.rename_new(part, path)
+            return path
+        except FileExistsError:  # 名前を決める間に、ほかのものが取った。
+            taken.add(fold_name(path.name))
 
 
 def _secret(path: Path) -> bool:
@@ -276,6 +288,23 @@ class Files:
                 return self._finish(file).id
             finally:
                 self._draft(file.id).unlink(missing_ok=True)
+
+    def keep(self, folder: Path, name: str, pieces: Iterable[bytes]) -> Path:
+        """別のホストから届く中身を、全部そろってから folder の直下に新しい名前で置く。途中で終われば何も残さない。"""
+        self._places.make(folder)
+        identifier = uuid4().hex
+        draft = self._draft(identifier)
+        try:
+            with self._create(identifier) as body:
+                for piece in pieces:
+                    body.write(piece)
+                body.flush()
+                os.fsync(body.fileno())
+            path = settle(draft, folder, name, 1, RESERVED)
+        finally:
+            draft.unlink(missing_ok=True)
+        platform.sync_folder(folder)
+        return path
 
     def detail(self, identifier: str) -> dict[str, object]:
         """受信途中も含む公開情報。保存先と保存名は載せない。"""

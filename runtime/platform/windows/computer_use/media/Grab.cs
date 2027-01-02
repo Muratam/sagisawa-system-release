@@ -37,7 +37,7 @@ public sealed unsafe class Grab : IDisposable
         pool.FrameArrived += Arrive;
         session = pool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled = false;
-        session.IsBorderRequired = false;  // 本人の画面で、窓の周りに枠を出さない。
+        session.IsBorderRequired = false;  // ユーザーの画面で、窓の周りに枠を出さない。
         session.StartCapture();
     }
 

@@ -1,7 +1,7 @@
 """check.py --ai の中身。AI の CLI と、本物の接続の処理を、一時の保存先で試す。
 
 前半は本物の CLI を、このプロセスが出す偽の API につなぐ。ログインも利用枠も使わず、AI の返答に左右されない。
-後半だけが本人のログインを使い、短い発言を送る。どちらも、普段の CLI の設定と会話には触れない。
+後半だけがユーザーのログインを使い、短い発言を送る。どちらも、普段の CLI の設定と会話には触れない。
 """
 import base64
 import json
@@ -19,7 +19,7 @@ from runtime import adaptors, platform
 from runtime.adaptors import agy
 from sagisysctl.setup.check import WINDOWS, Check, expect, wait
 
-SMALL = {"claude": "haiku", "codex": "luna", "agy": "hydrogen"}  # 本人のログイン情報で使う小型モデルの名前の一部
+SMALL = {"claude": "haiku", "codex": "luna", "agy": "hydrogen"}  # ユーザーのログイン情報で使う小型モデルの名前の一部
 COST = ("AI への接続を確認します。前半は偽の API を使うため、利用枠を消費しません。Antigravity は後半だけを実行します。"
         f"後半は小型モデルに短い発言を送ります。Claude と Codex には各 4 回、Antigravity には {6 if WINDOWS else 5} 回送ります。"
         "インストールしてログイン済みの AI だけを確認します。利用量の目安はどれも 5 時間または 1 週間の利用枠の 1% 未満です。")
@@ -287,7 +287,7 @@ class Claude(Check):
         expect(self.main("stop"), (0, "ランタイムを停止します"))
         self.ended()
 
-    # 本人のログインを使うもの
+    # ユーザーのログインを使うもの
 
     def login(self) -> str:
         """発言を送らない照会だけで、ログインと利用枠を確かめる。"""
@@ -375,7 +375,7 @@ class Codex(Claude):
 
 
 class Antigravity(Claude):
-    """偽の API に接続する方法がないため、本人のログイン情報を使う確認だけを行う。"""
+    """偽の API に接続する方法がないため、ユーザーのログイン情報を使う確認だけを行う。"""
 
     provider = "agy"
     packed = ()
@@ -459,14 +459,14 @@ def imitated(kind: type[Claude], root: Path) -> int:
 
 
 def actual(kind: type[Claude], root: Path) -> int:
-    """本物の CLI と本人のログイン。"""
+    """本物の CLI とユーザーのログイン。"""
     check, name = kind(root, None), kind.provider.capitalize()
     try:
         for label, run in (("起動", check.first), ("候補と利用枠", check.login), ("1 往復", check.real),
                            ("ランタイムの操作（runtime_api）", check.request), ("コマンドの実行", check.command),
                            ("停止と再開", check.remember),
                            *([("内蔵の道具の拒否", check.denied)] if kind is Antigravity else []), ("停止", check.end)):
-            check.test(f"{name}（本人のログイン）: {label}", run)
+            check.test(f"{name}（ユーザーのログイン）: {label}", run)
             if check.failed:
                 break  # 続けても、利用枠を使うだけになる。
     finally:

@@ -13,8 +13,8 @@ const LONG = 60; // 対象の名前の長さ
 
 // 断った理由ごとの状況。ほかの理由では、操作していない（stopped）。
 const STATES = {
-  confirm: "asking", permission: "asking", held: "asking",
-  declined: "refused", denied_site: "refused", secret: "refused", disallowed: "refused", ungranted: "refused",
+  confirm: "asking", permission: "asking", leaving: "asking",
+  declined: "refused", denied: "refused", secret: "refused", disallowed: "refused", ungranted: "refused",
   uncertain: "unknown", pending: "unknown", failed: "unknown", unstarted: "unknown", mixed: "unknown", paused: "unknown",
 };
 // download の断りに id があれば、押し終えてダウンロードが始まっている。

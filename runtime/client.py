@@ -12,6 +12,7 @@ from . import platform
 ADDRESS = "SAGISAWA_SYSTEM_API"  # ランタイムが、会話のコマンドにだけ渡す環境変数。ソケットの場所
 INSTANCE_HEADER = "X-Sagisawa-Instance"  # 起動識別子を添えるヘッダー
 _TIMEOUT = 60  # 要求は 1 つずつ処理され、会話の起動を待つことがある。
+_LONG = "/files/copy?"  # 何分もかかり得るので、上の秒数で切らない。止まったものは、ランタイムが切る。
 
 
 class NotRunning(OSError):
@@ -35,8 +36,10 @@ def call(address: Path, method: str, path: str, body: bytes = b"") -> tuple[int,
     connection = _Connection(address)
     try:
         path = quote(path, safe=punctuation)  # 日本語などをそのまま渡すと、http.client が断る。
-        connection.request(method, path if path.startswith("/api/") else f"/api/v1{path}", body or None,
-                           {"Content-Type": "application/json"})
+        path = path if path.startswith("/api/") else f"/api/v1{path}"
+        connection.request(method, path, body or None, {"Content-Type": "application/json"})
+        if path.startswith(f"/api/v1{_LONG}"):
+            connection.sock.settimeout(None)
         response = connection.getresponse()
         return response.status, response.read()
     except (FileNotFoundError, ConnectionRefusedError):

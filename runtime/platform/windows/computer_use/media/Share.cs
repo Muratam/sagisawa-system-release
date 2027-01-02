@@ -13,7 +13,7 @@ namespace ComputerUse.Media;
 public sealed record Shared(long Number, long[] Handles);
 
 /// <summary>
-/// 裏の画面の絵を、別の画面のプロセスに GPU の中のまま渡す側。
+/// Child Session の絵を、別の画面のプロセスに GPU の中のまま渡す側。
 /// ハンドルは、受け取る側が取りに来る。こちらから相手のプロセスに作ると、番号を知らせる前にこちらが落ちたとき、相手に残る。
 /// </summary>
 public sealed unsafe class Outgoing(Gpu gpu) : IDisposable

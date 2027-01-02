@@ -38,7 +38,7 @@ export const AgentFace = ({ provider, size = 22, className }: { provider: string
     </span>
   );
 
-/** 本人かパートナーの画像の顔。大きさと切り抜きは className で決める */
+/** ユーザーかパートナーの画像の顔。大きさと切り抜きは className で決める */
 export const Photo = ({ src, className }: { src: string; className: string }) => <img className={className} src={src} alt="" width={30} height={30} decoding="async" />;
 
 /** ユーザーの顔。icon が "" なら本の絵 */

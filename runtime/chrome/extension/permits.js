@@ -1,6 +1,6 @@
-// 本人が選んだ、サイトの段階と、全タブ一覧と閲覧履歴の取得の扱い。書くのはここだけで、形は consent.js にある。
+// ユーザーが選んだ、サイトの段階と、一覧などの取得の扱い。書くのはここだけで、形は consent.js にある。
 //
-// 使うには Chrome の権限も要る。求められるのは、本人が拡張の画面のボタンを押したときだけなので（grant）、離れた画面で許可しただけでは足りないことがある。足りないものは missingOf で分かる。
+// 使うには Chrome の権限も要る。求められるのは、ユーザーが拡張の画面のボタンを押したときだけなので（grant）、離れた画面で許可しただけでは足りないことがある。足りないものは missingOf で分かる。
 import { addressOf, EVERYWHERE, originsOf, permitted, readLookups } from "./consent.js";
 import { inTurn } from "./turns.js";
 
@@ -21,7 +21,7 @@ export const allowSite = (site, level) => change(({ sites }) => {
 // 決めていないサイトの扱いを変える。
 export const allowNewcomer = (level) => change(() => chrome.storage.local.set({ newcomer: level }));
 
-// 全タブ一覧（tabs）か閲覧履歴（history）の取得の扱いを変える。閲覧履歴の Chrome の権限は、やめるときに返す。
+// 全タブ一覧（tabs）・閲覧履歴（history）・未割当のタブ（attach）の取得の扱いを変える。閲覧履歴の Chrome の権限は、やめるときに返す。
 export const allowLookup = (name, choice) => change(async ({ lookups }) => {
   await chrome.storage.local.set({ lookups: { ...lookups, [name]: choice } });
   if (name === "history" && choice === "deny") await chrome.permissions.remove({ permissions: [name] });

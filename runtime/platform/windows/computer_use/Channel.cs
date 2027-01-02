@@ -5,7 +5,7 @@ using ComputerUse.Media;
 
 namespace ComputerUse;
 
-/// <summary>本人が選んだ状態。Off は停止。電文では小文字で書く。</summary>
+/// <summary>ユーザーが選んだ状態。Off は停止。電文では小文字で書く。</summary>
 enum Choice { Off, Connected }
 
 /// <summary>ランタイムとの接続。電文の形は runtime/computer_use/connection.py にある。</summary>
@@ -27,6 +27,10 @@ sealed class Channel : IDisposable
     public Choice Choice => choice;
     /// <summary>前に Keep で預けたもの。なければ null。</summary>
     public Decisions? Permits { get; }
+    /// <summary>前に Halt で預けたもの。</summary>
+    public string[] Stopped { get; }
+    /// <summary>この起動が何回目か。</summary>
+    public int Starts { get; }
 
     public Channel(string address)
     {
@@ -40,10 +44,12 @@ sealed class Channel : IDisposable
         choice = Enum.Parse<Choice>(first.GetProperty("choice").GetString()!, ignoreCase: true);
         limit = first.GetProperty("limit").GetInt32();
         Permits = first.GetProperty("permits").Deserialize<Decisions>(Names);
+        Stopped = first.GetProperty("stopped").Deserialize<string[]>()!;
+        Starts = first.GetProperty("starts").GetInt32();
     }
 
     /// <summary>
-    /// 要求を受け付け始める。operations は、本人が接続している間だけ呼ぶ。standing は、いつでも呼ぶ。manage は本人の画面からの管理（Manage.cs）で、電文の manage だけが呼び、いつでも動く。accept には、配信の want を、届いた順に、管理するホストの名前と渡す。
+    /// 要求を受け付け始める。operations は、ユーザーが接続している間だけ呼ぶ。standing は、いつでも呼ぶ。manage はユーザーの画面からの管理（Manage.cs）で、電文の manage だけが呼び、いつでも動く。accept には、配信の want を、届いた順に、管理するホストの名前と渡す。
     /// alive は、画面が動いていることを確かめ、動いている会話と、終わったと分かっていない会話の一覧を受け取る。固まっていれば戻らない。ended は切れたときに 1 度呼ぶ。
     /// </summary>
     public void Start(Dictionary<string, Func<JsonElement, object?>> operations, Dictionary<string, Func<JsonElement, object?>> standing, Func<string, JsonElement, object> manage, Action<string, Want> accept, Action<HashSet<string>, HashSet<string>> alive, Action ended)
@@ -89,7 +95,7 @@ sealed class Channel : IDisposable
         }
     }
 
-    /// <summary>本人の操作。送る前から効く。halt は、送るより先に行う。</summary>
+    /// <summary>ユーザーの操作。送る前から効く。halt は、送るより先に行う。</summary>
     public void Choose(Choice chosen, Action halt)
     {
         choice = chosen;
@@ -97,11 +103,14 @@ sealed class Channel : IDisposable
         Send(JsonSerializer.SerializeToUtf8Bytes(new { choice = chosen.ToString().ToLowerInvariant() }));
     }
 
-    /// <summary>本人の画面に見せる、今の姿の全部。</summary>
+    /// <summary>ユーザーの画面に見せる、今の姿の全部。</summary>
     public void State(object state) => Send(JsonSerializer.SerializeToUtf8Bytes(new { state }, Names));
 
     /// <summary>許可の設定を預け、次の起動で受け取る。asks は、番号のある依頼の全部。</summary>
     public void Keep(Decisions permits, List<Asked> asks) => Send(JsonSerializer.SerializeToUtf8Bytes(new { permits, asks }, Names));
+
+    /// <summary>ユーザーが止めた配信とソースの番号の全部を預け、次の起動で受け取る。</summary>
+    public void Halt(IEnumerable<string> stopped) => Send(JsonSerializer.SerializeToUtf8Bytes(new { stopped }));
 
     /// <summary>配信の have を、管理するホスト from に返す。</summary>
     public void Report(string from, byte[] have) => Send(JsonSerializer.SerializeToUtf8Bytes(new { stream = new { from, have = JsonDocument.Parse(have).RootElement } }, Names));

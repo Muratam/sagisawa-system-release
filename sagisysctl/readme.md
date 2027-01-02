@@ -1,6 +1,6 @@
 # sagisysctl で常駐を管理する
 
-[本体を用意](../docs/operations.md#セットアップ)し、ランタイムを動かす本人の端末から通常権限で操作する。管理コマンドには Python 3.14 を使う。`code/` 直下での呼び出し方は次のとおり。
+[本体を用意](../docs/operations.md#セットアップ)し、ランタイムを動かすユーザーの端末から通常権限で操作する。管理コマンドには Python 3.14 を使う。`code/` 直下での呼び出し方は次のとおり。
 
 | OS | 状態の確認 |
 |---|---|
@@ -11,10 +11,10 @@
 
 ## 登録と起動
 
-[初回の手順](../docs/operations.md#セットアップ)に沿って本人が `sagisysctl install` を実行する。直接起動していれば先に[停止する](../docs/operations.md#端末から直接動かす)。`code/.claude/worktrees/` 内の作業コピーや `env/` がリンクの環境では実行できない。
+[初回の手順](../docs/operations.md#セットアップ)に沿ってユーザーが `sagisysctl install` を実行する。直接起動していれば先に[停止する](../docs/operations.md#端末から直接動かす)。`code/.claude/worktrees/` 内の作業コピーや `env/` がリンクの環境では実行できない。
 
 1. 不足している[フォルダと設定ファイル](../docs/operations.md#設定)を作り、権限と設定を確かめる。`projects.toml` は作らない。
-2. `env/` に uv、gh、jq、rg、[画面](../webui/readme.md)のビルドに使う Node.js・npm、Windows では PowerShell 7 も入れる。Python 3.14 の仮想環境に端末のチャット用のパッケージを入れる。取得先は GitHub・nodejs.org・PyPI。[`computer_use build`](../docs/computer_use.md#導入と設定) で一度でも組み立てたホストでは、Microsoft が配布する .NET SDK と操作プログラムも更新する。操作プログラムを組み立てる際に、NuGet から Microsoft の部品と Concentus を取得する。[配信の部品](../docs/computer_use.md#配信の部品)は GitHub から取得し、そろわなくても、ほかの更新は続ける。常駐・管理コマンド・会話では専用の道具を PATH で優先し、[PowerShell](../docs/architecture.md#powershell-と終了コード) と Node.js は絶対パスで呼ぶ。本人の PATH や道具は変えない。
+2. `env/` に uv、gh、jq、rg、[画面](../webui/readme.md)のビルドに使う Node.js・npm、Windows では PowerShell 7 も入れる。Python 3.14 の仮想環境に端末のチャット用のパッケージを入れる。取得先は GitHub・nodejs.org・PyPI。[`computer_use build`](../docs/computer_use.md#導入と設定) で一度でも組み立てたホストでは、Microsoft が配布する .NET SDK と操作プログラムも更新する。操作プログラムを組み立てる際に、NuGet から Microsoft の部品と Concentus を取得する。[配信の部品](../docs/computer_use.md#配信の部品)は GitHub から取得し、そろわなくても、ほかの更新は続ける。常駐・管理コマンド・会話では専用の道具を PATH で優先し、[PowerShell](../docs/architecture.md#powershell-と終了コード) と Node.js は絶対パスで呼ぶ。ユーザーの PATH や道具は変えない。
 3. [AI 用の GitHub 設定](#github)を整え、仮想環境の Python で常駐するよう登録する。初回と起動失敗後は起動を試みる。稼働中なら再起動せず、`stop` で止めてあれば停止したままにする。
 
 再実行すると中身も照合し、不足・破損・版の違いがあるものだけを入れ直す。変更がなければ「登録は最新です。何も変えていません」と表示する。
@@ -55,7 +55,7 @@ systemd のユーザーサービスを使う。必要な道具を PATH から呼
 
 ### Windows
 
-Windows 10 1803 以降の NTFS で、本人が通常の cmd を使う。新設時は先に専用フォルダの権限を本人・SYSTEM・Administrators だけに絞る。**共有フォルダやドライブ全体には適用しない。**
+Windows 10 1803 以降の NTFS で、ユーザーが通常の cmd を使う。新設時は先に専用フォルダの権限をランタイムの OS ユーザー・SYSTEM・Administrators だけに絞る。**共有フォルダやドライブ全体には適用しない。**
 
 `C:\AI` を新しく作る例を示す。
 
@@ -81,6 +81,7 @@ icacls C:\AI
 | `install` | [登録と起動](#登録と起動)を行う。更新後は表示に従って再起動、または停止してから起動する |
 | `uninstall` | 実行中のコマンドがなければ停止し、登録を解除する。[画面](#画面)も止めて登録を消す。コード・設定・実行環境・データ・認証情報は残る |
 | [`chrome`](../docs/chrome.md) | macOS と Windows で接続プログラムの登録・解除、拡張の画面のビルド、Chrome の接続診断を行う |
+| [`chrome build`](../docs/chrome.md#更新する) | 拡張の画面だけをビルドする。会話からも実行できる。接続プログラムの登録は変えない。反映するには、ユーザーが Chrome で拡張を再読み込みする |
 | [`computer_use build`](../docs/computer_use.md#導入と設定) | Windows で操作プログラムを組み立てる。会話からも実行できる。常駐の登録は変えず、次にランタイムを再起動したときに反映する |
 | [`web`](#画面) | macOS と Windows で localhost の画面を起動・停止・更新し、状態と URL を表示する |
 | [`cui`](../runtime/cui/readme.md) | 端末で表の統括と話す |
@@ -90,7 +91,7 @@ icacls C:\AI
 
 引数なしと `status` の「実行環境」には、必要な版があれば「そろっています」、不足や版の違いがあれば「sagisysctl install が必要です（理由）」と出る。後者の終了コードは `1`。中身までは調べないので、破損が疑われる場合は表示にかかわらず [`sagisysctl install`](#登録と起動) を実行する。
 
-`install` は本人の Python 3.14 で動く。仮想環境の Python が見つからないときも、概要・`status`・`stop`・`uninstall`・`help` は本人の Python で使える。ほかの操作は `install` を案内し、終了コード `1` で止まる。起動や再起動では道具を取得しない。
+`install` はユーザーの Python 3.14 で動く。仮想環境の Python が見つからないときも、概要・`status`・`stop`・`uninstall`・`help` はユーザーの Python で使える。ほかの操作は `install` を案内し、終了コード `1` で止まる。起動や再起動では道具を取得しない。
 
 ### 実行する場所と停止後の動作
 
@@ -101,7 +102,7 @@ icacls C:\AI
 
 ### 画面
 
-macOS と Windows では、本人が端末で `sagisysctl web start` を実行し、表示された URL（既定は `http://localhost:3110/`）をブラウザで開く。[画面の使い方](../docs/system-chat.md)と[利用できる人の範囲](../runtime/web/readme.md#だれが使えるか)を確認する。
+macOS と Windows では、ユーザーが端末で `sagisysctl web start` を実行し、表示された URL（既定は `http://localhost:3110/`）をブラウザで開く。[画面の使い方](../docs/system-chat.md)と[利用できる人の範囲](../runtime/web/readme.md#だれが使えるか)を確認する。
 
 Web サーバーはランタイムとは別に動く。ランタイムの起動・停止・再起動は画面の配信に影響しない。ポートの変更は [Web サーバーの設定](../runtime/web/readme.md#起動の引数)を参照。Linux では systemd で管理するため、`web` は使えない。
 
@@ -113,7 +114,7 @@ Web サーバーはランタイムとは別に動く。ランタイムの起動�
 | `web restart` | 今のソースからビルドして再起動する。自動起動の登録がなければ何もせず、終了コード `1` を返す |
 
 - `web start` は macOS では launchd に `<登録名>-web` を、Windows では同名のログオンタスクを登録する。起動に失敗しても登録が残っていれば `web restart` でやり直せる。`web stop` で登録を解除する。
-- `web start` と `web stop` は本人の端末だけで使える。localhost の画面は認証なしで本人の操作ができるため、開くかどうかは本人が決める。`web restart` は、本人が起動した画面の更新だけなので、会話からも実行できる。
+- `web start` と `web stop` はユーザーの端末だけで使える。localhost の画面は認証なしでユーザーの操作ができるため、開くかどうかはユーザーが決める。`web restart` は、ユーザーが起動した画面の更新だけなので、会話からも実行できる。
 - ビルドに失敗したら前回の成果物で動かし、理由を表示して終了コード `1` を返す。前回の成果物もなければ起動しない。直してから `web restart` を実行する。Node.js がなければ、先に `install` を実行する。
 - ビルドの間は画面につながらないか、応答を待つ。最初の 1 回は、使うパッケージを npm から取得する。
 - 記録は `data/service/logs/web.log`。起動に失敗した理由は `web` でも読める。
@@ -131,9 +132,9 @@ Web サーバーはランタイムとは別に動く。ランタイムの起動�
 
 ## GitHub
 
-`install` の後に、本人が [作業コピーへの影響](#作業コピーの認証を更新する)を確認し、AI 専用のコピーで登録する。対象のリポジトリと権限は GitHub で管理する。
+`install` の後に、ユーザーが [作業コピーへの影響](#作業コピーの認証を更新する)を確認し、AI 専用のコピーで登録する。対象のリポジトリと権限は GitHub で管理する。
 
-1. 本人の端末で `sagisysctl github token` を実行する。[設定の事前確認](#設定の事前確認)が通って入力欄が出たら fine-grained トークンを貼る。**値は引数や会話に書かない。** トークンの有効性を GitHub に問い合わせ、持ち主を確認できたら登録する。対象リポジトリと権限は検査しない。GitHub の応答に期限がなければ「期限なし」と表示する。
+1. ユーザーの端末で `sagisysctl github token` を実行する。[設定の事前確認](#設定の事前確認)が通って入力欄が出たら fine-grained トークンを貼る。**値は引数や会話に書かない。** トークンの有効性を GitHub に問い合わせ、持ち主を確認できたら登録する。対象リポジトリと権限は検査しない。GitHub の応答に期限がなければ「期限なし」と表示する。
 2. 稼働中に初めて登録した場合は `sagisysctl restart` で反映する。トークンの値を替えただけなら再起動は不要。別のアカウントに替えた場合も認証はすぐに替わるが、[画面の名前と画像](../docs/system-chat.md#ユーザーの名前とアイコン)は次の再起動で替わる。
 3. `sagisysctl github auth` で、作業コピーの内外の Git と gh が使う認証を、登録したトークンと手元で照合する。GitHub への問い合わせは行わない。会話からも確認できる。失敗したら GitHub の操作を止め、設定を確認する。
 
@@ -143,7 +144,7 @@ Web サーバーはランタイムとは別に動く。ランタイムの起動�
 
 常駐と会話は常に `GH_CONFIG_DIR` に `secrets/gh/`、`GIT_CONFIG_GLOBAL` にその中の `gitconfig` を使う。`hosts.yml` か `gitconfig` を読めなければ起動を中止する。[直接起動](../docs/operations.md#端末から直接動かす)では端末の認証を引き継ぐ。
 
-**未登録でも常駐は本人の GitHub 認証を使わない。** `install` が無効な仮の値を設定し、作業コピーの認証設定は変えない。`status` の「未登録」だけでは終了コードは変わらない。
+**未登録でも常駐はユーザーの GitHub 認証を使わない。** `install` が無効な仮の値を設定し、作業コピーの認証設定は変えない。`status` の「未登録」だけでは終了コードは変わらない。
 
 | 未登録の会話での操作 | 結果 |
 |---|---|
@@ -155,16 +156,16 @@ Web サーバーはランタイムとは別に動く。ランタイムの起動�
 
 ### 作業コピーの認証を更新する
 
-環境を移したとき、Git 管理のプロジェクトを追加したとき、`gh` の場所が変わったときは、本人が `sagisysctl install` を実行し、`sagisysctl github auth` で確認する。認証先の更新だけならトークンの再入力も再起動も要らない。
+環境を移したとき、Git 管理のプロジェクトを追加したとき、`gh` の場所が変わったときは、ユーザーが `sagisysctl install` を実行し、`sagisysctl github auth` で確認する。認証先の更新だけならトークンの再入力も再起動も要らない。
 
 - 登録済みなら `install` はトークンを変えず、`env/` の `gh` と認証フォルダを絶対パスで記録する。
 - `github token` と登録後の `install` は `secrets/gh/gitconfig` と各作業コピーの `.git/config` の `credential.helper` を AI 用にそろえる。対象は本体、設定、`projects.toml` の `[projects]` と `[subprojects]` のうち Git で管理しているもの。変更した対象の名前は `install` の結果に出る。
 - 同じ PC の複数の環境に同じ作業コピーを登録すると、後から `install` した環境のトークンに切り替わるため、環境ごとに作業コピーを分ける。
-- **作業コピーの `credential.helper` はすべて置き換わる。** 登録を外しても設定は残る。本人がそのコピーや worktree から HTTPS で GitHub に接続するときも AI 用のトークンを使う。GitHub 以外への HTTPS 接続では保存済みの認証が使えなくなる。
+- **作業コピーの `credential.helper` はすべて置き換わる。** 登録を外しても設定は残る。ユーザーがそのコピーや worktree から HTTPS で GitHub に接続するときも AI 用のトークンを使う。GitHub 以外への HTTPS 接続では保存済みの認証が使えなくなる。
 
 ## Git での更新
 
-統括が更新先を確認し、本人が外部端末から本体と設定の通常コピーを一緒に進める。設定が Git 管理外の場合はそのまま使い、以下の Git 操作と版の確認は本体だけで行う。**更新に失敗しても自動では戻らない。**
+統括が更新先を確認し、ユーザーが外部端末から本体と設定の通常コピーを一緒に進める。設定が Git 管理外の場合はそのまま使い、以下の Git 操作と版の確認は本体だけで行う。**更新に失敗しても自動では戻らない。**
 
 ### 更新前に確認する
 
@@ -175,14 +176,14 @@ Web サーバーはランタイムとは別に動く。ランタイムの起動�
 
 ### 反映して確かめる
 
-1. 本人が `sagisysctl stop` を実行する。実行中のコマンドが原因で停止を断られたら、その終了を待って `sagisysctl stop` を再実行する。「止まっています」と表示されてから次に進む。
+1. ユーザーが `sagisysctl stop` を実行する。実行中のコマンドが原因で停止を断られたら、その終了を待って `sagisysctl stop` を再実行する。「止まっています」と表示されてから次に進む。
 2. 両方で `git merge --ff-only <そのコピーの更新先SHA>` を実行する。途中で失敗したら両方の版を確認し、組がそろうまで起動しない。
 3. `sagisysctl install` が成功したら `sagisysctl start` で起動し、`sagisysctl status` で実行環境と稼働状態を確かめる。
 4. 両方の HEAD が更新先と一致し、`GET /status` の `instance` が変わったことを確認する。`config.failure` と `GET /peers` の `failure` がともに `null` で、相手と接続できていることを確かめる。
 
 ### 起動しないときに戻す
 
-1. 本人が外部端末から該当 OS の手順で常駐を停止する。両方に作業中の変更がないことを確認する。
+1. ユーザーが外部端末から該当 OS の手順で常駐を停止する。両方に作業中の変更がないことを確認する。
 2. 各コピーで `git switch --detach <控えた変更前のSHA>` を実行する。
 3. `sagisysctl install` で登録を確かめ、停止中なら `sagisysctl start` を実行する。更新時と同様に版と稼働状態を確かめ、[残っている作業を確認](../docs/operations.md#残っている作業の確認)する。
 4. 修正後は再び停止し、両方で `git switch main` してから更新する。停止中は稼働確認や再読込・再起動の操作を省き、版をそろえてから手順 3 と同じ方法で起動する。登録一覧や上限を変えた場合は起動後に読み直しを確認する。
@@ -198,9 +199,9 @@ Web サーバーはランタイムとは別に動く。ランタイムの起動�
 | Windows | `py -V:3.14 sagisysctl\setup\check.py` | `py -V:3.14 sagisysctl\setup\receive.py 相手名 SSH接続名` | `py -V:3.14 sagisysctl\setup\trial.py 依頼文ファイル` |
 
 - `check.py` は一時環境にネットワーク経由で道具と仮想環境を用意し、模擬 AI で検査する。項目名の一部を引数に指定すると、一致した項目だけを実行し、手元に同じ版の実行環境があれば使う。macOS では launchd の一時ジョブでも確認する。**`--ai` を付けると実際の AI の利用枠を使う。**
-- `receive.py` は[共有鍵の登録](../docs/peers.md#相手を登録する手順)で本人が自分の端末から使う。SSH で相手のホームの `sagisawa-link-handoff/自分のホスト名.key` を受け取り、登録成功後に受け渡し用の鍵を消す。接続確認は最長 3 分。
+- `receive.py` は[共有鍵の登録](../docs/peers.md#相手を登録する手順)でユーザーが自分の端末から使う。SSH で相手のホームの `sagisawa-link-handoff/自分のホスト名.key` を受け取り、登録成功後に受け渡し用の鍵を消す。接続確認は最長 3 分。
 - `trial.py` は稼働中の統括に UTF-8 の依頼文を**実際に送る**。新しいタスクのワーカー・レビュワー・PR・報告・完了を最長 45 分確認する。Ctrl+C で表示を終了しても作業は続く。再実行で続きを見られる。`--new` を付けると新たに依頼する。
 
 ### Antigravity の更新
 
-会話を終えてから本人が普段の端末で `agy update` と `agy --version` を実行する。[Windows の制約](../docs/architecture.md#windows-での-antigravity)を確認し、必要に応じて `py -V:3.14 sagisysctl\setup\check.py --ai` で動作を確認する。
+会話を終えてからユーザーが普段の端末で `agy update` と `agy --version` を実行する。[Windows の制約](../docs/architecture.md#windows-での-antigravity)を確認し、必要に応じて `py -V:3.14 sagisysctl\setup\check.py --ai` で動作を確認する。

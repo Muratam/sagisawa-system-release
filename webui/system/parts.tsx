@@ -68,10 +68,10 @@ function useImage({ machine, readIcon }: System, owner: string, version: string 
 }
 export const useIcon = (sys: System, partner: Partner | undefined): string => useImage(sys, partner ? `partners/${encodeURIComponent(partner.id)}` : "", partner?.icon);
 
-/** 画面に出す本人の名前と画像（"" なら本の絵）。表示だけに使い、送る文や発言者の判定には使わない */
+/** 画面に出すユーザーの名前と画像（"" なら本の絵）。表示だけに使い、送る文や発言者の判定には使わない */
 export type Me = { name: string; icon: string };
 export const MeContext = createContext<Me>({ name: "ユーザー", icon: "" });
-/** own はこのホスト。別のホストの会話でも、見ている本人は同じなのでこれを使う */
+/** own はこのホスト。別のホストの会話でも、見ているユーザーは同じなのでこれを使う */
 export function useMe(own: System): Me {
   const user = own.state.status?.user;
   const icon = useImage(own, "user", user?.icon);

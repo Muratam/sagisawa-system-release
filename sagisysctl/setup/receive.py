@@ -1,4 +1,4 @@
-"""本人の SSH で共有鍵を受け取り、登録できたときだけ受け渡し用コピーを消す。"""
+"""ユーザーの SSH で共有鍵を受け取り、登録できたときだけ受け渡し用コピーを消す。"""
 import os
 import re
 import subprocess
@@ -13,7 +13,7 @@ from runtime.config import load
 from sagisysctl.shared.common import privileged
 
 HANDOFF = "sagisawa-link-handoff"
-HUMAN = 5 * 60  # 本人が SSH のパスワードなどを打つ間も含む
+HUMAN = 5 * 60  # ユーザーが SSH のパスワードなどを打つ間も含む
 
 
 def _ssh(server: str, command: str) -> bytes:
@@ -38,9 +38,9 @@ def receive(peer: str, server: str) -> int:
         raise OSError("config/system.toml の [link.peers] に相手が登録されているか確認してください")
     path = f"{HANDOFF}/{link.name}.key"
     if privileged():
-        raise OSError("root や管理者ではなく、ランタイムを動かすユーザーで実行してください")
+        raise OSError("root や管理者ではなく、ランタイムを動かす OS ユーザーで実行してください")
     if ADDRESS in os.environ or not sys.stdin.isatty():
-        raise OSError("本人の端末で実行してください。会話やパイプからは受け取れません")
+        raise OSError("ユーザーの端末で実行してください。会話やパイプからは受け取れません")
     print("[1/3] サーバーから鍵を受け取ります。鍵の値は表示しません。SSH のパスワードを求められたら入力してください")
     output = _ssh(server, f"if test -e {path}; then sed 's/^/KEY /' {path}; else echo NONE; fi")
     if found := re.search(rb"^KEY ([0-9a-f]{64})\r?$", output, re.MULTILINE):

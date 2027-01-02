@@ -2,13 +2,14 @@
 
 起動のたびにソケットで待ち受け、起動したプログラムだけとつなぐ。終わるか固まれば、起動し直す。
 電文は 1 行の JSON。
-つないだとき: プログラムへ {"name": このホストの名前, "choice": 本人が最後に選んだ状態, "permits": 本人が決めたアプリの許可か null, "limit": プログラムから送れる 1 通の上限, "peers": 操作を受け付ける別のホスト}
-要求: プログラムへ {"id", "operation", "arguments"}。本人に尋ねるときの番号（runtime/requests.py）は、arguments の request で渡す。応答は {"id", "result"} か {"id", "error", "more", "state"}。state は、断った操作の状況（Refused.cs の Outcome）
-配信（runtime/streaming/）: プログラムへ {"stream": {"from": 管理するホスト。手元なら空, "want"}}、プログラムから {"stream": {"from", "have"}}。want は変わるたびと一定の間隔で、have は want を受けるたびと変わるたびに届く。本人が接続していなくても送る。
-本人がトレイか画面で選んだとき: プログラムから {"choice": "connected"・"off"（停止）}。止めたときも、途中の要求にはプログラムが、どこまで済んだかを答える。
-本人の画面からの管理（runtime/pc/）: プログラムへ {"id", "manage": 名前, "arguments"}、応答は要求と同じ形。プログラムから {"state"}（起動の直後と、変わるたびに全部）。
-　本人が接続していなくても送る。プログラムは manage を管理の表だけ、operation を操作の表だけから引くので、会話の要求から管理の処理は呼べない。
-本人の許可か、尋ねていることが変わったとき: プログラムから {"permits", "asks": [{"request", "owner", "result"}]}。permits は中身を読まずに保存し、次の起動で渡す。
+つないだとき: プログラムへ {"name": このホストの名前, "choice": ユーザーが最後に選んだ状態, "permits": ユーザーが決めたアプリの許可か null, "stopped": ユーザーが止めた配信とソースの番号, "starts": 起動した回数, "limit": プログラムから送れる 1 通の上限, "peers": 操作を受け付ける別のホスト}
+要求: プログラムへ {"id", "operation", "arguments"}。ユーザーに尋ねるときの番号（runtime/requests.py）は、arguments の request で渡す。応答は {"id", "result"} か {"id", "error", "more", "state"}。state は、断った操作の状況（Refused.cs の Outcome）
+配信（runtime/streaming/）: プログラムへ {"stream": {"from": 管理するホスト。手元なら空, "want"}}、プログラムから {"stream": {"from", "have"}}。want は変わるたびと一定の間隔で、have は want を受けるたびと変わるたびに届く。ユーザーが接続していなくても送る。
+　ユーザーが配信を止めたとき: プログラムから {"stopped": 止めた番号の全部}。保存し、次の起動で渡す。管理するホストとつながっていなくても、起動し直した後に始めさせないため。
+ユーザーがトレイか画面で選んだとき: プログラムから {"choice": "connected"・"off"（停止）}。止めたときも、途中の要求にはプログラムが、どこまで済んだかを答える。
+ユーザーの画面からの管理（runtime/pc/）: プログラムへ {"id", "manage": 名前, "arguments"}、応答は要求と同じ形。プログラムから {"state"}（起動の直後と、変わるたびに全部）。
+　ユーザーが接続していなくても送る。プログラムは manage を管理の表だけ、operation を操作の表だけから引くので、会話の要求から管理の処理は呼べない。
+ユーザーの許可か、尋ねていることが変わったとき: プログラムから {"permits", "asks": [{"request", "owner", "result"}]}。permits は中身を読まずに保存し、次の起動で渡す。
 asks は番号のある依頼の全部で、起動の直後にも届く。尋ねた分は、その要求の応答より先に届く。
 """
 import json
@@ -31,7 +32,7 @@ from .texts import AGAIN, BROKEN, EXITED, SILENT, UNREACHED
 _CHOICES = "off", "connected"
 _MAX = 32 * 1024 * 1024  # プログラムから届く 1 通の上限。画像を base64 で運べる大きさにする。
 _SEND = 5  # 書き込みを待つ秒数
-_MANAGE = 20  # 管理の要求の応答を待つ秒数。裏の画面の起動の確認や、窓の一覧にかかる時間より長くする。過ぎても、会話の操作と違い、プログラムは終わらせない。
+_MANAGE = 20  # 管理の要求の応答を待つ秒数。Child Session の起動の確認や、窓の一覧にかかる時間より長くする。過ぎても、会話の操作と違い、プログラムは終わらせない。
 _START = 30  # 起動してからつながるまでを待つ秒数
 _EVERY, _ALIVE = 5, 10  # 固まっていないかを尋ねる間隔と、返事を待つ秒数
 _PAUSES = 1, 5, 30, 120  # 続けて異常終了したときに、起動し直すまで待つ秒数。最後の値を繰り返す。
@@ -71,7 +72,8 @@ class Connection:
         """peers は、操作を受け付ける別のホスト。saved は、前に save に渡した項目と値。read は、届いた state を画面に渡す形に直す処理。report には asks を渡す。"""
         self._peers, self._read_state = peers, read
         self._shown: dict[str, Any] | None = None  # プログラムが最後に知らせた今の姿（read が直したもの）。動いていなければ None
-        self._name, self._permits, self._save = name, saved.get("permits"), save
+        self._name, self._permits, self._stopped, self._save = name, saved.get("permits"), saved.get("stopped", []), save
+        self._starts = saved.get("starts", 0)
         self._choice = "connected" if saved.get("choice") == "connected" else "off"  # 前の版で残した緊急停止（stopped）も、停止のままにする。
         self._report = report
         self.streamed: Callable[[dict[str, Any] | None], None] = lambda _: None  # 配信の電文を渡す。プログラムを使えるかが変わったら None
@@ -86,7 +88,7 @@ class Connection:
         self._waiting = dict[int, Future[dict[str, Any]]]()
 
     def start(self, address: Path, program: Path | None, owners: Callable[[], dict[str, list[str]]]) -> None:
-        """ランタイムの排他ロックを取った後に呼ぶ。待たずに戻る。program がなければ動かさず、本人の選択だけを受け付ける。owners は会話の一覧で、プログラムは、present にない会話の担当を外し、known にない会話の確認待ちを消す。"""
+        """ランタイムの排他ロックを取った後に呼ぶ。待たずに戻る。program がなければ動かさず、ユーザーの選択だけを受け付ける。owners は会話の一覧で、プログラムは、present にない会話の担当を外し、known にない会話の確認待ちを消す。"""
         self._owners = owners
         if program is None:
             with self._lock:
@@ -107,12 +109,12 @@ class Connection:
             return self._now()
 
     def _now(self) -> str:
-        """今の状態。プログラムが異常でも、本人が止めたことを先に伝える。ロックを取ってから呼ぶ。"""
+        """今の状態。プログラムが異常でも、ユーザーが止めたことを先に伝える。ロックを取ってから呼ぶ。"""
         return self._choice if self._choice == "off" else self._stage or self._choice
 
     @property
     def stage(self) -> str:
-        """プログラムが動いていれば空。本人が接続しているかは問わない。"""
+        """プログラムが動いていれば空。ユーザーが接続しているかは問わない。"""
         with self._lock:
             return self._stage
 
@@ -122,11 +124,15 @@ class Connection:
             return None if self._stage else self._shown
 
     def manage(self, name: str, arguments: Mapping[str, object]) -> dict[str, Any]:
-        """管理の要求の応答を待つ。本人が接続していなくても送る。つながっていないか切れたら Cut、時間内に届かなければ TimeoutError"""
+        """管理の要求の応答を待つ。ユーザーが接続していなくても送る。つながっていないか切れたら Cut、時間内に届かなければ TimeoutError"""
         return self._ask({"manage": name, "arguments": arguments}, _MANAGE, always=True)
 
+    def request(self, operation: str, arguments: Mapping[str, object], seconds: float) -> dict[str, Any]:
+        """配信の履歴の要求の応答を待つ。ユーザーが接続していなくても送る。断り方は manage と同じで、時間がかかっても、プログラムは終わらせない。"""
+        return self._ask({"operation": operation, "arguments": arguments}, seconds, always=True)
+
     def choose(self, choice: str) -> dict[str, Any]:
-        """本人の画面での選択。プログラムが動いていなければ、次の起動で使う状態として残す。返すのは応答の電文。
+        """ユーザーの画面での選択。プログラムが動いていなければ、次の起動で使う状態として残す。返すのは応答の電文。
 
         止める向きは、プログラムに伝える前からここで効かせる。つなぐ向きは、プログラムが受け入れて知らせるまで効かない。
         """
@@ -152,7 +158,7 @@ class Connection:
             self._send(connection, message)
 
     def ask(self, operation: str, arguments: Mapping[str, object], seconds: float, *, always: bool = False) -> dict[str, Any]:
-        """応答を待つ。always なら、本人が接続していなくても送る。
+        """応答を待つ。always なら、ユーザーが接続していなくても送る。
 
         応答がなければ Cut。時間内に届かなければ TimeoutError で、結果は不明。後から動かないように、プログラムを終わらせる。
         """
@@ -228,10 +234,12 @@ class Connection:
             return UNREACHED
         connection.settimeout(_SEND)
         self._ended.clear()
+        self._starts += 1
+        self._save("starts", self._starts)
         with self._lock:
             self._socket, self._process = connection, process
             # 初めの電文は、ロックの中で送る。ほかのスレッドの電文や、変わった choice に追い越させない。
-            self._send(connection, {"name": self._name, "choice": self._choice, "permits": self._permits, "limit": _MAX, "peers": self._peers})
+            self._send(connection, {"name": self._name, "choice": self._choice, "permits": self._permits, "stopped": self._stopped, "starts": self._starts, "limit": _MAX, "peers": self._peers})
         reader = Thread(target=self._read, args=(connection,), daemon=True)
         reader.start()
         try:
@@ -289,6 +297,10 @@ class Connection:
                     shown = self._read_state(message["state"])
                     with self._lock:
                         self._shown = shown
+                    continue
+                if "stopped" in message:
+                    self._stopped = message["stopped"]
+                    self._save("stopped", self._stopped)
                     continue
                 if "permits" in message:
                     self._permits = message["permits"]

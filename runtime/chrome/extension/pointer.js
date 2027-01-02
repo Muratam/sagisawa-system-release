@@ -6,8 +6,8 @@
 // 枠の中の操作は、中の文書が自分の表示範囲での位置を測り、1 つ外側の文書へ順に伝える（frames.js が取り次ぐ）。外側は、枠の位置を足して同じことをする。
 // glow.js の ACTS → GET /streaming/events の action（runtime/streaming/events.py）
 const ACTIONS = {
-  click: "click", check: "click", double_click: "double_click", right_click: "right_click", hover: "move", select: "move",
-  fill: "input", focus: "input", key: "input", attach: "input", grab: "drag_start", pull: "drag_move", drop: "drag_end", cancel: "drag_cancel",
+  click: "click", check: "click", double_click: "double_click", triple_click: "double_click", right_click: "right_click", hover: "move", select: "move",
+  fill: "input", focus: "input", key: "input", deliver: "input", grab: "drag_start", pull: "drag_move", drop: "drag_end", cancel: "drag_cancel",
 };
 
 const TRACKED = 6000; // 枠の中の位置を伝え続ける時間。カーソルが消えるまでより長くする。

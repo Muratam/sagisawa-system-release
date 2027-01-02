@@ -2,12 +2,10 @@ using System.Runtime.InteropServices;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
-using Windows.Win32.UI.WindowsAndMessaging;
-using static Windows.Win32.UI.Accessibility.UIA_PROPERTY_ID;
 
 namespace ComputerUse;
 
-/// <summary>裏の画面の窓を、マウスとキーの実入力で操作し、結果を確かめる。送る直前に、入力の届く先が担当の窓かを確かめる。</summary>
+/// <summary>Child Session の窓を、マウスとキーの実入力で操作し、結果を確かめる。送る直前に、入力の届く先が担当の窓かを確かめる。</summary>
 sealed partial class Elements
 {
     const int Hover = 600;  // マウスを載せた後や窓を前に出した後に、見た目が落ち着くのを待つ時間（ミリ秒）
@@ -15,10 +13,8 @@ sealed partial class Elements
 
     public static readonly HashSet<string> Touches = ["click", "drag", "wheel", "key", "type", "front"];
 
-    static readonly HashSet<string> Editors = ["edit", "document", "combo_box", "spinner"];
-
-    /// <summary>approved と begin は Act と同じ。実入力は、本人の画面では Input が断る。</summary>
-    public object Touch(string operation, HWND window, Given given, string? approved, Action begin)
+    /// <summary>begin は Act と同じ。実入力は、ユーザーの画面では Input が断る。</summary>
+    public object Touch(string operation, HWND window, Given given, Action begin)
     {
         Input.Ready(given.Number("timeout_ms", 0));
         if (!Input.Release())
@@ -31,10 +27,10 @@ sealed partial class Elements
         }
         if (!PInvoke.IsWindowEnabled(window))
             throw new Refused("modal");
-        return Ask(() => Touched(operation, window, given, approved, begin));
+        return Ask(() => Touched(operation, window, given, begin));
     }
 
-    object Touched(string operation, HWND window, Given given, string? approved, Action begin)
+    object Touched(string operation, HWND window, Given given, Action begin)
     {
         var keys = operation == "key" ? Keys.Read(given.Text("key")!) : null;
         var typing = operation is "key" or "type";
@@ -63,17 +59,15 @@ sealed partial class Elements
         var part = Aimed();
         if (operation == "type" && part.Secret || keys is { Control: false, Alt: false, Last.Length: 1 } && part.Secret)
             throw new Refused("secret");
-        if (operation == "type" && (Part.Lone.Contains(part.Role) || Menus(window).Count > 0))  // ボタンやメニューでは、空白やアクセスキーが押す操作になる。
+        if (operation == "type" && (Part.Lone.Contains(part.Role) || Menued(window)))  // ボタンやメニューでは、空白やアクセスキーが押す操作になる。
             throw new Refused("typing", new { target = Give(window, part, frame) });
-        if (Judge(operation, window, part, given, keys, operation == "drag" ? Under(OnScreen(inside[1])) : null) is { } important && important.Print != approved)
-            throw new Refused("confirm", important);
 
         var area = operation == "wheel" || Holders.Contains(part.Role) ? null : Visible(part, frame);  // 入れ物は、狙った物を表さない。
         void Show(Gesture gesture, Point? at = null) =>  // ドラッグで動かす間は、始めの物の枠を保たない。
             show(new(window, gesture, at - (Size)Surface.Frame(window).Location, gesture is Gesture.Drag or Gesture.Drop or Gesture.Cancel ? null : area, given.Number("count", 1)));
 
         using var shield = new Shield();  // 位置を確かめる前から、離し終えるまで。
-        if (!Input.Release())  // 本人が押している途中なら、離したことにする。ここからは本人の入力が入らないので、押したままにならない。
+        if (!Input.Release())  // ユーザーが押している途中なら、離したことにする。ここからはユーザーの入力が入らないので、押したままにならない。
             throw new Refused("blocked");
         using var film = Film.Open(window, given.Area("area"));
         var others = Surface.Siblings(window);
@@ -108,10 +102,10 @@ sealed partial class Elements
         }
         if (!free)  // 離したことが届いていない。離せるまで、操作役が次を通さない。
             throw new Refused("blocked", outcome: Outcome.Unknown);
-        if (!shield.Intact || shield.Missed)  // 防げていなかった。別の所を押したか、本人の入力が混ざったかもしれない。
+        if (!shield.Intact || shield.Missed)  // 防げていなかった。別の所を押したか、ユーザーの入力が混ざったかもしれない。
             throw new Refused("moved", outcome: Outcome.Unknown);
         var strayed = !typing && (shield.Slipped || !Input.Placed(points[^1]));  // 狙った所を押した後に、カーソルが動いた。つまみを引く間、カーソルを元の位置に戻すアプリもある。
-        shield.Dispose();  // 結果を見る間は、本人が動かせる。
+        shield.Dispose();  // 結果を見る間は、ユーザーが動かせる。
         return Follow(window, part, frame, cut ? null : before, others, film, given.Area("area") is not null, strayed);
     }
 
@@ -244,70 +238,8 @@ sealed partial class Elements
         return found is not null && Belongs(found) ? Look(found) : new Part(automation.ElementFromHandleBuildCache(window, request), 0);
     }
 
-    /// <summary>
-    /// 実入力のうち、本人に確かめる操作なら、その内容。クリックは、そこにある部品の文で、キーは、フォーカスのある部品とキーの意味で決める。
-    /// 独自に描かれた面には部品も文もないので、見分けられない。drop は、ドラッグで離す所の部品。
-    /// </summary>
-    Important? Judge(string operation, HWND window, Part part, Given given, Keys? keys, Part? drop)
-    {
-        switch (operation)
-        {
-            case "click" when given.Text("button") == "right":  // メニューを開くだけ
-            case "wheel":
-                return null;
-            case "type":
-                return Editors.Contains(part.Role) ? null : Lettered(operation, window, given, given.Text("text")!, []);
-            case "drag" when Outward(drop!).FirstOrDefault(Dire) is { } place:
-                return Weigh(operation, window, part, given, $"→ {place}");
-            case "click" or "drag":
-                // 欄に入る、一覧の行を選ぶ、入れ物の余白を押す、だけでは決まらない。行の中のボタンのようなセルは見る。
-                var plain = Editors.Contains(part.Role) || part.Role is "window" or "pane" or "group" || part.Holder is { Row: true } && !Part.Lone.Contains(part.Role) && (part.Row || !part.Actions.Contains("press"));
-                return plain ? null : Weigh(operation, window, part, given);
-        }
-        // メニューが開いていれば、フォーカスが欄に残っていても、キーはメニューに効く。
-        var menu = Menus(window);
-        part = menu.FirstOrDefault(each => each.Element.CachedHasKeyboardFocus) ?? part;
-        List<Part> All() => [.. menu, .. Walk(automation.ElementFromHandleBuildCache(window, request), Brief, out _)];
-        var (name, lone, editing) = (keys!.ToString(), Part.Lone.Contains(part.Role), menu.Count == 0 && Editors.Contains(part.Role));
-        if (keys is { Key: VIRTUAL_KEY.VK_S, Control: true, Shift: false, Alt: false })
-            return Weigh(operation, window, part, given, $"{name}{Texts.Saves}");
-        if (keys.Key == VIRTUAL_KEY.VK_RETURN && keys.Control)  // 送信に使うアプリが多い。
-            return Weigh(operation, window, part, given, name);
-        if (keys.Key == VIRTUAL_KEY.VK_DELETE && (part.Holder is { Row: true } || part.Role is "list" or "tree" or "data_grid" or "table"))
-            return Weigh(operation, window, part, given, name);
-        if (keys.Key is VIRTUAL_KEY.VK_RETURN or VIRTUAL_KEY.VK_SPACE && lone)
-            return Weigh(operation, window, part, given);
-        if (keys.Key == VIRTUAL_KEY.VK_RETURN && All() is var all)
-        {
-            const int Default = 0x100;  // STATE_SYSTEM_DEFAULT。Enter で押されるボタン
-            if (all.FirstOrDefault(each => each.Role == "button" && (Property<int>(each.Element, UIA_LegacyIAccessibleStatePropertyId) & Default) != 0) is { } usual)
-                return Weigh(operation, window, usual, given);
-            // 文を入れた欄やダイアログでの Enter は、送信などのことがある。そのボタンがある窓なら尋ねる。
-            var ready = editing ? part.Value is { Length: > 0 } : part.Role is "window" or "pane" or "custom" && !PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER).IsNull;
-            return ready && !keys.Shift && all.FirstOrDefault(each => each.Role is "button" or "split_button" && Dire(each.Name)) is { } button
-                ? Weigh(operation, window, part, given, $"{name}（{button.Name}）") : null;
-        }
-        // 「はい(Y)」のような、文字で押せる部品
-        return keys is { Control: false, Last.Length: 1 } && (keys.Alt || !editing) ? Lettered(operation, window, given, keys.Last, menu) : null;
-    }
-
-    /// <summary>「はい(Y)」のように、letters のどれかの文字で押せる部品のうち、確かめるもの。</summary>
-    Important? Lettered(string operation, HWND window, Given given, string letters, List<Part> menu) =>
-        menu.Concat(Walk(automation.ElementFromHandleBuildCache(window, request), Brief, out _))
-            .Where(each => Part.Lone.Contains(each.Role) && Property<string>(each.Element, UIA_AccessKeyPropertyId)?.Split('+', ',', ' ')[^1] is { Length: 1 } key && letters.Contains(key, StringComparison.OrdinalIgnoreCase))
-            .Select(each => Weigh(operation, window, each, given)).FirstOrDefault(each => each is not null);
-
-    /// <summary>窓から開いているメニューの部品。開いていなければ空。WinForms のメニューには持ち主が付くので、タイトルバーのない窓も調べる。</summary>
-    List<Part> Menus(HWND window) =>
-        [.. Surface.Siblings(window).Select(each => (HWND)each).Where(each => each != window && scope.Contains(each) && (Sights.Loose(each) || Surface.Bare(each)))
-            .Select(each => Walk(automation.ElementFromHandleBuildCache(each, request), Brief, out _)).Where(each => each.Any(part => part.Role == "menu_item")).SelectMany(each => each)];
-
-    /// <summary>部品と、それを囲むものの名前。広い入れ物の名前は、そこを表さないので、近い 3 つまで。</summary>
-    List<string> Outward(Part part)
-    {
-        var names = new List<string> { part.Name };
-        for (var at = Parent(part.Element); at is not null && Role(at) != "window" && names.Count < 4; at = Parent(at))
-            names.Add(at.CachedName.ToString());
-        return names;
-    }
+    /// <summary>窓からメニューが開いているか。WinForms のメニューには持ち主が付くので、タイトルバーのない窓も調べる。</summary>
+    bool Menued(HWND window) =>
+        Surface.Siblings(window).Select(each => (HWND)each).Where(each => each != window && scope.Contains(each) && (Sights.Loose(each) || Surface.Bare(each)))
+            .Any(each => Walk(automation.ElementFromHandleBuildCache(each, request), Brief, out _).Any(part => part.Role == "menu_item"));
 }

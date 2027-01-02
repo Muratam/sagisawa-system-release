@@ -1,6 +1,6 @@
 """環境の env/ を作り、直し、更新する。使うのは install と computer_use build だけ。
 
-本人の Python の標準ライブラリだけで動く。どれも一時の場所で確かめてから置き、最後に installed.json を差し替えて使い始める。
+ユーザーの Python の標準ライブラリだけで動く。どれも一時の場所で確かめてから置き、最後に installed.json を差し替えて使い始める。
 版を上げるとき: 公式のリリースが示すハッシュを見て、version と files を一緒に替える。
 """
 import json
@@ -92,9 +92,9 @@ TOOLS = {
 REQUIREMENTS = CODE / "runtime/cui/requirements.txt"
 _CPU = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 _NAMES = {"venv": "Python の仮想環境", "computer_use": "computer_use の操作プログラム"}
-# 本人の設定で、入る場所や版が変わらないようにする。
+# ユーザーの設定で、入る場所や版が変わらないようにする。
 _FOREIGN = "UV_", "PIP_", "PYTHON", "VIRTUAL_ENV", "CONDA_"
-# .NET の CLI に、利用状況を送らせず、本人の PATH と証明書を変えさせない。
+# .NET の CLI に、利用状況を送らせず、ユーザーの PATH と証明書を変えさせない。
 _DOTNET = {"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "0", "DOTNET_GENERATE_ASPNET_CERTIFICATE": "0"}
 
 
@@ -252,7 +252,7 @@ def _build(uv: Path, work: Path) -> Path:
     folder = work / "venv"
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(_FOREIGN)}
     env |= {"UV_PYTHON_DOWNLOADS": "never", "UV_CACHE_DIR": str(work / "cache")}
-    base = str(getattr(sys, "_base_executable"))  # 本人が別の仮想環境の中から打っても、元の Python を使う。
+    base = str(getattr(sys, "_base_executable"))  # ユーザーが別の仮想環境の中から打っても、元の Python を使う。
     for args in (["venv", "--no-project", "--relocatable", "--python", base, str(folder)],
                  # -B で動かす cui が毎回読み直さずに済むように、先にコンパイルする。
                  ["pip", "install", "--python", str(_python(folder)), "--require-hashes", "--only-binary", ":all:", "--compile-bytecode",
@@ -269,7 +269,7 @@ def _compile(dotnet: Path, work: Path) -> Path:
     """操作プログラムを組み立てたフォルダ。途中のものは、ソースの隣ではなく work に作る。"""
     folder = work / "computer_use"
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(("DOTNET_", "NUGET_", "MSBUILD"))}
-    # SDK と NuGet は、取得した部品の控え・設定・一時フォルダーを本人の場所に残す。まとめて work に向け、一緒に消す。
+    # SDK と NuGet は、取得した部品の控え・設定・一時フォルダーをユーザーの場所に残す。まとめて work に向け、一緒に消す。
     user = work / "user"
     user.mkdir()
     env |= {**_DOTNET, "DOTNET_CLI_HOME": str(work), "NUGET_PACKAGES": str(work / "nuget"), **dict.fromkeys(("APPDATA", "LOCALAPPDATA", "TEMP", "TMP"), str(user))}
@@ -278,7 +278,7 @@ def _compile(dotnet: Path, work: Path) -> Path:
     if code:
         raise Fail(f"computer_use の操作プログラムを組み立てられません。使用中の版は変えていません\n{tail(output)}")
     if f"../dotnet/{dotnet.parent.name}".encode() not in (folder / tools.file("computer_use")).read_bytes().replace(b"\\", b"/"):
-        raise Fail("computer_use の操作プログラムに .NET の場所が書き込まれていません。使用中の版は変えていません")  # 本人の PC に .NET があると、動いてしまい気づけない。
+        raise Fail("computer_use の操作プログラムに .NET の場所が書き込まれていません。使用中の版は変えていません")  # ユーザーの PC に .NET があると、動いてしまい気づけない。
     return folder
 
 
@@ -394,7 +394,7 @@ def tidy() -> None:
         return
     try:
         with _alone():
-            # computer_use の裏の画面は、常駐を止めても前の版で動き続ける。使用中の版と、それを動かす .NET は残し、次の起動で消す。
+            # computer_use の Child Session は、常駐を止めても前の版で動き続ける。使用中の版と、それを動かす .NET は残し、次の起動で消す。
             # 前に消し残した new-* と名前が重なったときも、ここでやめる。片付けの失敗で、常駐の起動は止めない。
             with suppress(OSError):
                 for name in (*tools.PROGRAMS, *reversed(tools.BUILT)):

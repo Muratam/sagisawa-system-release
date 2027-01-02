@@ -1,5 +1,5 @@
 /**
- * 会話の本文の小さな Markdown を、描く前の形（ブロックとインラインの列）にする。描くのは system/Markdown.tsx（React が文字として出す。innerHTML は使わない）。
+ * 会話の本文の小さな Markdown を、描く前の形（ブロックとインラインの列）にする。描くのは shared/components/Markdown.tsx（React が文字として出す。innerHTML は使わない）。
  * 扱う書き方: ``` の囲み（```choices は答えのボタン、```mermaid は図、ほかはコード。閉じていない囲みは終わりまでコード）・# の見出し・表（| a | b | と |---|）・箇条書き（-・*・+・1.。字下げで入れ子）・
  * `code`・**太字**・[文](URL)・裸の URL。リンクは http(s) だけ（javascript: などは文字のまま）。
  */

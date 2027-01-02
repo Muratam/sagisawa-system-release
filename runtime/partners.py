@@ -107,7 +107,7 @@ class _Partner:
 
 
 class Partners:
-    """launch と step と本人の操作は操作ループから、connect と tell は会話のスレッドから呼ぶ。"""
+    """define と launch と step とユーザーの操作は操作ループから、connect と tell は会話のスレッドから呼ぶ。"""
 
     def __init__(self, calls: "Conversations", effort: str) -> None:
         """effort は、設定で省いたときに使う。"""
@@ -118,14 +118,20 @@ class Partners:
         self._partners = dict[str, _Partner]()
         self._failure = ""
 
-    def launch(self, config: "Config | None") -> None:
-        """ランタイムの起動時に一度だけ呼ぶ。接続を待たずに戻る。"""
+    def define(self, config: "Config | None") -> None:
+        """設定を読み、コマンドを割り当てる。ランタイムの起動時に一度だけ、launch と、割り当てを調べる処理より先に呼ぶ。"""
         definitions, self._failure = load(config) if config else ([], "")
         for definition in definitions:
-            partner = self._partners[definition.id] = _Partner(definition, definition.failure)
-            if definition.failure:
+            self._partners[definition.id] = _Partner(definition, definition.failure)
+            if not definition.failure:
+                self._calls.commands.assign(definition.id, definition.commands, f"partners.{definition.id}.commands")
+
+    def launch(self) -> None:
+        """ランタイムの起動時に一度だけ呼ぶ。接続を待たずに戻る。"""
+        for partner in self._partners.values():
+            if partner.failure:
                 continue
-            self._calls.commands.assign(definition.id, definition.commands, f"partners.{definition.id}.commands")
+            definition = partner.definition
             if current := self.current(definition.id):
                 self._restore(self._calls.history(current))
             else:
@@ -236,7 +242,7 @@ class Partners:
             previous.stop("stopped")
             calls.reap()
         if current := self.current(definition.id):
-            calls.history(current).archive(True)  # 本人の対応待ちも消える。
+            calls.history(current).archive(True)  # ユーザーの対応待ちも消える。
         model, effort = self._choice(definition, provider)
         with calls._lock, self._events.batch():
             history = calls.enroll(definition.id, provider, Connection(model, effort))
@@ -269,7 +275,7 @@ class Partners:
         return conversation
 
     def resume(self, history: History, connection: Connection) -> None:
-        """本人が止めた会話を、同じセッションで続ける。"""
+        """ユーザーが止めた会話を、同じセッションで続ける。"""
         partner = self._partners.get(history.number)
         if partner is None or partner.definition.failure or history.id != self.current(history.number):
             raise ValueError("再開できるのは、設定で有効なパートナーの今の会話だけです")

@@ -9,7 +9,7 @@ export type Tab<Id extends string> = {
   /** あれば、名前の代わりにアイコンだけを出す */
   icon?: IconName;
   count?: number;
-  /** 右下の丸。bad は異常、ask は本人の対応待ち */
+  /** 右下の丸。bad は異常、ask はユーザーの対応待ち */
   alert?: "bad" | "ask" | null;
 };
 

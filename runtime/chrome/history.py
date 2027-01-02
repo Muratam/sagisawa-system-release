@@ -20,7 +20,7 @@ STATES = "running", "asking", "done", "refused", "stopped", "unknown"
 _KEEP = 100  # 会話ごとに残す件数
 _AGAIN = timedelta(minutes=10)  # 結果を伝えられなかった操作と同じものを、知らせる間
 _LONG = 60  # 対象の名前の長さ
-_PRESSES = {"click", "double_click", "right_click", "drag", "press", "upload", "download"}  # 2 回行うと困るもの
+_PRESSES = {"click", "drag", "key", "upload", "download"}  # 2 回行うと困るもの
 
 
 _SHAPE = {"number": "id", "job": "job_id", "tab": "tab_id", "tabs": "tab_ids", "target": "target_name", "steps": ("steps", {"target": "target_name"})}
@@ -67,6 +67,8 @@ def _aim(given: Mapping[str, Any], operation: str) -> str:
     found = found if len(found) <= _LONG else found[:_LONG] + "…"
     if "tab_ids" in given:  # handover。to は会話の番号
         return str(given.get("to", ""))
+    if "target_id" in given:  # attach
+        return str(given["target_id"])
     return f"{found} → {_aim(to, operation)}" if isinstance(to := given.get("destination"), dict) else found
 
 
@@ -84,7 +86,7 @@ def _steps(given: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _mark(given: Mapping[str, Any]) -> str:
     def pick(each: Mapping[str, Any]) -> list[object]:
         dialog = each.get("action") == "dialog"  # text は入力した値なので、比べない。
-        return [each.get("action"), [each.get(name) for name in (*TARGET, "frame", "x", "y", "to", "destination", "id", "accept") if not (dialog and name == "text")], _key(each)]
+        return [each.get("action"), [each.get(name) for name in (*TARGET, "frame", "x", "y", "button", "count", "to", "destination", "id", "accept") if not (dialog and name == "text")], _key(each)]
     return sha256(json.dumps([pick(given), [pick(step) for step in _steps(given)]]).encode()).hexdigest()[:16]
 
 

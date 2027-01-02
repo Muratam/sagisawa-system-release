@@ -48,7 +48,7 @@ function createHub() {
     for (const run of [...listeners]) run();
   };
 
-  /** 見ていない間に新しい異常か本人の対応待ちが出たら、題名に印を付ける。内容は出さない */
+  /** 見ていない間に新しい異常かユーザーの対応待ちが出たら、題名に印を付ける。内容は出さない */
   const watchAlerts = (machine: string, session: Session) => {
     const now = alertMark(session.view().state);
     if (now === null) return;
@@ -146,7 +146,7 @@ function createHub() {
       navigates.add(run);
       return () => void navigates.delete(run);
     },
-    /** 異常（bad）か本人の対応待ち（ask）があるか */
+    /** 異常（bad）かユーザーの対応待ち（ask）があるか */
     mark: () => mark,
   };
 }

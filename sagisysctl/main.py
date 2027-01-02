@@ -25,15 +25,15 @@ else:
 if sys.platform != "linux":
     from sagisysctl.shared import web
 
-TOOLS = "git", *(["curl"] if sys.platform != "win32" else [])  # 本人が用意するもの
-AIS = "claude", "codex"  # 本人が用意する、どちらか一方があればよいもの
+TOOLS = "git", *(["curl"] if sys.platform != "win32" else [])  # ユーザーが用意するもの
+AIS = "claude", "codex"  # ユーザーが用意する、どちらか一方があればよいもの
 FREE = "", "help", "install", "status", "stop", "uninstall"  # env がないか壊れていても使える操作
 AGAIN = "start で再開できます。次のログイン時にも起動します" if sys.platform != "win32" else "次にログオンしても起動しません。再開には start を実行してください"
 
 
 def personal() -> None:
     if common.inside():
-        raise Fail("この環境の会話からは操作できません。本人の端末で実行してください")
+        raise Fail("この環境の会話からは操作できません。ユーザーの端末で実行してください")
 
 
 def _configure() -> None:
@@ -201,7 +201,7 @@ def _github() -> tuple[bool, list[str]]:
 
 
 def overview() -> int:
-    """場所・ユーザー名・秘密を出さないので、そのまま貼って渡せる。"""
+    """場所・OS ユーザー名・秘密を出さないので、そのまま貼って渡せる。"""
     fine = True
     for label, part in ("ランタイム", _runtime), ("版", _versions), ("実行環境", _supplies), ("常駐", _registration), ("GitHub", _github):
         try:
@@ -232,7 +232,7 @@ def _auth() -> int:
 
 
 def _chrome(run: Callable[[], int]) -> int:
-    """本人の Chrome の登録を変えるもの。"""
+    """ユーザーの Chrome の登録を変えるもの。"""
     personal()
     return run()
 
@@ -287,14 +287,14 @@ def _parser() -> argparse.ArgumentParser:
     link = commands.add_parser("link", help="ホスト間の接続と共有鍵を管理する（link --help）")
     link.set_defaults(operation="link")  # 引数は、main でランタイムに渡す。
     browser = add(commands, "chrome", chrome.TEXTS["help"], usage).add_subparsers(metavar="操作", title="操作", required=True)
-    for name, run in (("install", lambda args: _chrome(chrome.install)), ("status", lambda args: chrome.status()),
-                      ("uninstall", lambda args: _chrome(chrome.uninstall))):
+    for name, run in (("install", lambda args: _chrome(chrome.install)), ("build", lambda args: chrome.build()),
+                      ("status", lambda args: chrome.status()), ("uninstall", lambda args: _chrome(chrome.uninstall))):
         add(browser, name, chrome.TEXTS[f"help_{name}"], run).set_defaults(operation="chrome")  # env が要る。
     screen = add(commands, "web", "localhost の画面を管理する（macOS・Windows）。操作を省くと状態と URL を表示する",
                  lambda args: _web("status")).add_subparsers(metavar="操作", title="操作")
     for name, text, run in (
-        ("start", "今のソースから画面をビルドして起動する。次回からはログイン時に自動で起動する（本人の端末のみ）", lambda args: _web("start")),
-        ("stop", "画面の配信を止め、自動起動の登録を解除する（本人の端末のみ）", lambda args: _web("stop")),
+        ("start", "今のソースから画面をビルドして起動する。次回からはログイン時に自動で起動する（ユーザーの端末のみ）", lambda args: _web("start")),
+        ("stop", "画面の配信を止め、自動起動の登録を解除する（ユーザーの端末のみ）", lambda args: _web("stop")),
         ("restart", "自動起動の登録があれば、画面をビルドし直して再起動する", lambda args: _web("restart")),
     ):
         add(screen, name, text, run).set_defaults(operation="web")  # env が要る。
@@ -302,14 +302,14 @@ def _parser() -> argparse.ArgumentParser:
     add(operator, "build", computer_use.TEXTS["help_build"], lambda args: computer_use.build())
     accounts = add(commands, "github", "AI 用の GitHub 認証を管理する（github --help）", usage).add_subparsers(metavar="操作", title="操作", required=True)
     add(accounts, "auth", "Git と gh が AI 用のトークンを使うか確認する", lambda args: _auth())
-    add(accounts, "token", "AI 用のトークンを登録・更新する（本人の端末のみ）", lambda args: _token())
+    add(accounts, "token", "AI 用のトークンを登録・更新する（ユーザーの端末のみ）", lambda args: _token())
     return parser
 
 
 def main(arguments: list[str]) -> int:
     try:
         if common.privileged():
-            raise Fail("root や管理者ではなく、ランタイムを動かすユーザーで実行してください")
+            raise Fail("root や管理者ではなく、ランタイムを動かす OS ユーザーで実行してください")
         os.environ["PATH"] = tools.ahead(os.environ["PATH"])
         link = arguments[:1] == ["link"]
         args = _parser().parse_args(arguments[:1] if link else arguments)

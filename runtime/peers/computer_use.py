@@ -2,8 +2,8 @@
 
 受ける側は、設定で受け付けるとした相手からだけ、操作プログラムに渡す（runtime/computer_use/__init__.py）。
 """
-from runtime.chrome import DRIVERS
 from runtime.computer_use.texts import OLD, UNSURE
+from runtime.owners import DRIVERS
 from .drive import Drive
 
 

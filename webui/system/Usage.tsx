@@ -46,7 +46,7 @@ function Host({ m, failed }: { m: HostUsage | null; failed: boolean }) {
   const items: readonly { name: string; v: number | null; note: string }[] = [
     { name: "CPU", v: m?.cpu ?? null, note: m ? `${m.cores} コア` : "" },
     { name: "メモリ", v: m && share(m.memory.used, m.memory.total), note: m ? of(m.memory) : "" },
-    // 一般のユーザーが使える分に対する割合（df と同じ）
+    // 一般の OS ユーザーが使える分に対する割合（df と同じ）
     { name: "ディスク", v: m && share(m.storage.used, m.storage.used + m.storage.free), note: m ? `${of(m.storage)}（残り ${sizeText(m.storage.free)}）` : "" },
   ];
   return (

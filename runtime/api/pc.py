@@ -1,13 +1,13 @@
-"""PC 操作の管理の API（/pc/）。本人だけが使える。会話と、本人と確かめられない接続は、routes.py が本文を読む前に断る。"""
+"""PC 操作の管理の API（/pc/）。ユーザーだけが使える。会話と、ユーザーと確かめられない接続は、routes.py が本文を読む前に断る。"""
 from collections.abc import Callable
 from typing import Any
 
 from runtime import Control
 from runtime.arguments import check_fields, read_query
-from runtime.chrome import Owner, Refused
-from runtime.chrome.receivers import listing, resolve
+from runtime.owners import Refused
 from runtime.pc import refused
 from runtime.pc.operations import FIELDS, QUERIES
+from runtime.receivers import listing, resolve
 from .base import Error, Waiting, decode, encode
 
 
@@ -37,39 +37,46 @@ def _run(control: Control, operation: str, number: str, given: dict[str, Any]) -
             pc.answer(number, given["revision"], given["answer"])
         case "pcChromePermissions":
             return pc.sites(profile)
+        case "pcChromeIcons":
+            return pc.site_icons(profile)
         case "pcChromeSite":
             return pc.allow_site(profile, given["site"], given["level"])
         case "pcChromeDefault":
             return pc.allow_newcomer(profile, given["level"])
         case "pcChromeLookup":
             return pc.allow_lookup(profile, given["name"], given["choice"])
+        case "pcChromeAttach":
+            return pc.allow_lookup(profile, "attach", given["choice"])
         case "pcChromeTabs":
             return pc.tabs(profile)
         case "pcChromeAssign":
             return pc.assign_tabs(profile, given["tab_ids"], _receiver(control, given["to"]))
         case "pcChromeUnstream":
             pc.stop_cast(profile, given["tab_id"])
-        case "pcWindowsPermissions":
-            return pc.apps()
-        case "pcWindowsApp":
+        case "pcComputerUsePermissions":
+            return pc.app_permits()
+        case "pcComputerUseIcons":
+            return pc.app_icons()
+        case "pcComputerUseApp":
             return pc.allow_app(given["app_id"], given["level"])
-        case "pcWindowsDefault":
+        case "pcComputerUseDefault":
             return pc.allow_new_apps(given["level"])
-        case "pcWindows":
-            return pc.windows()
-        case "pcWindowsAssign":
-            to = _receiver(control, given["to"], windowed=True)
-            if to and (owner := Owner(*to["owner"].split("/"))).host:
-                control.computer_use.welcome(owner)  # 動いている会話と分かるまで、担当を外させない。
-            return pc.assign_windows(given["window_ids"], to)
-        case "pcWindowsUnstream":
+        case "pcComputerUseLookup":
+            return pc.allow_app_lookup(given["name"], given["choice"])
+        case "pcComputerUseAttach":
+            return pc.allow_app_lookup("attach", given["choice"])
+        case "pcComputerUseApps":
+            return pc.apps()
+        case "pcComputerUseAssign":
+            return pc.assign_apps(given["window_ids"], _receiver(control, given["to"], windowed=True))
+        case "pcComputerUseUnstream":
             pc.stop_streams()
-        case _ if operation.startswith("pcBack"):
-            pc.order_back(operation.removeprefix("pcBack").lower(), given)
+        case _ if operation.startswith("pcChildSession"):
+            pc.order_child_session(operation.removeprefix("pcChildSession").lower(), given)
         case _ if operation.startswith("pcChrome"):
             pc.switch_chrome(operation.removeprefix("pcChrome").lower(), profile)
         case _:
-            pc.switch_program(operation.removeprefix("pcWindows").lower())
+            pc.switch_program(operation.removeprefix("pcComputerUse").lower())
     return None
 
 

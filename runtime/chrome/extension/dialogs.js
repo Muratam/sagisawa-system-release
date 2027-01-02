@@ -1,8 +1,8 @@
 // ページが出すダイアログ（alert・confirm・prompt・ページを離れる確認）。
 //
 // 読んで答えられるのは、デバッガーをつないでいる間に出たものだけ。後からつないでも、Chrome は出ているものを教えず、答えも受け付けない。
-// そこで、つないでいる間に出たら、閉じるまで接続を保つ（held）。閉じるのは、会話の答え・本人の答え・タブを閉じたときなど。
-// つないでいない間のものは、notice.js の知らせで種類と文だけが分かる（heard）。前に出ているタブなら本人が答えるまで止まる。
+// そこで、つないでいる間に出たら、閉じるまで接続を保つ（held）。閉じるのは、会話の答え・ユーザーの答え・タブを閉じたときなど。
+// つないでいない間のものは、notice.js の知らせで種類と文だけが分かる（heard）。前に出ているタブならユーザーが答えるまで止まる。
 // 裏のタブなら、Chrome は出さずに先へ進める（confirm はキャンセル、prompt は入力なしになる）。その分は passed に残し、操作の応答に載せる。
 import "./address.js";
 import { granted, siteOf, withdraw } from "./consent.js";
@@ -59,13 +59,13 @@ export async function finish(tabId, work) {
   }
 }
 
-// 答えを待たずに外す。ダイアログは出たまま残り、本人が答える。
+// 答えを待たずに外す。ダイアログは出たまま残り、ユーザーが答える。
 function abandon(tabId) {
   release(tabId);
   rests.forEach((rest) => rest.tabId === tabId && rest.stop());
 }
 
-// ほかに渡したとき。前の会話の操作で出たものの記録を残さない。出たままなら、本人が答える。
+// ほかに渡したとき。前の会話の操作で出たものの記録を残さない。出たままなら、ユーザーが答える。
 export function passOn(tabId) {
   abandon(tabId);
   passed.delete(tabId);
@@ -132,7 +132,7 @@ export const dialogOf = (tabId) => dialogOn(tabId) ?? (passed.has(tabId) ? form(
 // 操作を始める前に呼ぶ。
 export const forgetPassed = (tabId) => passed.delete(tabId);
 
-// 本人に見せるために、押す物の名前を覚える。
+// ユーザーに見せるために、押す物の名前を覚える。
 export const causedBy = (tabId, name) => causes.set(tabId, { name, at: Date.now() });
 
 export function refuseStopped(tabId) {
@@ -153,7 +153,7 @@ export async function untilDialog(tabId, work) {
   }
 }
 
-// ページを離れる work の間に出る確認へ、答えられるようにする。確認は、本人か本物の入力がページに触れた後にしか出ないので、そのときだけつなぐ。
+// ページを離れる work の間に出る確認へ、答えられるようにする。確認は、ユーザーか本物の入力がページに触れた後にしか出ないので、そのときだけつなぐ。
 export async function leaving({ id, url }, work) {
   const touched = async () => {
     const run = chrome.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: () => navigator.userActivation.hasBeenActive });
@@ -168,7 +168,7 @@ export async function leaving({ id, url }, work) {
 
 const text = (name) => chrome.i18n.getMessage(name);
 
-// 答えるダイアログと、答えの中身。本人に確かめることがあれば important に入れる。
+// 答えるダイアログと、答えの中身。ユーザーに確かめることがあれば important に入れる。
 // 確かめるのは、キャンセルと alert のほかのすべて。ページが確かめたいから出しているもので、文からは、害がないと判定できない。
 export function prepare(tabId, { id, accept, text: typed }) {
   const dialog = held.get(tabId);
@@ -189,7 +189,7 @@ export function prepare(tabId, { id, accept, text: typed }) {
   return { cause, answer, important: { name: text(type === "beforeunload" ? "dialog_leave" : "dialog_ok"), final: true, fields, dialog: id, print: JSON.stringify(["dialog", id, answer]) } };
 }
 
-// 答えを送る。確かめている間に本人が答えて、次のダイアログが出ていることもあるので、同じものかを直前に見る。
+// 答えを送る。確かめている間にユーザーが答えて、次のダイアログが出ていることもあるので、同じものかを直前に見る。
 export async function reply(tabId, id, answer, due) {
   if (held.get(tabId)?.id !== id) throw new Refused("no_dialog", { dialog: dialogOn(tabId) });
   await connected(tabId, (send) => within(send("Page.handleJavaScriptDialog", answer), due, "uncertain")).catch((error) => {

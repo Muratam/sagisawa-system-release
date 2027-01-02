@@ -53,7 +53,7 @@ function receiver(el, role) {
 }
 
 Object.assign(operations, {
-  attach(given) {
+  deliver(given) {
     const { entry, wait } = single(given);
     if (wait) return { wait };
     const { el, how } = receiver(entry.el, entry.role);
@@ -70,7 +70,7 @@ Object.assign(operations, {
     }
     const files = given.files.map(({ name, type, hash }) => new File(held.get(hash)?.parts ?? [], name, { type }));
     held.clear();
-    show("attach", entry.el);
+    show("deliver", entry.el);
     if (how === "drop") {
       drag(el, "dragenter", files);
       drag(el, "dragover", files);

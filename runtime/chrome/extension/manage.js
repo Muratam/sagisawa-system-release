@@ -1,21 +1,24 @@
-// 本人の画面（Web UI）からの管理のための、ランタイムとの 2 本目の接続。AI の操作の接続（background.js）と違い、停止中も張ったままにする。
+// ユーザーの画面（Web UI）からの管理のための、ランタイムとの 2 本目の接続。AI の操作の接続（background.js）と違い、停止中も張ったままにする。
 //
 // ここで受け付けるのは REQUESTS だけで、会話の操作（operations.js の OPERATIONS）は呼べない。操作の接続からも、ここのものは呼べない。電文の形は connection.py にある。
-// storage.session の manage は { host: 接続先の名前, outdated: ランタイムが古くて管理できないか }。拡張の画面に出す（status.js）。
+// こちらからランタイムに尋ねるのは、拡張の画面でユーザーが今のタブの担当を選ぶときだけ（ask）。
+// storage.session の manage は { host: 接続先の名前, receivers: 担当を選べるか, outdated: ランタイムが古くて管理できないか }。拡張の画面に出す（status.js と webui/chrome/Owner.tsx）。
 import { settleAsks, siteNamed } from "./consent.js";
 import { give } from "./handover.js";
 import { HOST } from "./host.js";
+import { readIcon, siteIcons } from "./icons.js";
 import { allowLookup, allowNewcomer, missingOf, readPermits } from "./permits.js";
 import { changeSite, readAsks, resolve } from "./review.js";
 import { readStatus } from "./status.js";
 import { readCasts, uncast } from "./stream.js";
-import { describe, owners, survey } from "./tabs.js";
+import { describe, idOf, nameOf, owners, survey } from "./tabs.js";
 import { inTurn, reasonOf, Refused } from "./turns.js";
 
 const ALARM = "manage";
 const QUICK = 5; // 1〜16 秒の間隔でつなぎ直す回数。その後は、アラームで 1 分ごと
 let port = null;
 let told = null; // 今の接続で最後に知らせた state。返事が来るまでは null
+let receivers = false; // 今の接続のランタイムが、担当の問い合わせ（ask）に答えるか。
 let failures = 0;
 let expiry; // 1 回だけの許可の期限が切れたら、知らせ直す。
 
@@ -28,28 +31,19 @@ export const readProfile = () => inTurn("profile", async () => {
   return profile;
 });
 
-// --- タブの番号 ---
-
-// 本人の画面に渡すタブの番号には、この起動の印を付ける。Chrome を開き直すと、Chrome での番号は別のタブを指す。
-const pin = chrome.storage.session.get("pin").then(async (saved) => {
-  const mark = saved.pin ?? crypto.randomUUID().slice(0, 4);
-  await chrome.storage.session.set({ pin: mark });
-  return mark;
-});
-const nameOf = async (id) => `${await pin}-${id}`;
-
-async function idOf(name) {
-  const [mark, id] = name.split("-");
-  const tab = mark === (await pin) && (await chrome.tabs.get(Number(id)).catch(() => null));
-  if (!tab) throw new Refused("gone");
-  return tab.id;
-}
+// --- タブの一覧 ---
 
 async function listTabs() {
   const found = await survey();
+  const icons = new Map(); // favIconUrl → 読んでいるアイコン。同じものは 1 回だけ読む。
+  const iconOf = ({ url, favIconUrl }) => {
+    if (!favIconUrl) return null; // 聞くと、Chrome の既定の絵が返る。
+    if (!icons.has(favIconUrl)) icons.set(favIconUrl, readIcon(url));
+    return icons.get(favIconUrl);
+  };
   return { tabs: await Promise.all(found.map(async ({ id, windowId, index, active, pinned, audible, holder, ...tab }) => {
     const { title, url } = describe(tab);
-    return { tab: await nameOf(id), title, url, window: windowId, index, active, pinned, audible: audible ?? false, holder };
+    return { tab: await nameOf(id), title, url, window: windowId, index, active, pinned, audible: audible ?? false, holder, icon: await iconOf(tab) };
   })) };
 }
 
@@ -66,7 +60,7 @@ function markOf(name, found) {
 async function readState() {
   const [{ now, detail }, asks, casts, permits, held] = await Promise.all([readStatus(), readAsks(), readCasts(), readPermits(), owners()]);
   return {
-    mode: now, detail, asks, casts: await Promise.all(casts.map(async ({ id, title, seen_at }) => ({ tab: await nameOf(id), title, seen_at }))),
+    mode: now, detail, asks, casts: await Promise.all(casts.map(async ({ id, ...cast }) => ({ tab: await nameOf(id), ...cast }))),
     missing: missingOf(permits), marks: { permissions: markOf("permissions", permits), tabs: markOf("tabs", held) },
   };
 }
@@ -102,6 +96,11 @@ const REQUESTS = {
     return {};
   },
   permissions,
+  // 許可の一覧（permissions）を待たせないように、別に読む。
+  async icons() {
+    const [{ sites }, open] = await Promise.all([readPermits(), chrome.tabs.query({})]);
+    return { sites: await siteIcons(sites.map(({ site }) => site), open) };
+  },
   async set_site({ site, level }) {
     const name = siteNamed(site);
     if (!name) throw new Refused("failed");
@@ -139,6 +138,41 @@ async function run({ manage: name, arguments: given }) {
   }
 }
 
+// --- 拡張の画面からの、今のタブの担当と、確認への答え ---
+
+const asking = new Map(); // 番号 → 返事を待っている問い合わせ
+let asked = 0;
+
+// 渡せる会話と、渡す形は、ランタイムの receivers.py が決める。
+const ask = (name, given = {}) => new Promise((resolve, reject) => {
+  if (!receivers) throw new Refused("away");
+  asking.set(++asked, { resolve, reject });
+  port.postMessage({ ask: name, number: asked, arguments: given });
+});
+
+const DESK = {
+  // holder は画面に出す形の担当。ready が偽なら変えられないので、名前（who）だけを返す。
+  async holder({ tab }) {
+    const found = (await survey()).find(({ id }) => id === tab);
+    const ready = receivers && found !== undefined;
+    return { ready, who: found?.holder?.who ?? "", holder: ready && found.holder ? await ask("holder", found.holder) : null };
+  },
+  receivers: () => ask("receivers"),
+  async assign({ tab, to }) {
+    await give([tab], await ask("receiver", { to }));
+    return DESK.holder({ tab });
+  },
+  // Web UI からの答え（REQUESTS の answer）と同じものを、同じ順番で受け付ける。ランタイムと切れている間の答えは、つながったときに届く。
+  asks: () => readAsks(),
+  answer: ({ id, revision, answer }) => resolve(id, revision, answer),
+};
+
+chrome.runtime.onMessage.addListener(({ desk, ...given }, { url }, reply) => {
+  if (!desk || url !== chrome.runtime.getURL("popup.html")) return;
+  DESK[desk](given).then((result) => reply({ result }), (error) => reply({ error: reasonOf(error).reason }));
+  return true; // 後から返す。
+});
+
 // --- 接続 ---
 
 async function connect() {
@@ -152,7 +186,11 @@ async function connect() {
     const known = told !== null;
     port = null;
     told = null;
+    receivers = false;
+    for (const { reject } of asking.values()) reject(new Refused("away"));
+    asking.clear();
     clearTimeout(expiry);
+    if (known) chrome.storage.session.get("manage").then(({ manage }) => chrome.storage.session.set({ manage: { ...manage, receivers } }));
     if (!known) probe();
     if (failures < QUICK) setTimeout(connect, 1000 * 2 ** failures++);
   });
@@ -166,10 +204,16 @@ async function probe() {
 }
 
 async function receive(opened, message) {
+  if ("answer" in message) {
+    const { resolve, reject } = asking.get(message.answer);
+    asking.delete(message.answer);
+    return "result" in message ? resolve(message.result) : reject(new Refused("failed"));
+  }
   if (!("id" in message)) {
     failures = 0;
     told ??= "";
-    await chrome.storage.session.set({ manage: { host: message.manage.name } });
+    receivers = message.manage.receivers ?? false;
+    await chrome.storage.session.set({ manage: { host: message.manage.name, receivers } });
     return tell();
   }
   const reply = await run(message);

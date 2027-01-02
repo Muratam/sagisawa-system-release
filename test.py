@@ -19,7 +19,7 @@ from typing import Any, cast
 from unittest.mock import Mock, patch
 from urllib.parse import quote
 
-from runtime import Control, platform
+from runtime import Control, files, platform
 from runtime.adaptors.agy import _check_servers as check_agy_servers
 from runtime.adaptors.agy import _sandbox, _settings
 from runtime.adaptors.base import Failure, Options, Status
@@ -346,7 +346,7 @@ class LaunchTest(_Connected):
 
 
 class NeedsUserTest(_Connected):
-    """本人の対応待ちの保存。発言や返答に残る印とは別に変わる。"""
+    """ユーザーの対応待ちの保存。発言や返答に残る印とは別に変わる。"""
 
     def setUp(self) -> None:
         super().setUp()
@@ -371,7 +371,7 @@ class NeedsUserTest(_Connected):
         self.assertEqual(self.call("POST", "self/messages", dict(to="C1", text="確認", needs_user=True), "SV1"), 202)
 
     def test_changes(self) -> None:
-        """本人の対応を求めたときに付き、本人の発言かアーカイブで消える。断られた発言や、ほかの発言では変わらない。"""
+        """ユーザーの対応を求めたときに付き、ユーザーの発言かアーカイブで消える。断られた発言や、ほかの発言では変わらない。"""
         ask, say = dict(to="C1", text="x", needs_user=True), dict(text="x")
         for lit, method, path, body, caller, code in (
             (False, "POST", "self/messages", dict(ask, to="supervisor"), "C1", 403), (False, "POST", "self/messages", dict(ask, needs_user=False), "SV1", 202),
@@ -608,7 +608,7 @@ class HostTest(_Connected):
         self.remote.serve(self.control)
         for _ in range(500):  # ファイルの読み取りは操作ループの外で進む。
             response = self.remote.next("desktop-pc", set())
-            if response is not None:
+            if response is not None and response["type"] == "response":  # コピーは、先に進みも伝える。
                 self.answer = json.loads(zlib.decompress(b64decode(str(response["data"]))))
                 return response["code"]
             sleep(0.01)
@@ -633,9 +633,47 @@ class HostTest(_Connected):
                 self.assertEqual(code, 403)
         self.assertFalse(self.control.restarting)
 
+    def copy(self, role: str, conversation: str, number: str) -> object:
+        body = json.dumps({"number": number, "path": "sub/曲.wav"}).encode()
+        return self.visit("/files/copy", method="POST", role=role, conversation=conversation, body=b64encode(body).decode())
+
+    def test_copy(self) -> None:
+        """別ホストから届くコピーは、認証済みのホストと役割で決まる場所にだけ保存し、既存のファイルを残す。"""
+        page = json.dumps({"size": 1, "version": "1", "encoding": "utf-8", "data": "a", "next_offset": 1, "more": False}).encode()
+        peers = self.calls.places.workspaces / "peers"
+        with patch.object(self.control.peers, "read", return_value=lambda: (200, page)) as read:
+            for role, conversation, number, folder, source in (
+                    ("chat", "C1", "C1", "chats/C1", "workspaces/chats/C1"), ("partner", "P1", "p1", "partners/p1", "workspaces/partners/p1"),
+                    ("reviewer", "A1", "T1", "tasks/T1", "tmp/T1"), ("", "", "", "user", "workspaces/user")):
+                for name in ("曲.wav", "曲 (1).wav"):
+                    with self.subTest(role=role, name=name):
+                        self.assertEqual(self.copy(role, conversation, number), 201)
+                        self.assertEqual(self.answer["absolute_path"], str(peers / "desktop-pc" / folder / name))
+                        self.assertIn(quote(f"sagisawa-system:/data/{source}/sub/曲.wav", safe=""), read.call_args.args[1])
+            for role, conversation, number in (("chat", "C1", "C2"), ("partner", "P1", "../x"), ("worker", "A1", "C1"), ("", "", "C1")):
+                with self.subTest(role=role, number=number):
+                    self.assertEqual(self.copy(role, conversation, number), 400)
+        self.assertEqual(sorted(path.name for path in peers.rglob("*") if path.is_file()), ["曲 (1).wav"] * 4 + ["曲.wav"] * 4)
+
+    def test_reviewer_copy(self) -> None:
+        """レビュワーが host を付けて書き込めるのは、ファイルのコピーだけ。"""
+        reviewer = self.calls._register("reviewer", "claude", "T1", http=True).id
+        allowed = list[str]()
+        with patch.object(self.control.peers, "copy"):
+            for route, methods in ROUTES.items():
+                for method in methods.keys() - {"GET"}:
+                    path = route.replace("{id}", {"jobs": "1", "tasks": "T1", "partners": "p1", "pc": "windows-k1"}.get(route.split("/")[1], "C1" if "/conversations/" in route else "0" * 32))
+                    try:
+                        host, rest, own = choose_host(self.control, method, f"/api/v1{path}?host=desktop-pc")
+                        forward(self.control, host, method, rest, b'{"path":"a","direction":"send"}', "", reviewer, own=own)
+                        allowed.append(route)
+                    except Error as error:
+                        self.assertEqual((route, error.code), (route, 403))
+        self.assertEqual(allowed, ["/files/copy"])
+
     def test_drivers(self) -> None:
         """Chrome と computer_use を操作できるのはチャットとパートナーだけ。別ホストの電文が名乗る役割は使わず、ほかの種類の経路も通さない。"""
-        tabs, windows = "/chrome/tabs", "/computer-use/windows"
+        tabs, windows = "/chrome/tabs", "/computer-use/apps"
         cases = {(kind, tabs if kind == "chrome" else windows, conversation): role for kind in ("chrome", "computer_use")
                  for conversation, role in {"C1": "chat", "P1": "partner", "SV1": "", "A1": "", "AN1": "", "": ""}.items()}
         for (kind, path, conversation), role in {**cases, ("chrome", windows, "C1"): "", ("computer_use", tabs, "C1"): ""}.items():
@@ -670,7 +708,7 @@ class HostTest(_Connected):
                     with self.subTest(route=route, caller=caller), self.assertRaises(Error) as refused:
                         dispatch(self.control, method, f"/api/v1{route}", b"{}", caller=caller)
                     self.assertEqual(refused.exception.code, 403)
-                with self.subTest(route=route), self.assertRaises(Error) as refused:  # 本人と確かめられない接続が、別のホストを指定した。
+                with self.subTest(route=route), self.assertRaises(Error) as refused:  # ユーザーと確かめられない接続が、別のホストを指定した。
                     choose_host(self.control, method, f"/api/v1{route}?host=desktop-pc", "0" * 32)
                 self.assertEqual(refused.exception.code, 403)
         handle.assert_not_called()
@@ -699,12 +737,12 @@ class HostTest(_Connected):
                 (on, ["computer_use"], {"computer_use": {"path": sys.executable, "description": "a"}}, [200, 403, 403, 403])):
             with self.subTest(chat=chat, partner=partner, commands=commands):
                 self.assertEqual(codes(chat, partner, commands), [*expected, *denied])
-        for caller, method, path in ((None, "GET", "windows"), (STRAY, "GET", "status"), ("C1", "GET", "status"), ("C1", "GET", "windows"), ("C1", "POST", "input/press"), (others[0], "POST", "input/press")):
+        for caller, method, path in ((None, "GET", "apps"), (STRAY, "GET", "status"), ("C1", "GET", "status"), ("C1", "GET", "apps"), ("C1", "POST", "input/invoke"), (others[0], "POST", "input/invoke")):
             with self.subTest(caller=caller, path=path), self.assertRaises(Error) as refused:
                 forward(self.control, "desktop-pc", method, f"/api/v1/computer-use/{path}", b"", "", caller, own=False)
             self.assertEqual(refused.exception.code, 403)
         with self.assertRaises(Error) as refused:
-            dispatch(self.control, "GET", "/api/v1/computer-use/windows", b"", caller=Guest("desktop-pc", "C1", "chat"))
+            dispatch(self.control, "GET", "/api/v1/computer-use/apps", b"", caller=Guest("desktop-pc", "C1", "chat"))
         self.assertEqual(refused.exception.code, 403)
 
     def test_browse(self) -> None:
@@ -993,7 +1031,7 @@ class BrowseTest(unittest.TestCase):
 
 
 class UserTest(unittest.TestCase):
-    """画面に出す本人の名前と画像。GitHub への通信は模擬する。"""
+    """画面に出すユーザーの名前と画像。GitHub への通信は模擬する。"""
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -1083,13 +1121,13 @@ class ReceiveTest(unittest.TestCase):
 
     def test_same_name(self) -> None:
         """名前を決めてから付けるまでに、同じ名前のファイルができても、上書きしない。"""
-        def late(name: str, taken: set[str]) -> str:
-            found = safe_name(name, taken)
+        def late(name: str, taken: set[str], first: int) -> str:
+            found = safe_name(name, taken, first)
             if not (self.folder / "a.txt").exists():
                 (self.folder / "a.txt").write_text("先")
             return found
 
-        with patch.object(chrome, "safe_name", late):
+        with patch.object(files, "safe_name", late):
             path = self.receive()["path"]
         self.assertEqual(((self.folder / "a.txt").read_text(), Path(path).read_text()), ("先", "data"))
 

@@ -5,7 +5,7 @@ using ComputerUse.Media;
 namespace ComputerUse;
 
 /// <summary>
-/// 裏の画面の取得役。操作役（Hand.cs）が起動する。別の画面の窓と音は取れないので、裏の画面の中で取り、合成役（Stage.cs）に渡す。
+/// Child Session の取得役。操作役（Hand.cs）が起動する。別の画面の窓と音は取れないので、Child Session の中で取り、合成役（Stage.cs）に渡す。
 /// 絵は、同じ GPU の共有テクスチャに写す。合成役が描く直前に「look」で尋ねるたびに、窓の状態を確かめて、最新の絵の番号を返す。音は、届くたびに別のパイプで送る（SoundPipe.cs）。
 /// GPU が失われるか、合成役の使う GPU が替わったら、取り直す。合成役との接続が切れたら終わる。
 /// </summary>
@@ -104,11 +104,11 @@ static class Feeder
     }
 }
 
-/// <summary>裏の取得役を使う側。合成役が、裏の画面の窓がある間だけ持つ。heard・hush・connected は、別のスレッドから呼ぶ。ほかは合成のスレッドだけが使う。</summary>
+/// <summary>Child Session の取得役を使う側。合成役が、Child Session の窓がある間だけ持つ。heard・hush・connected は、別のスレッドから呼ぶ。ほかは合成のスレッドだけが使う。</summary>
 sealed class Fed : IDisposable
 {
     const int Arrive = 10000;  // 取得役がつながるのを待つ時間（ミリ秒）
-    const int Patience = 50;  // 1 回の描画で、応答を待つ時間（ミリ秒）。過ぎたら、その回は裏の窓を描かない。
+    const int Patience = 50;  // 1 回の描画で、応答を待つ時間（ミリ秒）。過ぎたら、その回は Child Session の窓を描かない。
     const int Stuck = 5000;  // これだけ応答がなければ（ミリ秒）、固まったとみなす。
 
     readonly NamedPipeServerStream server, sounds;

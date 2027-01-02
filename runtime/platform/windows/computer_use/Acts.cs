@@ -12,19 +12,23 @@ namespace ComputerUse;
 sealed partial class Elements
 {
     const int Settle = 1500;  // 操作の後、変化が出るのを待つ時間（ミリ秒）
+    const int Closing = 5000;  // 窓が閉じるのを待つ時間（ミリ秒）
     const int Brief = 1500;  // 比べるために一覧を作る時間（ミリ秒）
     const int Shown = 20;  // 変化として返す部品の数
 
     const uint Invalid = 0x80070057;  // E_INVALIDARG。値を受け付けないときのほか、アプリの処理の途中の失敗でも返る。
 
-    public static readonly HashSet<string> Acts = ["press", "fill", "select", "check", "expand", "scroll"];
+    /// <summary>close は部品ではなく窓を閉じる操作で、Desk.Close だけが頼む。</summary>
+    public static readonly HashSet<string> Acts = ["invoke", "fill", "select", "check", "expand", "scroll", "close"];
 
-    /// <summary>部品を 1 つ操作し、後の状態を返す。approved は、本人が許可した内容（Important.Print）。begin は、相手に送る直前に呼ぶ。</summary>
-    public object Act(string operation, HWND window, Given given, string? approved, Action begin)
+    /// <summary>部品を 1 つ操作し、後の状態を返す。begin は、相手に送る直前に呼ぶ。</summary>
+    public object Act(string operation, HWND window, Given given, Action begin)
     {
         Surface.Alive(window);
         if (!PInvoke.IsWindowEnabled(window))
             throw new Refused("modal");
+        if (operation == "close")
+            return Close(window, begin);
         return Ask(() =>
         {
             var frame = Surface.Frame(window);
@@ -37,8 +41,6 @@ sealed partial class Elements
             uint error = 0;
             if (run is not null)
             {
-                if (Weigh(operation, window, part, given) is { } important && important.Print != approved)
-                    throw new Refused("confirm", important);
                 if (Look(part.Element.BuildUpdatedCache(request)) is var now && now.Print != part.Print)  // 調べる間に、別の物に変わったかもしれない。
                     throw new Refused("changed", new { target = Give(window, now, frame) });
                 begin();
@@ -53,6 +55,17 @@ sealed partial class Elements
                 throw new Refused("uncertain", outcome: Outcome.Unknown);
             return new { confirmed, target, changes, front = Surface.Focus() is var held && held != focus && Surface.Same(held, window) };
         });
+    }
+
+    /// <summary>窓に、閉じるよう頼む。保存の確認などが出ると閉じないので、少し待ってから、見えなくなったかを返す。強制的には終わらせない。</summary>
+    static object Close(HWND window, Action begin)
+    {
+        begin();
+        if (!PInvoke.PostMessage(window, PInvoke.WM_CLOSE, 0, 0))
+            throw new Refused("rejected");
+        bool Open() => PInvoke.IsWindowVisible(window);
+        for (var due = Environment.TickCount64 + Closing; Open() && PInvoke.IsWindowEnabled(window) && Environment.TickCount64 < due; Thread.Sleep(50)) ;
+        return new { confirmed = !Open() };
     }
 
     /// <summary>操作する部品を決める。ref なら、会話に見せたときから変わっていないことを確かめる。名前は、似た名前の別の部品を操作しないように、全体が合うものだけにする。</summary>
@@ -93,7 +106,7 @@ sealed partial class Elements
         T Pattern<T>(UIA_PATTERN_ID id) => (T)element.GetCurrentPattern(id);
         if (operation == "fill" && part.Secret)
             throw new Refused("secret");
-        if (operation is "press" or "expand" && Fronting(element))
+        if (operation is "invoke" or "expand" && Fronting(element))
             throw new Refused("front");
         if (!Able(operation, part, given))
             throw new Refused("unsupported", about());
@@ -101,7 +114,7 @@ sealed partial class Elements
             throw new Refused("disabled", about());
         switch (operation)
         {
-            case "press":
+            case "invoke":
                 return (Pattern<IUIAutomationInvokePattern>(UIA_InvokePatternId).Invoke, null);
             case "fill" when Property<bool?>(element, UIA_ValueIsReadOnlyPropertyId) == false:
                 var text = given.Text("value")!;

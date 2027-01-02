@@ -9,7 +9,7 @@ namespace ComputerUse;
 
 /// <summary>
 /// 作業プロセス（Work.cs）を、会話ごとに 1 つ動かす。期限を過ぎたら、そのプロセスだけを終わらせる。
-/// トレイ・本人の画面からの管理・ほかの会話の作業は、相手のアプリが固まっても続く。arguments は、作業プロセスの役割（Program.cs）。
+/// トレイ・ユーザーの画面からの管理・ほかの会話の作業は、相手のアプリが固まっても続く。arguments は、作業プロセスの役割（Program.cs）。
 /// marked には、作業の途中で届いた操作の位置と種類（Mark）を渡す。すぐに戻ること。
 /// </summary>
 sealed class Worker(string arguments, Action<JsonElement> marked) : Doer
@@ -18,16 +18,16 @@ sealed class Worker(string arguments, Action<JsonElement> marked) : Doer
     Process? process;
 
     /// <summary>途中で終わらせたときは、相手に送り始めていたかで、していないか不明かを分ける。</summary>
-    public override JsonElement Ask(string operation, Target target, JsonElement given, string? approved)
+    public override JsonElement Ask(string operation, Target target, JsonElement given)
     {
         var running = Running();
-        using var due = new System.Threading.Timer(_ => Kill(running), null, Within(given), Timeout.Infinite);
+        using var due = new System.Threading.Timer(_ => Kill(running), null, Within(operation, given), Timeout.Infinite);
         var clock = Stopwatch.StartNew();
         JsonElement? answer = null;
         var begun = false;
         try
         {
-            running.StandardInput.WriteLine(JsonSerializer.Serialize(new { operation, target, given, approved }));
+            running.StandardInput.WriteLine(JsonSerializer.Serialize(new { operation, target, given }));
             while (answer is null && running.StandardOutput.ReadLine() is { } line)
                 if (line == Work.Begun)
                     begun = true;
@@ -40,7 +40,7 @@ sealed class Worker(string arguments, Action<JsonElement> marked) : Doer
         if (answer is not { } found)
         {
             Stop();
-            throw new Refused(Closed ? "stopped" : clock.ElapsedMilliseconds >= Within(given) ? "stuck" : "failed", outcome: begun ? Outcome.Unknown : Outcome.Stopped);
+            throw new Refused(Closed ? "stopped" : clock.ElapsedMilliseconds >= Within(operation, given) ? "stuck" : "failed", outcome: begun ? Outcome.Unknown : Outcome.Stopped);
         }
         return Reply.Open(found);
     }

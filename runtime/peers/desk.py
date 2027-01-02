@@ -18,6 +18,7 @@ from .chrome import Chrome
 from .computer_use import ComputerUse
 from .drive import Drive
 from .link import Channel, Link, explain
+from .media import Media
 from .relay import Failed, Home, Relay
 from .remote import Remote
 from .settings import Settings
@@ -57,12 +58,13 @@ class Desk:
         self._failure = failure
         self._peers = settings.peers if settings else {}
         self._book = Book(calls.tasks.events if settings else Events())  # 設定がなければ、記録も読まない。
-        # 本人の操作と、会話のコマンドからの読み取りと、チャットとパートナーからの Chrome と computer_use の操作。どれも、つないだ相手のすべてと双方向に使う。
+        # ユーザーの操作と、会話のコマンドからの読み取りと、チャットとパートナーからの Chrome と computer_use の操作。どれも、つないだ相手のすべてと双方向に使う。
         self._home = Home(settings) if settings else None
         self._remote = Remote(settings) if settings else None
         self._drives: dict[str, Drive] = {kind.name: kind(settings, self._remote) for kind in (Chrome, ComputerUse)} if settings and self._remote else {}
         self._relays = [relay for relay in (self._home, self._remote, *self._drives.values()) if relay is not None]
         self.streaming = Streaming(self._remote) if self._remote else None
+        self.media = Media() if settings else None
         self._link = self._create_link(settings) if settings else None
         calls.peer_names, calls.host, calls.book = tuple(self._peers), self._name or "", self._book
 
@@ -72,12 +74,16 @@ class Desk:
             channels["streaming"] = self.streaming
         for relay in self._relays:
             channels[relay.name] = relay
+        if self.media is not None:
+            channels["media"] = self.media  # 大きなファイルを運ぶので、最後にする。
         link = Link(settings, channels, self)
         for relay in self._relays:
             relay.changed, relay.off = link.wake, self._book.off
         self._book.changed = self._requests.changed = link.wake
         if self.streaming is not None:
             self.streaming.changed = link.wake
+        if self.media is not None:
+            self.media.changed = link.wake
         return link
 
     # Link の Switches
@@ -95,11 +101,13 @@ class Desk:
             relay.met(peer, connected)
         if self.streaming is not None:
             self.streaming.met(peer, connected)
+        if self.media is not None:
+            self.media.met(peer, connected)
         if connected and self._requests.waits(peer):
             Thread(target=self._resume, args=(peer,), daemon=True).start()
 
     def _resume(self, peer: str) -> None:
-        """前の接続から続く、本人の許可を待つ依頼がある。相手が前の版に戻っていれば断るだけの読み取りで、版を確かめてから、答えを求める。"""
+        """前の接続から続く、ユーザーの許可を待つ依頼がある。相手が前の版に戻っていれば断るだけの読み取りで、版を確かめてから、答えを求める。"""
         assert self._remote is not None
         with suppress(Failed):
             if self._remote.wait(self._remote.read(peer, "/api/v1/permission-requests", "", None))[0] == 200:
@@ -140,8 +148,15 @@ class Desk:
         call = remote.read(peer, target, instance, sender, due=due)
         return lambda: remote.wait(call)
 
+    def copy(self, peer: str, target: str, instance: str, sender: "History | None", body: bytes) -> Callable[[], tuple[int, bytes]]:
+        """相手にこちらのファイルを取りに来てもらう依頼を積む。戻り値と断り方は read と同じ。"""
+        if (remote := self._remote) is None:
+            raise Failed(404, "この名前のホストは、設定にありません")
+        call = remote.copy(peer, target, instance, sender, body)
+        return lambda: remote.wait(call)
+
     def operate(self, peer: str, method: str, target: str, instance: str, body: bytes) -> Callable[[], tuple[int, bytes]]:
-        """相手への本人の操作を積む。呼ぶ前に、接続元を本人と確かめておく。戻り値と断り方は read と同じ。"""
+        """相手へのユーザーの操作を積む。呼ぶ前に、接続元をユーザーと確かめておく。戻り値と断り方は read と同じ。"""
         if (home := self._home) is None:
             raise Failed(404, "この名前のホストは、設定にありません")
         call = home.ask(peer, method, target, instance, body)

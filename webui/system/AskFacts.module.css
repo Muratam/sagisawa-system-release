@@ -1,0 +1,96 @@
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.facts > div {
+  display: contents;
+}
+.facts dt {
+  color: var(--ink-soft);
+}
+.facts dd {
+  margin: 0;
+}
+.final,
+.lack {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-weight: 600;
+}
+.final :is(svg),
+.lack :is(svg) {
+  margin-top: 0.2em;
+}
+.final {
+  color: var(--bad);
+}
+.lack {
+  color: var(--warn);
+}
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.content h3 {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.content dl,
+.content dd {
+  margin: 0;
+}
+.content dl {
+  display: grid;
+  gap: 8px;
+}
+.content dt {
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+}
+.content dd,
+.long {
+  white-space: pre-wrap;
+}
+.content dd[data-empty] {
+  color: var(--ink-faint);
+}
+.file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.origin {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  white-space: pre-wrap;
+}
+.none {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+/* 拡張の画面を大きく拡大したとき */
+@media (max-width: 260px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .facts div + div > dt {
+    margin-top: 4px;
+  }
+}

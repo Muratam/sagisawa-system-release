@@ -1,10 +1,10 @@
-"""実機での確認の道具。一時の環境にコードを写し、模擬の AI で動かす。AI の CLI・このコードの環境・本人の認証・常駐には触れない。
+"""実機での確認の道具。一時の環境にコードを写し、模擬の AI で動かす。AI の CLI・このコードの環境・ユーザーの認証・常駐には触れない。
 
 使い方（リポジトリ直下。Windows では py -V:3.14、ほかは python3.14）: py -V:3.14 sagisysctl\\setup\\check.py
 初めに一時の環境で実行環境（env）を作り、残りの項目もその Python と道具で動かす。このためにだけネットワークを使う。
 macOS では、端末からの起動に続けて、launchd の一時ジョブとしても動かす（終わると外す）。
 言葉を並べると、名前にどれかを含む項目だけを動かす（例: check.py 接続元 停止）。このコードの環境に今の版の env があれば、作らずに借りる。--ai を付けると、これに代えて AI の CLI を試す（check_ai.py）。最初に、使う利用枠の目安を出す。
-結果は 1 項目 1 行で出す。場所・ユーザー名・コマンドの本文は出さない。失敗があれば終了コード 1。
+結果は 1 項目 1 行で出す。場所・OS ユーザー名・コマンドの本文は出さない。失敗があれば終了コード 1。
 """
 import asyncio
 import json
@@ -47,7 +47,7 @@ CHECKER = "SF_CHECK_PID"  # 確認する側のプロセス。ランタイムの�
 SHORT = "/private/tmp" if MACOS else None  # macOS の一時フォルダは長く、ソケットの場所の上限（103 バイト）を超える。
 HALT = "halt"  # beat を止める印。項目が途中で失敗し、ランタイムが止められなかったときのため。
 SUPPLIED = "SF_CHECK_ENV"  # 一時の環境に貸す env の場所。あれば、その Python で動いている。
-AWAY = str(Path(os.environ["SystemRoot"], "System32")) if WINDOWS else "/usr/bin:/bin"  # 本人の入れた道具のない PATH
+AWAY = str(Path(os.environ["SystemRoot"], "System32")) if WINDOWS else "/usr/bin:/bin"  # ユーザーの入れた道具のない PATH
 
 
 # --- 模擬の AI。発言の「CALLS [...]」のとおりにシェル MCP を呼び、結果を返答にする ---
@@ -102,7 +102,7 @@ class Fake(Adaptor):
 
 
 def serve() -> int:
-    if not WINDOWS and not MACOS:  # 確認する側も同じ unit の中で動くので、そのセッションを、本人が別に開いた端末とみなす。
+    if not WINDOWS and not MACOS:  # 確認する側も同じ unit の中で動くので、そのセッションを、ユーザーが別に開いた端末とみなす。
         inside, session = platform.inside, getattr(os, "getsid")
         setattr(platform, "inside", lambda peer: inside(peer) and session(peer) != session(int(os.environ[CHECKER])))
         setattr(platform, "personal", lambda connection: session(platform.peer(connection)) == session(int(os.environ[CHECKER])))
@@ -194,7 +194,7 @@ def probe(name: str, *args: str) -> None:
         found = [call(address, "POST", "/self/messages", body)[0], call(address, "GET", "/conversations/C1/messages/1/steps?after=0")[0]]
         Path(args[0] + ".new").write_text(json.dumps(found))
         Path(args[0] + ".new").replace(args[0])
-    elif name == "forge":  # 本人だけの操作を試す。
+    elif name == "forge":  # ユーザーだけの操作を試す。
         time.sleep(1)  # 元のコマンドが先に終わるのを待つ。
         found = [call(HERE.api, method, path, body)[0] for method, path, body in (
             ("GET", "/tasks", b""), ("POST", "/conversations/C1/messages", b'{"text": "x"}'),
@@ -202,7 +202,7 @@ def probe(name: str, *args: str) -> None:
             ("GET", "/conversations/C1/prompt", b""), ("GET", "/conversations/C1/messages/1/steps?after=0", b""))]
         Path(args[0] + ".new").write_text(json.dumps(found))
         Path(args[0] + ".new").replace(args[0])
-    elif name == "tell":  # 起動識別子を添えた、本人の操作を試す。
+    elif name == "tell":  # 起動識別子を添えた、ユーザーの操作を試す。
         Path(args[0] + ".new").write_text(str(operate(HERE.api, "POST", args[1], {"text": "x"}, args[2])[0]))
         Path(args[0] + ".new").replace(args[0])
     elif name == "await":
@@ -217,7 +217,7 @@ def probe(name: str, *args: str) -> None:
         time.sleep(60)
     elif name == "install":
         sys.exit(supply(*args))
-    elif name == "resident":  # Windows の常駐の入口。本人の環境変数の代わりに、受け取ったものを使わせる。
+    elif name == "resident":  # Windows の常駐の入口。ユーザーの環境変数の代わりに、受け取ったものを使わせる。
         from importlib import import_module
 
         service: Any = import_module("sagisysctl.windows.service")
@@ -232,7 +232,7 @@ def probe(name: str, *args: str) -> None:
 
 
 def operate(address: Path, method: str, path: str, body: object, instance: str) -> tuple[int, Any]:
-    """起動識別子を添えた、本人の操作。"""
+    """起動識別子を添えた、ユーザーの操作。"""
     with closing(_Connection(address)) as connection:
         connection.request(method, f"/api/v1{path}", None if body is None else json.dumps(body).encode(), {
             "Content-Type": "application/json", **({INSTANCE_HEADER: instance} if instance else {})})
@@ -362,13 +362,13 @@ class Check:
 
     @property
     def env(self) -> dict[str, str]:
-        """本人の端末とみなすもの。会話のコマンドからこの道具を動かしたときの印は渡さない。"""
+        """ユーザーの端末とみなすもの。会話のコマンドからこの道具を動かしたときの印は渡さない。"""
         found = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         found.pop(ADDRESS, None)
         return found
 
     def clean(self, text: object) -> str:
-        """場所とユーザー名を結果に出さない。"""
+        """場所と OS ユーザー名を結果に出さない。"""
         shown = str(text)
         for place, name in ((self.root, "<一時>"), (CODE, "<コード>"), (Path.home(), "<ホーム>")):
             for form in (str(place), str(place).replace("\\", "\\\\"), place.as_posix()):
@@ -407,7 +407,7 @@ class Check:
         return [python, str(self.code / self.entry[0]), *self.entry[1:]], {**self.env, **extra}
 
     def launch(self, *, typed: bool = False) -> None:
-        """typed なら、Windows で本人が端末から打ったときと同じに、仮想環境の python.exe を通す。端末は、見えない別のものにする。"""
+        """typed なら、Windows でユーザーが端末から打ったときと同じに、仮想環境の python.exe を通す。端末は、見えない別のものにする。"""
         self.server = self._start(typed)
 
         def ready() -> bool:
@@ -536,7 +536,7 @@ class Check:
             except OSError as error:
                 expect("権限を絞ってください" in str(error), True)
             else:
-                raise AssertionError("ほかのユーザーが書けるのに通ります")
+                raise AssertionError("ほかの OS ユーザーが書けるのに通ります")
 
     def _listed(self) -> None:
         """macOS の ACL。0600・0700 のままでも、許可が 1 つあれば断る。拒否だけなら通す。"""
@@ -566,7 +566,7 @@ class Check:
                         run(*places)
                     except OSError:
                         continue
-                    raise AssertionError("ほかのユーザーが使えるのに通ります")
+                    raise AssertionError("ほかの OS ユーザーが使えるのに通ります")
 
     def identity(self) -> None:
         expect(self.api("GET", "/conversations/C1/messages/1/steps?after=0")[0], 200)
@@ -656,7 +656,7 @@ class Check:
         expect(json.loads(found["output"]), [202, 403])
 
     def detached(self) -> None:
-        """セッションを分け、元のコマンドが先に終わった処理。本人の操作とみなさず、記録も残さない。"""
+        """セッションを分け、元のコマンドが先に終わった処理。ユーザーの操作とみなさず、記録も残さない。"""
         if WINDOWS:
             return
         if MACOS:
@@ -677,7 +677,7 @@ class Check:
             mark = self.root / f"apart-{how}"
             found = self.run(f'{self.me} probe apart {how} late "{mark}" && {self.me} probe await "{mark}"')
             expect((how, json.loads(found["output"])), (how, wanted))
-        # OS のプログラムだけの孤児。手がかりがなくても、本人だけの操作は断る。
+        # OS のプログラムだけの孤児。手がかりがなくても、ユーザーだけの操作は断る。
         told, script = self.root / "apart-curl", self.root / "curl.sh"
         script.write_text("sleep 1\ncurl -q -s -o /dev/null -w '%{http_code}' --unix-socket \"$SAGISAWA_SYSTEM_API\" -H 'Content-Type: application/json'"
                           f" -d '{{\"text\": \"x\"}}' http://sf/api/v1/conversations/C1/messages > '{told}.new'\nmv '{told}.new' '{told}'\n")
@@ -818,7 +818,7 @@ class Check:
             wait(lambda: not any((self.data / "runtime/scripts").iterdir()))
 
     def opened(self) -> str | None:
-        """会話のコマンドが open で開いたアプリは、コマンドが終わっても止めない。本人が続けて使うことがある。"""
+        """会話のコマンドが open で開いたアプリは、コマンドが終わっても止めない。ユーザーが続けて使うことがある。"""
         app = Path(sys.base_prefix, "Resources/Python.app")  # OS に付いてこないアプリとして使う。画面には何も出ない。
         if not MACOS or not app.exists():
             return "Python.app がないため飛ばしました" if MACOS else None
@@ -891,7 +891,7 @@ class Check:
             expect((operation, "会話", self.run(f'{platform.CALL}"{entry}" {operation}')["returncode"]), (operation, "会話", code))
 
     def helper(self) -> str | None:
-        """偽の token を置き、gh のない PATH でも、git が作業コピーの中と外でそれだけを受け取る。本人の認証と常駐には触れない。"""
+        """偽の token を置き、gh のない PATH でも、git が作業コピーの中と外でそれだけを受け取る。ユーザーの認証と常駐には触れない。"""
         git = which("git")
         assert git
         project, token = self.root / "認証 repo", f"github_pat_{'x' * 30}"
@@ -945,7 +945,7 @@ class Check:
         expect((found["returncode"], found["output"]), (1, f"{RESERVED}\n"))
 
     def launcher(self) -> str | None:
-        """install manager の py は入れ物の外で動く。会話のコマンドからは断り、本人の端末からは通す。"""
+        """install manager の py は入れ物の外で動く。会話のコマンドからは断り、ユーザーの端末からは通す。"""
         if not PY:
             return "py がないため飛ばしました"
         reload = f'{" ".join(PY)} "{self.code / "runtime/main.py"}" reload'
@@ -1116,7 +1116,7 @@ class Check:
                 or "すでに起動しています".encode("cp932") in done.stderr), (1, True))
 
     def keys(self, one: "Check", two: "Check") -> None:
-        """共有鍵の操作は本人だけで、統括のコマンドも断る。値は出さない。"""
+        """共有鍵の操作はユーザーだけで、統括のコマンドも断る。値は出さない。"""
         ours, theirs = (check.root / "secrets/link/x.key" for check in (one, two))
         expect(one.main("link", "init")[0], 0)
         key = ours.read_bytes()
@@ -1261,7 +1261,7 @@ class Check:
             file.write(f"[files]\nshared = '{place}'\ndata = '{self.data}'\n")
 
     def browsed(self, check: "Check", other: "Check", name: str) -> None:
-        """会話のコマンドと本人から、手元と相手の登録したフォルダを読む。保存した設定は、次の要求から効く。"""
+        """会話のコマンドとユーザーから、手元と相手の登録したフォルダを読む。保存した設定は、次の要求から効く。"""
         def get(operation: str, path: str = "", **options: object) -> tuple[int, Any]:
             query = "".join(f"&{key}={quote(str(value))}" for key, value in {**({"path": path} if path else {}), **options}.items())
             return check.api("GET", f"/files/{operation}?host={name}{query}")
@@ -1321,9 +1321,9 @@ class Check:
         other.config.write_text(saved + policy, encoding="utf-8")
 
     def operated(self, check: "Check", other: "Check", name: str) -> None:
-        """本人の操作は、許したものだけが、相手の起動識別子を添えたときだけ届く。会話からは書き込めない。"""
+        """ユーザーの操作は、許したものだけが、相手の起動識別子を添えたときだけ届く。会話からは書き込めない。"""
         ours, theirs = (each.api("GET", "/status")[1]["instance"] for each in (check, other))
-        say, text = f"/conversations/C1/messages?host={name}", {"text": "本人から"}
+        say, text = f"/conversations/C1/messages?host={name}", {"text": "ユーザーから"}
         before = other.api("GET", "/conversations/C1/messages")[1]["items"]
         expect(check.ask("POST", say, text, by="C1")[0], 22)
         for path, instance, code in ((say, "", 409), (say, ours, 409), (f"/restart?host={name}", theirs, 403), (f"/conversations/C1/stop?host={name}", theirs, 403),
@@ -1391,7 +1391,7 @@ class Check:
             expect(web("POST", f"{base}/conversations/C1/messages", {"text": "x"}, "0" * 32)[0], 409)
 
     def hosts(self) -> None:
-        """link でつないだ 2 つのランタイムの、会話のコマンドからの互いの読み取りと、本人の互いの操作。"""
+        """link でつないだ 2 つのランタイムの、会話のコマンドからの互いの読み取りと、ユーザーによる相互の操作。"""
         with socket.create_server(("127.0.0.1", 0)) as free:
             port = free.getsockname()[1]
         shared = "key = 'x.key'\n"
@@ -1462,7 +1462,7 @@ class Check:
                 return
             for label, run in (
                 ("status と二重起動の防止", self.twice), ("会話の起動", self.begin),
-                ("接続元: 本人のコマンド", self.identity), ("ホストの計測", self.metrics), ("接続元: 会話のコマンドと拒否、日本語の送信", self.spoken),
+                ("接続元: ユーザーのコマンド", self.identity), ("ホストの計測", self.metrics), ("接続元: 会話のコマンドと拒否、日本語の送信", self.spoken),
                 ("ランタイムの操作（runtime_api）", self.requested), ("返答が終わった後の runtime_api", self.later),
                 ("接続元: 親が先に終わった子孫", self.orphan),
                 ("接続元: 入れ物の外に出た子孫", self.outside), ("接続元: セッションを分けた子孫", self.detached),
@@ -1476,7 +1476,7 @@ class Check:
                 ("接続元: py で起動したもの", self.launcher), ("イベントの配信", self.stream), ("worktree の準備と片付け", self.worktree),
                 ("再起動", self.restart), ("強制終了からの復旧", self.crash), ("Ctrl+C での終了", self.interrupt),
                 ("ログオフでの終了（模擬）", self.logoff), ("停止", self.stop), ("閲覧の迂回と除外", self.guarded), ("閲覧: 大文字小文字と濁点の形", self.spellings), ("閲覧の間の書き込みと Git", self.shared),
-                ("別のホストとの鍵・読み取り・閲覧・本人の操作", self.hosts),
+                ("別のホストとの鍵・読み取り・閲覧・ユーザーの操作", self.hosts),
             ):
                 if run == self.begin or chosen(label):
                     self.test(label, run)
@@ -1485,7 +1485,7 @@ class Check:
 
 
 class Resident(Check):
-    """常駐と同じ形。ランタイムだけの coalition で動き、確認する側はその外にいるので、本人との見分けを差し替えずに確かめる。"""
+    """常駐と同じ形。ランタイムだけの coalition で動き、確認する側はその外にいるので、ユーザーとの見分けを差し替えずに確かめる。"""
 
     def _start(self, typed: bool) -> Job:
         if isinstance(self.server, Job):
@@ -1512,7 +1512,7 @@ class Resident(Check):
         return "OS のプログラムの孤児: " + ("直前まで残っていて、ここで止まった" if before else "先に止まっていた（ここで止まることは未確認）")
 
     def told(self) -> None:
-        """host を付けた書き込みは、本人の端末からは通り、会話のコマンドと、そこから分かれて親を失った処理からは断る。"""
+        """host を付けた書き込みは、ユーザーの端末からは通り、会話のコマンドと、そこから分かれて親を失った処理からは断る。"""
         self.identity()
         instance = self.api("GET", "/status")[1]["instance"]
         say = "/conversations/C1/messages?host=me"
@@ -1523,7 +1523,7 @@ class Resident(Check):
             found = self.run(f'{self.me} probe apart {how} tell "{mark}" "{say}" {instance} && {self.me} probe await "{mark}"', by="SV1")
             expect((how, json.loads(found["output"])), (how, 403))
         expect(len(self.api("GET", "/conversations/C1/messages")[1]["items"]), before)
-        expect(self.talk("C1", text="本人"), "OK")
+        expect(self.talk("C1", text="ユーザー"), "OK")
 
     def left(self) -> str:
         """強制終了の後に残った子孫を、どのコマンドのものか分からないものも含め、次の起動で止める。"""
@@ -1557,7 +1557,7 @@ class Resident(Check):
             if self.server is None or self.server.poll() is not None:
                 return
             for label, run in (
-                ("常駐の形: 会話の起動", self.begin), ("常駐の形: 本人と会話のコマンドの見分け", self.told),
+                ("常駐の形: 会話の起動", self.begin), ("常駐の形: ユーザーと会話のコマンドの見分け", self.told),
                 ("常駐の形: セッションを分けた子孫", self.detached), ("常駐の形: AI の CLI 自身は断る", self.itself),
                 ("常駐の形: 強制終了からの復旧", self.left), ("常駐の形: 再起動", self.restart), ("常駐の形: 停止", self.finish),
             ):
@@ -1592,7 +1592,7 @@ class Entry(Check):
         expect((done.returncode, done.stdout.decode().split()), (0, ["True", "False"]))
         self.launch()
         before = self.api("GET", "/status")[1]["instance"]
-        if WINDOWS or MACOS:  # Linux では、確認する側が常駐の外（別の cgroup）にいないので、本人とみなされない。
+        if WINDOWS or MACOS:  # Linux では、確認する側が常駐の外（別の cgroup）にいないので、ユーザーとみなされない。
             expect(self.main("restart"), (0, "再起動を予約しました"))
             wait(lambda: self.api("GET", "/status")[1]["instance"] not in ("", before))
         assert self.server is not None
@@ -1605,7 +1605,7 @@ class Entry(Check):
         return "起動・再起動・停止" if WINDOWS or MACOS else "起動・停止"
 
     def personal(self) -> str:
-        """未登録の設定では、gh が OS の保管場所にある本人の token を使わず、git にも作業コピーの本人の設定が効かない。値は出さない。"""
+        """未登録の設定では、gh が OS の保管場所にあるユーザーの token を使わず、git にも作業コピーのユーザーの設定が効かない。値は出さない。"""
         shown = subprocess.run([sys.executable, "-c", "import json; from sagisysctl.shared import common; print(json.dumps(common.environment()))"],
                                cwd=self.code, env=self.env, capture_output=True, timeout=60, check=True)
         env, project = json.loads(shown.stdout), self.root / "repo"
@@ -1626,7 +1626,7 @@ class Entry(Check):
 
     def all(self) -> None:
         try:
-            for label, run in ("常駐の入口: 起動・再起動・停止", self.stand), ("常駐の入口: 未登録なら本人の GitHub 認証を使わない", self.personal):
+            for label, run in ("常駐の入口: 起動・再起動・停止", self.stand), ("常駐の入口: 未登録ならユーザーの GitHub 認証を使わない", self.personal):
                 if chosen(label):
                     self.test(label, run)
         finally:

@@ -1,4 +1,4 @@
-// ガイドカーソル（guide.js）が基準にする要素の、今の位置と、本人のクリック（Content Script）。
+// ガイドカーソル（guide.js）が基準にする要素の、今の位置と、ユーザーのクリック（Content Script）。
 //
 // 要素のある文書が自分の表示範囲での位置を測る。枠の中なら、変わるたびに 1 つ外側の文書へ伝え（guides.js が取り次ぐ）、外側は枠の位置を足して同じことをする。
 // 動いている間だけ描画に合わせて測り、落ち着いたら間隔を空ける。裏のタブでは描画と一緒に止まる。
@@ -72,8 +72,8 @@ const sights = (() => {
 
   const tell = (message) => chrome.runtime?.id && chrome.runtime.sendMessage({ guided: { id, ...message } }).catch(() => {});
 
-  // 本人のマウスかタッチのクリックか。AI の合成のクリックは isTrusted が偽で、キーで押したときのクリックには pointerType がない。
-  // デバッガー経由の AI のクリックは本人のものと見分けられないので、見張り（page.js の guard）の間は AI のものとみなす。
+  // ユーザーのマウスかタッチのクリックか。AI の合成のクリックは isTrusted が偽で、キーで押したときのクリックには pointerType がない。
+  // デバッガー経由の AI のクリックはユーザーのものと見分けられないので、見張り（page.js の guard）の間は AI のものとみなす。
   const personal = (event) => event.isTrusted && event.pointerType && !watch;
 
   function clicked(event) {

@@ -34,7 +34,7 @@ class Task:
     record: Path  # 登録した定義。スケジューラが返すものは書き換わっていて、比べられない。
 
     def definition(self) -> bytes:
-        """ログオンしている間だけ、本人の普通の権限で動く。時間の上限なし。入口まで止まったら 1 分おきに 3 回まで始め直す。"""
+        """ログオンしている間だけ、この OS ユーザーの通常の権限で動く。時間の上限なし。入口まで止まったら 1 分おきに 3 回まで始め直す。"""
         python = tools.PYTHON.with_name("pythonw.exe")
         code, output = run([_system("whoami"), "/user", "/fo", "csv", "/nh"], timeout=30)
         if code or not (user := re.search(r"S-1-[0-9-]+", output)):
@@ -74,7 +74,7 @@ exists, unregister = RUNTIME.exists, RUNTIME.unregister
 def check() -> None:
     for folder in (HERE.root, CODE, HERE.config.resolve(), tools.ENV, HERE.data, HERE.secrets):
         if not platform.secluded(folder):
-            raise Fail(f"{folder} に他のユーザーの権限があります。専用フォルダであることを確認し、通常の cmd で実行してください。\n"
+            raise Fail(f"{folder} に他の OS ユーザーの権限があります。専用フォルダであることを確認し、通常の cmd で実行してください。\n"
                        f'icacls "{folder}" /inheritance:r /grant:r "%USERDOMAIN%\\%USERNAME%:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"')
 
 

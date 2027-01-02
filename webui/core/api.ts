@@ -23,7 +23,7 @@ export function routeOf(instance: string): { base: string; headers: Record<strin
 /** この画面から起動を頼める AI。中継が受け付ける名前と同じ */
 export type Provider = "claude" | "codex" | "agy";
 /**
- * resumable は再開に必要な記録があるか（終了した会話だけ真になる。AI の側の記録が消えていれば、真でも再開できない）、writable は稼働中で画面から操作できるか（ランタイムの中で起動した会話は偽）、updated_at は発言の受付・開始・終了のうち最新の時刻（発言が無ければ null）。link は会話の識別子（再起動の後も同じで、番号が別の会話に振り直されたら違う値になる。宛先を見分けるだけで、書き込みには instance が要る）、archived はチャットの一覧での印。title はチャットと統括の最初の発言の 1 行目（発言が無ければ null。ワーカーとレビュワーではいつも null）、ending は終わり方（failed は AI の接続が自分から終わった。稼働中か不明なら null）、activity は AI の接続の様子（asleep は応答を終えて休止中のチャットで、発言を送れば自動で復帰する。waking は復帰中、awake は動作中、終了した会話は null。休止中と復帰中も running と writable は真）。needs_user は本人の確認や操作を待っているチャットか（点灯も消灯もランタイムが決める）。
+ * resumable は再開に必要な記録があるか（終了した会話だけ真になる。AI の側の記録が消えていれば、真でも再開できない）、writable は稼働中で画面から操作できるか（ランタイムの中で起動した会話は偽）、updated_at は発言の受付・開始・終了のうち最新の時刻（発言が無ければ null）。link は会話の識別子（再起動の後も同じで、番号が別の会話に振り直されたら違う値になる。宛先を見分けるだけで、書き込みには instance が要る）、archived はチャットの一覧での印。title はチャットと統括の最初の発言の 1 行目（発言が無ければ null。ワーカーとレビュワーではいつも null）、ending は終わり方（failed は AI の接続が自分から終わった。稼働中か不明なら null）、activity は AI の接続の様子（asleep は応答を終えて休止中のチャットで、発言を送れば自動で復帰する。waking は復帰中、awake は動作中、終了した会話は null。休止中と復帰中も running と writable は真）。needs_user はユーザーの確認や操作を待っているチャットか（点灯も消灯もランタイムが決める）。
  * waiting_message_ids は返答を待っている発言の番号、bad は最後に終わった返答が得られなかったか（failed は失敗、unknown は AI に渡した後の中断で結果が不明。ユーザーの中断は数えない）、left は終わった会話に残った、返答を得られなかったユーザーの発言（first は最初の 1 件）。
  * active_at は最後に出来事のあった時刻、changed_event_id は休止と復帰を除く最後の変化の番号（増えたら、履歴・添付・設定を読み直す）、started_event_id は最後の起動か再開の番号、settled は最後の設定の変更の結果（event_id はその番号）、task_id と task はワーカーとレビュワーの担当タスクの番号と内容、partner_id はパートナーの個体の id（ほかの役割では、どれも null）
  */
@@ -45,7 +45,7 @@ export type Settings = Choice & { conversation_id: string; effective: (Choice & 
 export type MessageStatus = "pending" | "completed" | "failed" | "unknown";
 /**
  * 発言の種類と参照先。ランタイムが付けるもので、送り手は metadata を直接指定できない。画面では kind で種類を見分ける。
- * kind がないのはほかの会話からの発言で、needs_user は統括が本人に確認や操作を求めている印。未知の kind の通知は、題を付けず「通知」とだけ出す。
+ * kind がないのはほかの会話からの発言で、needs_user は統括がユーザーに確認や操作を求めている印。未知の kind の通知は、題を付けず「通知」とだけ出す。
  * reply の failure と unrevived の reason では、返答が中断されたときは interrupted、返答を受け取れなかったときは lost が入る。
  * 会話の復帰に失敗したときは unrevived の reason に wake が入る。
  * job の label はコマンドの説明の写しで、表示にだけ使う。過去の履歴を変換した発言では、? の付いた項目が欠けることがある。
@@ -65,11 +65,11 @@ export type Metadata =
   | { kind: "handover"; stage: "prepare" | "ask" | "cancelled"; successor_id?: string }
   | { kind: "peer_request"; host: string; conversation_id: string }
   | { kind: "peer_reply"; host: string; conversation_id?: string; failed?: boolean };
-/** Chrome か Computer Use で本人の許可が要る操作。host は操作先のホスト、target_name はサイトかアプリ、needs は必要な許可（act は重要操作の 1 回だけ、upload はファイルを渡す、stream はタブの配信）、action は act と upload の短い説明 */
-export type Permission = { feature: "chrome" | "computer_use"; host: string; target_name: string; needs: "read" | "operate" | "act" | "upload" | "stream" | "tabs" | "history"; action: string | null };
-/** 本人の回答を待っている許可の確認。conversation_id は依頼元の会話、at はできた時刻。許可と拒否は、操作先のホストの PcAsk（request_ids にこの id があるもの）に答える */
+/** Chrome か Computer Use でユーザーの許可が要る操作。host は操作先のホスト、target_name はサイトかアプリ、needs は必要な許可（act は重要操作の 1 回だけ、upload はファイルを渡す、stream はタブの配信を始めるために拡張のアイコンを押す。tabs・history・apps・installed_apps は一覧、attach は未割当のタブかウインドウの、1 回だけの取得）、action は act と upload の短い説明か、取得の条件 */
+export type Permission = { feature: "chrome" | "computer_use"; host: string; target_name: string; needs: "read" | "operate" | "act" | "upload" | "stream" | "tabs" | "history" | "apps" | "installed_apps" | "attach"; action: string | null };
+/** ユーザーの回答を待っている許可の確認。conversation_id は依頼元の会話、at はできた時刻。許可と拒否は、操作先のホストの PcAsk（request_ids にこの id があるもの）に答える */
 export type PermissionRequest = Permission & { id: string; conversation_id: string; at: string };
-/** AI が自分の返答に付ける印。needs_user は本人の確認や操作が必要なときに付ける */
+/** AI が自分の返答に付ける印。needs_user はユーザーの確認や操作が必要なときに付ける */
 export type ResponseMetadata = { needs_user?: boolean };
 /**
  * status の unknown は、AI に渡した後に接続が切れて、処理したかどうか分からない。started_at は AI に渡した時刻（順番待ちなら null）。
@@ -93,7 +93,7 @@ export type DetailPart = { data: string; next_offset: number; more: boolean; ope
 export type Hidden = { items: { id: number; tool: string; at: string | null }[]; more: boolean };
 /** instance はランタイムの起動ごとに変わる。会話・タスク・コマンドの番号はこれと組で扱う。restarting_at は再起動を予約した時刻、partners_failure はパートナーの設定の全体を読めない理由。requests は回答を待っている許可の確認（古い順）。user は連携していなければ null。pc_revision は PC 操作の状態（getPcStatus）が変わるたびに増える番号で、この機能を知らない版のランタイムには無い */
 export type Status = { instance: string; restarting: boolean; restarting_at: string | null; supervisor: Supervisor; partners: readonly Partner[]; partners_failure: string | null; requests: readonly PermissionRequest[]; user: User | null; pc_revision?: number };
-/** 本人を表す GitHub のアカウント。icon は画像の版（無ければ null） */
+/** ユーザーを表す GitHub のアカウント。icon は画像の版（無ければ null） */
 export type User = { login: string; icon: string | null };
 /** 設定にあるパートナー（設定順）。conversation_id は今の会話（まだ無ければ null）、starting は新しい会話を用意しているか、failure はつながらない理由（無ければ null）、icon は画像の版（無ければ null） */
 export type Partner = { id: string; name: string; conversation_id: string | null; starting: boolean; failure: string | null; icon: string | null };
@@ -106,7 +106,7 @@ export type Supervisor = { front_id: string | null; front_running: boolean; hand
 /** 最終報告。supervisor_id は受け付けたときの担当（宛先）で、後で担当が替わっても変わらない。round は差し戻しを挟んだ何回目か（1 から） */
 export type Report = { supervisor_id: string; text: string; round: number };
 /**
- * 作業の条件と段階。places は登録プロジェクトと中のパス（空なら全体）、after_task_ids は先にマージまで終わるのを待つタスク、question は判断・承認を待っている内容（待っていなければ ""）、question_target はその回答を待つ相手（user は本人、supervisor は担当の統括、null は不明）。
+ * 作業の条件と段階。places は登録プロジェクトと中のパス（空なら全体）、after_task_ids は先にマージまで終わるのを待つタスク、question は判断・承認を待っている内容（待っていなければ ""）、question_target はその回答を待つ相手（user はユーザー、supervisor は担当の統括、null は不明）。
  * stage は waiting・working・reviewing・merging・delivering・done・cancelled。開始の操作をせずに進めたタスクは、進捗や報告があっても waiting のまま
  */
 export type Work = { stage: string; question: string; question_target: string | null; places: { project: string; paths: string[] }[]; after_task_ids: string[]; branch: string };
@@ -327,7 +327,7 @@ export const partPut = (instance: string, file: string, offset: number, data: st
 export const catalogPost = (instance: string, provider: string, refresh: boolean): Post => toPost("/models", instance, refresh ? { provider, refresh } : { provider });
 /** 次の交代で新しく起動する統括の AI。動いている会話は変わらない */
 export const nextPut = (instance: string, provider: string): Post => toPost("/supervisor/next", instance, { provider }, "PUT");
-/** パートナーの新しい会話を始める。前の会話は履歴に残る。応答は受付だけで、替わったかは一覧の conversation_id で見る */
+/** パートナーの新しい会話を始める。前の会話は記録に残る。応答は受付だけで、替わったかは一覧の conversation_id で見る */
 export const renewPost = (instance: string, partner: string): Post => toPost(`/partners/${encodeURIComponent(partner)}/conversation`, instance, {});
 /** 許可の確認を待つのをやめる。許可の設定は変わらない */
 export const cancelPost = (instance: string, request: string): Post => toPost(`/permission-requests/${encodeURIComponent(request)}/cancel`, instance, {});
@@ -352,7 +352,8 @@ export const cancelRequest = (instance: string, request: string) => post<Permiss
 export const archiveCall = (instance: string, id: string, archived: boolean) => post<Call>(archivePut(instance, id, archived));
 
 /** 会話が頼んだ配信。compositor は合成するホスト。tab_id と window_id は、頼んだ会話の中だけの番号 */
-export type Stream = { name: string; compositor: string; status: string; reason: string | null; windows: readonly { status: string; capture: { type: "chrome"; host: string; tab_id: number } | { type: "computer_use"; host: string; window_id: number } }[] };
+/** history は履歴の状態。前の版のホストでは、history と history_seconds がない */
+export type Stream = { name: string; compositor: string; status: string; reason: string | null; history_seconds?: number; history?: "off" | "waiting" | "recording" | "outdated"; windows: readonly { status: string; capture: { type: "chrome"; host: string; tab_id: number } | { type: "computer_use"; host: string; window_id: number } }[] };
 export const getStreams = (instance: string) => items(get<{ items: Stream[] }>("/streaming", instance));
 /** 配信の視聴。1 回目は offer なしで経路の設定（ice_servers）だけを受け取り、2 回目に offer を渡して answer を受け取る */
 export const connectStream = (instance: string, name: string, offer: string | null, signal: AbortSignal) => post<{ ice_servers: RTCIceServer[]; answer: string | null }>(toPost("/streaming/connect", instance, offer === null ? { name } : { name, offer }), signal);
@@ -375,36 +376,42 @@ export const askLimits = (instance: string, provider: string, signal: AbortSigna
 export type PcStatus = { revision: number; chrome: PcChrome; computer_use: PcComputerUse; asks: readonly PcAsk[] };
 /** supported が偽なら、この OS では使えない。profiles は今動いている Chrome で、空は、動いていないかつながるのを待っている */
 export type PcChrome = { supported: boolean; profiles: readonly PcProfile[] };
-/** manageable が偽なら前の版の拡張で、id は null。detail は接続を試している理由。missing_grants は、許可してあるのに Chrome 自体の権限がないもの（default は未設定のサイト） */
-export type PcProfile = { id: string | null; manageable: boolean; version: string; state: "connected" | "connecting" | "busy" | "off"; detail: string | null; missing_grants: readonly { kind: "site" | "default" | "history"; site?: string }[]; streams: readonly { tab_id: string; title: string; seen_at: string | null }[] };
-/** manageable は操作プログラムが管理の要求に答えられるか。偽なら back は null */
-export type PcComputerUse = { state: "unsupported" | "unassigned" | "unavailable" | "starting" | "failed" | "off" | "connected"; reason: string | null; manageable: boolean; back: PcBack | null; streams: { count: number; seen_at: string | null } };
-/** 裏の画面。visible の null は、表示中か分からない */
-export type PcBack = { state: "closed" | "signing" | "starting" | "open" | "waiting" | "failed" | "outdated" | "stuck"; visible: boolean | null; detail: string | null };
+/** manageable が偽なら前の版の拡張で、id は null のことがある。detail は接続を試している理由。missing_grants は、許可してあるのに Chrome 自体の権限がないもの（default は未設定のサイト） */
+export type PcProfile = { id: string | null; manageable: boolean; version: string; state: "connected" | "connecting" | "busy" | "off"; detail: string | null; missing_grants: readonly { kind: "site" | "default" | "history"; site?: string }[]; streams: readonly { tab_id: string; title: string; blackout?: PcBlackout | null; seen_at: string | null }[] };
+/** タブの配信を黒画面・無音にしている理由。permission は読取の許可がない、declined はサイトが「拒否」 */
+export type PcBlackout = "permission" | "declined";
+/** manageable は操作プログラムが管理の要求に答えられるか。偽なら child_session は null */
+export type PcComputerUse = { state: "unsupported" | "unassigned" | "unavailable" | "starting" | "failed" | "off" | "connected"; reason: string | null; manageable: boolean; child_session: PcChildSession | null; streams: { count: number; seen_at: string | null } };
+/** Child Session。visible の null は、表示中か分からない */
+export type PcChildSession = { state: "closed" | "signing" | "starting" | "open" | "waiting" | "failed" | "outdated" | "stuck"; visible: boolean | null; detail: string | null };
 export type PcAnswer = "deny" | "read" | "operate" | "once";
 /**
- * 操作先で本人の回答を待っている確認。host・conversation_id・name は依頼した会話（name は相手が決めた文なので、いつも文字として出す。content の中も同じ）、origin はアプリの発行元か場所、inside_sites は埋め込み枠の外側のサイト（外から順）。
+ * 操作先でユーザーの回答を待っている確認。host・conversation_id・name は依頼した会話（name は相手が決めた文なので、いつも文字として出す。content の中も同じ）、origin はアプリの発行元か場所、inside_sites は埋め込み枠の外側のサイト（外から順）。
  * 答えは choices にあるものだけ。answer が once なら許可した後、使われるのを待っていて、expires_at は期限。needs_grant は、許可したが Chrome 自体の権限がない。
  * revision は見せた内容の印で、回答に付けると、操作先が今の内容と照合する。request_ids は依頼した会話のホストの PermissionRequest の id（空なら、答えを会話に自動で届けられない）
  */
 export type PcAsk = { id: string; revision: string; feature: Permission["feature"]; profile_id: string | null; request_ids: readonly string[]; host: string; conversation_id: string; name: string; needs: Permission["needs"]; target_name: string; origin: string | null; inside_sites: readonly string[]; choices: readonly PcAnswer[]; answer: "once" | null; expires_at: string | null; needs_grant: boolean; content: PcContent | null };
-/** 確認の中身。final は元に戻せないことがある操作、omitted_count は省いた項目の数、is_partial は一部しか読めなかったか */
-export type PcContent = { action: string; final: boolean; title: string; text: string; fields: readonly { name: string; value: string }[]; omitted_count: number; is_partial: boolean; files?: readonly { name: string; size: number }[] };
+/** 確認の中身。final は元に戻せないことがある操作、omitted_count は省いた項目の数 */
+export type PcContent = { action: string; final: boolean; title: string; text: string; fields: readonly { name: string; value: string }[]; omitted_count: number; files?: readonly { name: string; size: number }[] };
 export type PcLevel = "deny" | "read" | "operate";
 export type PcDefault = "ask" | "read" | "operate";
-export type PcLookup = "tab_list" | "history";
+export type PcLookup = "tab_list" | "history" | "app_list" | "installed_apps";
 export type PcChoice = "deny" | "ask" | "always";
-/** granted は、その許可に要る Chrome 自体の権限があるか */
-export type PcSites = { default_level: PcDefault; default_granted: boolean; items: readonly { site: string; level: PcLevel; granted: boolean }[]; lookup: Readonly<Record<PcLookup, { choice: PcChoice; granted: boolean }>> };
-/** hosts は、この許可が及ぶ別のホスト */
-export type PcApps = { default_level: PcDefault; hosts: readonly string[]; items: readonly { id: string; name: string; origin: string; level: PcLevel }[] };
-/** タブとウインドウを渡せる会話。id はホスト名付き（win0:C12） */
+/** 一覧か未割当の取得の扱い。granted は、要る Chrome 自体の権限があるか */
+export type PcConsent = { choice: PcChoice; granted: boolean };
+/** サイト（site）かアプリ（app_id・name・origin）1 つの許可 */
+export type PcPermit = { level: PcLevel; site?: string; granted?: boolean; app_id?: string; name?: string; origin?: string };
+/** サイトかアプリのアイコン（data: の URL） */
+export type PcIcon = Pick<PcPermit, "site" | "app_id"> & { icon: string };
+/** Chrome か Computer Use の権限の全部。default_granted と granted は Chrome だけで、要る Chrome 自体の権限があるか。hosts は Computer Use だけで、許可が及ぶ別のホスト */
+export type PcPermits = { default_level: PcDefault; default_granted?: boolean; items: readonly PcPermit[]; lookup: Readonly<Partial<Record<PcLookup, PcConsent>>>; attach: PcConsent; hosts?: readonly string[] };
+/** タブとウインドウを渡せる会話。id はホスト名付き（laptop:C8） */
 export type PcReceiver = { id: string; host: string; conversation_id: string; name: string };
-/** holder は担当の会話（本人のものは null） */
-export type PcTab = { id: string; title: string; url: string; window_id: number; index: number; active: boolean; pinned: boolean; audible: boolean; holder: PcReceiver | null };
+/** holder は担当の会話（ユーザーのものは null） */
+export type PcTab = { id: string; title: string; url: string; window_id: number; index: number; active: boolean; pinned: boolean; audible: boolean; holder: PcReceiver | null; icon?: string | null };
 /** permission が closed のものは渡せない */
-export type PcWindow = { id: string; app: string; origin: string; title: string; back: boolean; permission: string; hidden: string | boolean | null; holder: PcReceiver | null };
-/** 渡す先が本人 */
+export type PcApp = { id: string; app_id: string; name: string; origin: string; title: string; child_session: boolean; permission: string; hidden: string | boolean | null; holder: PcReceiver | null; icon?: string | null };
+/** 渡す先がユーザー */
 export const PC_USER = "user";
 
 const pcPost = <T>(instance: string, path: string, body: object = {}) => post<T>(toPost(`/pc/${path}`, instance, body));
@@ -417,23 +424,43 @@ export const answerPcAsk = (instance: string, { id, revision }: Pick<PcAsk, "id"
 export type PcLink = "connect" | "disconnect";
 export const linkChrome = (instance: string, profile_id: string, to: PcLink) => pcPost<PcStatus>(instance, `chrome/${to}`, { profile_id });
 export const linkComputerUse = (instance: string, to: PcLink) => pcPost<PcStatus>(instance, `computer-use/${to}`);
-export const turnBack = (instance: string, to: "open" | "show" | "hide") => pcPost<PcStatus>(instance, `computer-use/back/${to}`);
-/** 裏の画面を終える。今の状態が from になければ、操作先が何もせずに断る */
-export const quitBack = (instance: string, from: readonly PcBack["state"][]) => pcPost<PcStatus>(instance, "computer-use/back/quit", { from });
+export const turnChildSession = (instance: string, to: "open" | "show" | "hide") => pcPost<PcStatus>(instance, `computer-use/child-session/${to}`);
+/** Child Session を終える。今の状態が from になければ、操作先が何もせずに断る */
+export const quitChildSession = (instance: string, from: readonly PcChildSession["state"][]) => pcPost<PcStatus>(instance, "computer-use/child-session/quit", { from });
 export const stopTabStream = (instance: string, profile_id: string, tab_id: string) => pcPost<PcStatus>(instance, "chrome/streams/stop", { profile_id, tab_id });
 export const stopAppStreams = (instance: string) => pcPost<PcStatus>(instance, "computer-use/streams/stop");
-export const getSites = (instance: string, profile_id: string) => get<PcSites>(`/pc/chrome/permissions${ofProfile(profile_id)}`, instance);
-/** level の null は設定を消す */
-export const setSite = (instance: string, profile_id: string, site: string, level: PcLevel | null) => pcPut<PcSites>(instance, "chrome/permissions/site", { profile_id, site, level });
-export const setSiteDefault = (instance: string, profile_id: string, level: PcDefault) => pcPut<PcSites>(instance, "chrome/permissions/default", { profile_id, level });
-export const setLookup = (instance: string, profile_id: string, name: PcLookup, choice: PcChoice) => pcPut<PcSites>(instance, "chrome/permissions/lookup", { profile_id, name, choice });
+/** 前の版のホストは、権限の応答に attach がなく、アプリの一覧の経路も知らない */
+const outdated = () => new SystemError("このホストの鷺沢システムの更新が必要です", 0);
+/** 権限の読み書き。item はサイトかアプリ 1 つの経路と項目の名前、more はどの書き込みにも付ける項目 */
+const permitsAt = (feature: "chrome" | "computer-use", item: "site" | "app", key: "site" | "app_id", more: object, query: string) => {
+  const put = (instance: string, part: string, body: object) => pcPut<PcPermits>(instance, `${feature}/permissions/${part}`, { ...more, ...body });
+  return {
+    get: async (instance: string) => {
+      const found = await get<Omit<PcPermits, "attach"> & { attach?: PcConsent }>(`/pc/${feature}/permissions${query}`, instance);
+      if (!found.attach) throw outdated();
+      return { ...found, attach: found.attach };
+    },
+    /** アイコンの分かるものだけ。許可より遅いことがあり、操作先が前の版なら読めない */
+    getIcons: (instance: string) => items(get<{ items: PcIcon[] }>(`/pc/${feature}/permissions/icons${query}`, instance)),
+    idOf: (x: Pick<PcPermit, "site" | "app_id">): string => x[key] ?? "",
+    /** level の null は設定を消す */
+    setItem: (instance: string, id: string, level: PcLevel | null) => put(instance, item, { [key]: id, level }),
+    setDefault: (instance: string, level: PcDefault) => put(instance, "default", { level }),
+    setLookup: (instance: string, name: PcLookup, choice: PcChoice) => put(instance, "lookup", { name, choice }),
+    setAttach: (instance: string, choice: PcChoice) => put(instance, "attach", { choice }),
+  };
+};
+export const chromePermits = (profile_id: string) => permitsAt("chrome", "site", "site", { profile_id }, ofProfile(profile_id));
+export const appPermits = permitsAt("computer-use", "app", "app_id", {}, "");
+/** アプリの許可が及ぶ別のホスト。前の版のホストでも読める */
+export const getReach = async (instance: string) => (await get<Pick<PcPermits, "hosts">>("/pc/computer-use/permissions", instance)).hosts ?? [];
 export const getTabs = (instance: string, profile_id: string) => items(get<{ items: PcTab[] }>(`/pc/chrome/tabs${ofProfile(profile_id)}`, instance));
 /** to は PcReceiver の id か PC_USER */
 export const assignTabs = (instance: string, profile_id: string, tab_ids: readonly string[], to: string) => items(pcPost<{ items: PcTab[] }>(instance, "chrome/tabs/assign", { profile_id, tab_ids, to }));
-export const getApps = (instance: string) => get<PcApps>("/pc/computer-use/permissions", instance);
-export const setApp = (instance: string, app_id: string, level: PcLevel | null) => pcPut<PcApps>(instance, "computer-use/permissions/app", { app_id, level });
-export const setAppDefault = (instance: string, level: PcDefault) => pcPut<PcApps>(instance, "computer-use/permissions/default", { level });
-export const getWindows = (instance: string) => items(get<{ items: PcWindow[] }>("/pc/computer-use/windows", instance));
-export const assignWindows = (instance: string, window_ids: readonly string[], to: string) => items(pcPost<{ items: PcWindow[] }>(instance, "computer-use/windows/assign", { window_ids, to }));
+export const getApps = (instance: string) =>
+  items(get<{ items: PcApp[] }>("/pc/computer-use/apps", instance)).catch((e: unknown) => {
+    throw asError(e).status === 404 ? outdated() : e;
+  });
+export const assignApps = (instance: string, window_ids: readonly string[], to: string) => items(pcPost<{ items: PcApp[] }>(instance, "computer-use/apps/assign", { window_ids, to }));
 /** unavailable_hosts は、今は会話を確かめられないホスト */
 export const getReceivers = (instance: string, feature: Permission["feature"]) => get<{ items: PcReceiver[]; unavailable_hosts: string[] }>(`/pc/receivers?feature=${feature}`, instance);

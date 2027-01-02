@@ -384,7 +384,7 @@ class Conversation:
         done: Callable[[], None] = lambda: None, sender: str | None = None,
         files: Sequence[File] = (), attach: Callable[[int], None] | None = None, needs_user: bool = False,
     ) -> tuple[int, Future[str]]:
-        """attach は、受け付けた発言の番号とともに確定する記録。needs_user なら、受け付けると同時にアーカイブを外し、本人の対応待ちにする。
+        """attach は、受け付けた発言の番号とともに確定する記録。needs_user なら、受け付けると同時にアーカイブを外し、ユーザーの対応待ちにする。
 
         notification はほかの会話やランタイムからの発言。AI に渡す直前に見出しと注記を付ける。返答が届いたら done を呼ぶ。
         """

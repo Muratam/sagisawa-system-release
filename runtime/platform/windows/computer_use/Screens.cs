@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace ComputerUse;
 
-/// <summary>窓のある画面。本人の画面（Here）と裏の画面（Back.cs）があり、許可と担当（Desk.cs）はどちらも同じに扱う。</summary>
+/// <summary>窓のある画面。ユーザーの画面（Here）と Child Session（ChildSession.cs）があり、許可と担当（Desk.cs）はどちらも同じに扱う。</summary>
 interface IScreen
 {
     /// <summary>今ある窓。手前から順。</summary>
@@ -29,10 +29,10 @@ abstract class Doer : IDisposable
     protected bool Closed => closed;
 
     /// <summary>1 つの処理の期限（ミリ秒）。</summary>
-    public virtual int Within(JsonElement given) => Usual(given);
+    public virtual int Within(string operation, JsonElement given) => Usual(operation, given);
 
     /// <summary>作業プロセスの期限（ミリ秒）。待つ指定があれば、その分を足す。</summary>
-    protected static int Usual(JsonElement given) => 12000 + new Given(given).Number("timeout_ms", new Given(given).Flag("still") ? Given.Still : 0);
+    protected static int Usual(string operation, JsonElement given) => 12000 + new Given(given).Number("timeout_ms", operation == "wait" ? Given.Wait : new Given(given).Flag("still") ? Given.Still : 0);
 
     /// <summary>この会話の順番を取って行う。調べてから実行するまでの間に、同じ会話の別の要求を挟ませない。止められたら、順番を待っていた分も断る。</summary>
     public T InTurn<T>(Func<T> work)
@@ -49,13 +49,13 @@ abstract class Doer : IDisposable
         }
     }
 
-    /// <summary>作業プロセスの応答を、そのまま返す。InTurn の中で呼ぶ。approved は、本人が 1 回だけ許可した内容。</summary>
-    public abstract JsonElement Ask(string operation, Target target, JsonElement given, string? approved);
+    /// <summary>作業プロセスの応答を、そのまま返す。InTurn の中で呼ぶ。</summary>
+    public abstract JsonElement Ask(string operation, Target target, JsonElement given);
 
     public virtual void Dispose() => closed = true;
 }
 
-/// <summary>本人の画面。マウスとキーの実入力は、ここでは行わない（Input.cs）。</summary>
+/// <summary>ユーザーの画面。マウスとキーの実入力は、ここでは行わない（Input.cs）。</summary>
 sealed class Here : IScreen
 {
     readonly Sights sights = new();

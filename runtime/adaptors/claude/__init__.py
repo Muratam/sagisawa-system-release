@@ -286,7 +286,7 @@ class Claude(Adaptor):
             found = json.loads(query([platform.program("claude", _PACKED), "auth", "status"], timeout=10, cwd=scratch()).stdout)
         except (OSError, ValueError, subprocess.SubprocessError):
             return ""
-        return ("ログインしていません。ランタイムと同じユーザーの端末で claude auth login を実行してください"
+        return ("ログインしていません。ランタイムと同じ OS ユーザーの端末で claude auth login を実行してください"
                 if isinstance(found, dict) and found.get("loggedIn") is False else "")
 
     @classmethod

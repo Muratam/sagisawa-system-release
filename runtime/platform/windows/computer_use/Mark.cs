@@ -17,7 +17,7 @@ sealed partial class Elements
     /// <summary>部品の操作（Acts）の見せ方。ないものは見せない。</summary>
     static readonly Dictionary<string, Gesture> Gestures = new()
     {
-        ["press"] = Gesture.Click, ["check"] = Gesture.Click, ["select"] = Gesture.Move, ["expand"] = Gesture.Move, ["fill"] = Gesture.Enter,
+        ["invoke"] = Gesture.Click, ["check"] = Gesture.Click, ["select"] = Gesture.Move, ["expand"] = Gesture.Move, ["fill"] = Gesture.Enter,
     };
 
     /// <summary>部品の操作を知らせる。マウスは使わないので、位置は部品の見えている所の真ん中とする。見えていなければ知らせない。</summary>

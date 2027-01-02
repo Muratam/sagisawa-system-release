@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace ComputerUse;
 
 /// <summary>
-/// 裏の取得役から合成役へ、音だけを送る片方向のパイプ。1 個は、音の元のプロセス、続く音のバイト数、音。0 バイトなら、ためた分を捨てる合図。
+/// Child Session の取得役から合成役へ、音だけを送る片方向のパイプ。1 個は、音の元のプロセス、続く音のバイト数、音。0 バイトなら、ためた分を捨てる合図。
 /// 電文のパイプ（Pipes）は、両方向に使えるように非同期で開くので、読み書きが .NET の共用のスレッドを待ち、負荷が高いと 1 秒近く遅れる。音は待てないので分ける。
 /// </summary>
 static class SoundPipe

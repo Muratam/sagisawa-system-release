@@ -5,19 +5,24 @@ from runtime.shape import Shape, answer, rename
 
 from .operations import ACTS, TOUCHES
 
-_GIVEN = {"window_id": "window", "destination": "to", "hold_keys": "hold"}
+_GIVEN = {"window_id": "window", "window_ids": "windows", "target_id": "target", "destination": "to", "hold_keys": "hold"}
 _NAMED = {"window": "id"}
 _WINDOW: Shape = {**_NAMED, "related": ("related", _NAMED)}
 _REST = {"next": "next_offset"}
 _ANSWERS = dict[str, Shape]({
-    "windows": {"windows": ("items", _WINDOW), "back": "back_state"},
+    "apps": {"apps": ("items", {**_WINDOW, "target": "target_id"}), "child_session": "child_session_state"},
     "attach": _WINDOW,
-    "release": {"window": "window_id"},
-    "start": {"windows": ("windows", _WINDOW)},
+    "handover": {"windows": ("windows", {"window": "window_id"})},
+    "close": {"window": "window_id"},
+    "installed": {"apps": ("items", {"barred": "barred_reason"}), "next": "next_cursor", "child_session": "child_session_state"},
+    "open": {"apps": ("items", _WINDOW), "already": "already_running"},
     "snapshot": _REST,
-    "read": _REST,
+    "text": _REST,
+    "find": _REST,
+    "wait": _WINDOW,
+    "batch": {"window": "window_id"},
     **dict.fromkeys((*ACTS, *TOUCHES), {"changes": ("change", {"more": "more_count"}), "opened": ("opened", _NAMED)}),
-    "refused": {"action": "confirmation", "back": "back_state"},
+    "refused": {"child_session": "child_session_state", "opened": ("opened", _NAMED)},
 })
 
 

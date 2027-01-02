@@ -1,13 +1,14 @@
 // タブの担当。規則は 1 つで、タブが今入っている「管理しているグループ」の会話が、そのタブの担当になる。
 //
-// 本人がグループに入れる・外す・別のグループに移すのも、会話の操作（handover）も、本人の画面からの変更（manage.js）も、まずグループを動かし、follow で記録を合わせる。
-// Chrome は、誰が動かしたかを教えない。会話の操作では自分のタブを番号で指定するので、会話が本人やほかの会話のタブを動かすことはない。
+// ユーザーがグループに入れる・外す・別のグループに移すのも、会話の操作（handover・attach）も、ユーザーの画面からの変更（manage.js）も、まずグループを動かし、follow で記録を合わせる。
+// Chrome は、誰が動かしたかを教えない。handover では自分のタブを番号で指定し、attach は未割当のタブだけをユーザーの許可を得て動かすので、ほかの会話のタブを動かすことはない。
 // グループから出た時点で、元の会話は使えなくなる（tabs.js の find）。途中の操作が終わるのを待ち、記録や確認待ちを片付けてから、移った先が使えるようにする。
-import { forget } from "./consent.js";
+import { forget, lookUp } from "./consent.js";
 import { passOn } from "./dialogs.js";
 import { endGuide } from "./guides.js";
+import { recheckInstructions } from "./instruct.js";
 import { drop } from "./network.js";
-import { arrange, numberIn, own, places, record, regroup, strays, turnOf } from "./tabs.js";
+import { arrange, describe, idOf, numberIn, own, places, record, regroup, strays, survey, turnOf, usable } from "./tabs.js";
 import { inTurn, Refused } from "./turns.js";
 import { drop as dropView } from "./viewport.js";
 
@@ -23,15 +24,16 @@ const idle = async (ids) => inTurn((await strays(ids)).flatMap(({ held }) => hel
 const follow = (ids) => arrange(async () => {
   const found = await strays(ids);
   for (const { id, held } of found) {
-    if (!held.length) continue; // 本人のタブには、片付けるものがない。
+    await forget(id);
+    if (!held.length) continue; // ユーザーのタブには、ほかに片付けるものがない。
     drop(id);
     dropView(id);
     passOn(id);
     endGuide(id);
     unveil(id); // ダイアログなどで止まっていると応答しないので、待たない。
-    await forget(id);
   }
   await record(found);
+  await recheckInstructions();
 });
 
 export const handover = {
@@ -47,11 +49,32 @@ export const handover = {
     const given = await Promise.all(ids.map((id) => (to ? numberIn(to.owner, id) : null)));
     return { to: to?.who ?? null, tabs: numbers.map((tab, at) => ({ tab, number: given[at] })) };
   },
+
+  // 未割当のタブを担当する。target は全タブ一覧の番号。もう担当していれば、そのまま返す。サイトの許可は、ここでは尋ねない。
+  async attach(owner, { target, who, title: name }, turn) {
+    const id = await idOf(target);
+    const tab = (await survey()).find((each) => each.id === id);
+    if (!tab) throw new Refused("gone"); // シークレットなど、一覧に出ないもの
+    if (!usable(tab)) throw new Refused("closed");
+    const now = (await places([id]))[0]?.now;
+    if (now && now !== owner) throw new Refused("held");
+    if (!now) {
+      const { title, url } = describe(tab);
+      await lookUp("attach", target, [["lookup_target", target]], { owner, who, place: id, request: turn.request }, () => [["lookup_title", title], ["lookup_url", url]]);
+      await turn.check();
+      await regroup([id], { owner, who, title: name }, true);
+    }
+    await settle([id]);
+    const number = await numberIn(owner, id);
+    const found = number && (await chrome.tabs.get(id).catch(() => null));
+    if (!found) throw new Refused("gone"); // 移す間に、ユーザーが閉じたか外した。
+    return describe({ ...found, number });
+  },
 };
 
-// 本人が選んだタブ（ids）を渡す。to が null なら本人に戻す。元の会話の操作を待たずにグループを移すので、続きの操作はそこで断られる。
+// ユーザーが選んだタブ（ids）を渡す。to が null ならユーザーに戻す。元の会話の操作を待たずにグループを移すので、続きの操作はそこで断られる。
 export async function give(ids, to) {
-  const moving = (await places(ids)).filter(({ now }) => now !== (to?.owner ?? null)).map(({ id }) => id); // 本人が自分で作ったグループは崩さない。
+  const moving = (await places(ids)).filter(({ now }) => now !== (to?.owner ?? null)).map(({ id }) => id); // ユーザーが自分で作ったグループは崩さない。
   if (moving.length) await regroup(moving, to);
   await settle(ids);
 }

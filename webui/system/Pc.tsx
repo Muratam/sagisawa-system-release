@@ -2,10 +2,10 @@
  * 右の欄の「PC 操作」: 全部のホストの Chrome と Computer Use（連携中）、配信中、確認待ち。連携中の行では接続と停止だけができ、行を押すと、状態の説明と設定を左の会話の場所（PcSettings.tsx）に開く。操作と終了の確認は PcDialog.tsx で開く。
  * 会話・ページの題名と確認の内容は相手が決めた文なので、いつも文字として出す
  */
-import { answerPcAsk, getStreams, linkChrome, linkComputerUse, stopAppStreams, stopTabStream, type PcAnswer, type PcAsk, type PcBack, type PcComputerUse, type PcLink, type PcStatus, type Stream } from "../core/api.ts";
+import { answerPcAsk, getStreams, linkChrome, linkComputerUse, stopAppStreams, stopTabStream, type PcAnswer, type PcAsk, type PcChildSession, type PcComputerUse, type PcLink, type PcStatus, type Stream } from "../core/api.ts";
 import { awaitedAsks, needsWord } from "../core/model.ts";
 import type { Pc } from "../core/pc.ts";
-import { pcSettingsId, pcSettingsOf, type PcFeature } from "../core/session.ts";
+import { pcSettingsId, pcSettingsOf, type PcFeature } from "../core/place.ts";
 import { Button } from "../shared/components/Button.tsx";
 import { HostTag } from "../shared/components/Identity.tsx";
 import { Lamp } from "../shared/components/Status.tsx";
@@ -14,7 +14,7 @@ import { useHeld } from "../shared/useHeld.ts";
 import { clockWhen } from "./chats.ts";
 import { useMinute } from "./Lists.tsx";
 import { canAct, isCut, pressable, whyNot, type Host } from "./parts.tsx";
-import { BACK_LOOKS, FEATURES, LASTING, WITH_STREAM, answerWord, chromeLook, computerUseLook, denyNote, whoWord, type Look } from "./pcTexts.ts";
+import { APP_PERMISSIONS, BLACKOUT_WORDS, CHILD_SESSION_LOOKS, FEATURES, LASTING, LIVE_WORD, answerWord, chromeLook, computerUseLook, denyNote, whoWord, type Look } from "./pcTexts.ts";
 import { useLoaded } from "./usePcData.ts";
 import s from "./system.module.css";
 import p from "./pc.module.css";
@@ -40,8 +40,8 @@ export const chromeOf = (status: PcStatus | null, id: string) => {
   const list = profilesOf(status);
   return list.find((x) => (x.id ?? "") === id) ?? (id ? undefined : list[0]);
 };
-/** 裏の画面の中でアプリが動いているかもしれず、終えるときに確かめる状態 */
-export const MADE: readonly PcBack["state"][] = ["starting", "open", "waiting", "failed", "stuck"];
+/** Child Session の中でアプリが動いているかもしれず、終えるときに確かめる状態 */
+export const MADE: readonly PcChildSession["state"][] = ["starting", "open", "waiting", "failed", "stuck"];
 export const askKey = (id: string) => `ask:${id}`;
 /** 読めているのに最新と確かめられないか */
 const isStale = (host: Host): boolean => !isCut(host) && !!host.pc.state.error;
@@ -59,7 +59,7 @@ export function PcPane({ hosts, onView, ...to }: { hosts: readonly Host[]; onVie
   const now = useMinute();
   const streams = useStreams(hosts, now);
   // 上の欄の行や配信の見出しが増減すると下のボタンがずれるので、全部のホストの分と、後から届く配信の名前を入れる
-  const held = useHeld([...hosts.map(shapeOf), ...streams.map((x) => `${x.name}:${x.rows.length}`)].join(" "));
+  const held = useHeld([...hosts.map(shapeOf), ...streams.groups.map((x) => `${x.name}:${x.rows.length}`), `history:${streams.kept.length}`].join(" "));
   const known = list.every((h) => h.pc.state.status || h.pc.state.old);
   return (
     <div className={p.pane}>
@@ -75,7 +75,7 @@ export function PcPane({ hosts, onView, ...to }: { hosts: readonly Host[]; onVie
           <p className={p.note}>PC操作を使えるホストはありません。</p>
         )}
       </section>
-      <Streams hosts={hosts} groups={streams} held={held} now={now} />
+      <Streams hosts={hosts} {...streams} held={held} now={now} />
       <section className={p.group} aria-label="確認待ち">
         <h3 className={p.title}>
           確認待ち
@@ -100,7 +100,7 @@ export function Failed({ pc, name }: { pc: Pc; name: string }) {
       <Icon name={x.unsure ? "question" : "warn"} className={p.mark} />
       <span>
         {x.text}
-        {x.reason === "child_sessions" ? <span className={p.more}>docs/computer_use.md の「子セッションが無効なとき」に沿って設定してください。</span> : null}
+        {x.reason === "child_session_disabled" ? <span className={p.more}>docs/computer_use.md の「子セッションが無効なとき」に沿って設定してください。</span> : null}
       </span>
       <button type="button" className={p.close} aria-label="知らせを閉じる" onClick={() => pc.clear(name)}>
         <Icon name="close" />
@@ -145,7 +145,7 @@ function AskCard({ host, ask, held, onView }: { host: Host; ask: PcAsk; held: bo
           {ask.needs_grant ? <span className={p.warn}>Chrome での許可が必要です。</span> : null}
           {ask.feature === "computer_use" && (ask.needs === "read" || ask.needs === "operate") ? (
             <span className={p.sub}>
-              {WITH_STREAM}この PC が操作を受け付ける別のホストの会話も対象です。
+              {APP_PERMISSIONS}この PC が操作を受け付ける別のホストの会話も対象です。
             </span>
           ) : null}
           {denyNote(ask) ? <span className={p.sub}>{denyNote(ask)}</span> : null}
@@ -184,12 +184,12 @@ export function StateNotes({ host, cut }: { host: Host; cut: string }) {
   );
 }
 
-/** 一覧の Computer Use の見せ方。裏の画面に対処が要るときは、悪いほうの色に合わせて、その様子も添える */
+/** 一覧の Computer Use の見せ方。Child Session に対処が要るときは、悪いほうの色に合わせて、その様子も添える */
 const appsLook = (x: PcComputerUse): Look => {
-  const { back } = x;
+  const childSession = x.child_session;
   const look = computerUseLook(x);
-  const { tone, word } = back ? BACK_LOOKS[back.state] : look;
-  return back && (tone === "warn" || tone === "bad") ? { tone: look.tone === "bad" ? "bad" : tone, word: `${look.word}、裏の画面: ${word}` } : look;
+  const { tone, word } = childSession ? CHILD_SESSION_LOOKS[childSession.state] : look;
+  return childSession && (tone === "warn" || tone === "bad") ? { tone: look.tone === "bad" ? "bad" : tone, word: `${look.word}、Child Session: ${word}` } : look;
 };
 
 /** 1 つのホストの対象を 1 行ずつ。どれもアイコン・ランプ・名前・ホストの印と、右端の接続か停止のボタンだけで、ボタンのほかを押すと左に設定を開く。状態の文は読み上げと、なぞったときに出す。まだ何も読めていないホストは、理由を 1 行で出す */
@@ -280,7 +280,10 @@ const namesOf = (streams: readonly Stream[], host: string, tabs: number, mixes: 
   return { tab: streams.filter((x) => tabs > 0 && used(x) === tabs).map((x) => x.name), mix: mixed.length === mixes ? mixed.map((x) => x.name) : [] };
 };
 
-/** 配信中のタブと合成を、配信の名前ごとに分けたもの。複数の配信が使うものは、名前を並べた 1 つの組に入れて行を重ねない。名前が分からないもの（name は ""）は最後 */
+/** 履歴の状態の説明 */
+const KEPT = { off: () => "残さない", waiting: () => "記録待ち（共有確認中・切断中）", recording: (x: number) => `記録中（直近 ${x} 秒）`, outdated: () => "合成ホストの更新が必要" } as const;
+
+/** 配信中のタブと合成を、配信の名前ごとに分けたものと、履歴を答えた配信。複数の配信が使うものは、名前を並べた 1 つの組に入れて行を重ねない。名前が分からないもの（name は ""）は最後 */
 function useStreams(hosts: readonly Host[], now: number) {
   const found = hosts.map((host) => {
     const { status } = host.pc.state;
@@ -294,16 +297,19 @@ function useStreams(hosts: readonly Host[], now: number) {
   const rows = found.flatMap(({ host, tabs, mix }) => {
     const names = namesOf(data ?? [], host.name, tabs.length, mix.count);
     return [
-      ...tabs.map((x) => ({ host, key: `stream:${x.id}/${x.tab_id}`, count: 1, icon: "globe" as const, names: names.tab, title: x.title || "題名のないタブ", from: x.profile, seen: x.seen_at, send: (at: string) => stopTabStream(at, x.id, x.tab_id) })),
-      ...(mix.count ? [{ host, key: "stream:apps", count: mix.count, icon: "monitor" as const, names: names.mix, title: `合成中 ${mix.count} 件`, from: "", seen: mix.seen_at, send: stopAppStreams }] : []),
+      ...tabs.map((x) => ({ host, key: `stream:${x.id}/${x.tab_id}`, count: 1, icon: "globe" as const, names: names.tab, title: x.title || "題名のないタブ", blackout: x.blackout ?? null, from: x.profile, seen: x.seen_at, send: (at: string) => stopTabStream(at, x.id, x.tab_id) })),
+      ...(mix.count ? [{ host, key: "stream:apps", count: mix.count, icon: "monitor" as const, names: names.mix, title: `合成中 ${mix.count} 件`, blackout: undefined, from: "", seen: mix.seen_at, send: stopAppStreams }] : []),
     ];
   });
   const groups = Map.groupBy(rows, (x) => [...x.names].sort().join("、"));
-  return [...groups].map(([name, rows]) => ({ name, rows })).sort((a, b) => Number(!a.name) - Number(!b.name));
+  return {
+    groups: [...groups].map(([name, rows]) => ({ name, rows })).sort((a, b) => Number(!a.name) - Number(!b.name)),
+    kept: any ? (data ?? []).flatMap(({ name, compositor, history, history_seconds = 0 }) => (history ? [{ name, compositor, text: KEPT[history](history_seconds) }] : [])) : [],
+  };
 }
 
-/** 配信中のタブとアプリ。タブは止めると配信の許可も取り消され、アプリは別のホストからの依頼分も含めて、その PC で合成中のものがすべて止まる */
-function Streams({ hosts, groups, held, now }: { hosts: readonly Host[]; groups: ReturnType<typeof useStreams>; held: boolean; now: number }) {
+/** 配信中のタブとアプリ。タブを止めてもサイトの許可は残り、アプリは別のホストからの依頼分も含めて、その PC で合成中のものがすべて止まる */
+function Streams({ hosts, groups, kept, held, now }: { hosts: readonly Host[] } & ReturnType<typeof useStreams> & { held: boolean; now: number }) {
   const failed = hosts.flatMap((host) => Object.keys(host.pc.state.failed).filter((key) => key.startsWith("stream:")).map((key) => <Failed key={`${host.sys.machine}/${key}`} pc={host.pc} name={key} />));
   if (!groups.length && !failed.length) return null;
   return (
@@ -320,6 +326,7 @@ function Streams({ hosts, groups, held, now }: { hosts: readonly Host[]; groups:
               <li key={`${x.host.sys.machine}/${x.key}`} className={p.row} title={[x.title, x.from].filter(Boolean).join("\n")}>
                 <Icon name={x.icon} className={s.agentIcon} />
                 <bdi className={`${p.name} ${p.clip}`}>{x.title}</bdi>
+                {x.blackout === undefined ? null : <span className={`${p.sub} ${x.blackout ? p.dark : ""}`}>{x.blackout ? BLACKOUT_WORDS[x.blackout] : LIVE_WORD}</span>}
                 <HostTag name={x.host.name} down={isCut(x.host)} />
                 <Seen at={x.seen} now={now} />
                 <Act small host={x.host} name={x.key} what="配信を停止" held={held} send={x.send}>
@@ -330,15 +337,28 @@ function Streams({ hosts, groups, held, now }: { hosts: readonly Host[]; groups:
           </ul>
         </div>
       ))}
+      {kept.length ? (
+        <div>
+          <h4 className={p.stream}>配信の履歴（映像と音声）</h4>
+          <ul className={p.list}>
+            {kept.map((x) => (
+              <li key={`${x.compositor}/${x.name}`} className={p.row}>
+                <bdi className={p.name}>{x.name}</bdi>
+                <span className={p.sub}>{x.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-/** AI が配信を最後に見た時刻（視聴を始めたか、1 コマを取得した）。まだなら何も出さない */
+/** AI が最後に視聴を始めたか、映像や音声を取得した時刻。まだなら何も出さない */
 function Seen({ at, now }: { at: string | null; now: number }) {
   const when = clockWhen(at, now);
   if (!at || !when) return null;
-  const label = `AI が最後に見た時刻（1 コマの取得か視聴の開始） ${when}`;
+  const label = `AI が最後に視聴を始めたか、映像や音声を取得した時刻 ${when}`;
   return (
     <time className={`${p.sub} ${p.seen}`} dateTime={at} title={label} aria-label={label}>
       {when}

@@ -6,7 +6,6 @@ import { KEEP, callKey, diffOf, isPartner, isReplaced, isWorker, partnerOf, prov
 import { canAct, whyNot, type System } from "./parts.tsx";
 import { Fetching, ModelPick } from "./Settings.tsx";
 import { Dock } from "./Dock.tsx";
-import { ReadPast } from "./Lists.tsx";
 import { Lost, Write } from "./Talk.tsx";
 import { FIRST, partnerId } from "../core/session.ts";
 import s from "./system.module.css";
@@ -43,8 +42,6 @@ export function Stopped({ sys, call }: { sys: System; call: Call | null }) {
   const stuck = none && isDown(sys, call) && (!call || (!!state.capabilities && !!resumeBlock(call, state.capabilities)));
   // 再開は受け付けられたのに、発言の前に接続が終わった
   const fell = !!call && !call.running && state.resumed[call.id] === call.message_count && state.acting !== call.id;
-  // 過去の統括を再開すると、表を引き継げる
-  const others = stuck && state.calls.some((c) => c.role === "supervisor" && c.id !== call?.id && !c.running && !resumeBlock(c, state.capabilities));
   if (past && !failed && !files && !draft?.trim()) return null;
   return (
     <div className={s.banner}>
@@ -56,7 +53,6 @@ export function Stopped({ sys, call }: { sys: System; call: Call | null }) {
       )}
       {past || (call && (isWorker(call) || replaced)) ? null : call ? <Resume key={callKey(call)} sys={sys} call={call} fell={fell} /> : null}
       {partner && !replaced ? <div className={s.bannerRow}><Renew sys={sys} p={partner} /></div> : null}
-      {stuck ? <ReadPast sys={sys} /> : null}
       {stuck && lead.start_failure ? (
         <>
           {lead.start_failure.split("\n").map((line) => (
@@ -64,7 +60,7 @@ export function Stopped({ sys, call }: { sys: System; call: Call | null }) {
           ))}
           <p>使えるようになると、統括が自動で始まる。</p>
         </>
-      ) : stuck ? <p>{serverHelp(call)}{others ? "「履歴」の「統括」から、過去の統括を再開してもよい。" : ""}</p> : null}
+      ) : stuck ? <p>{serverHelp(call)}</p> : null}
       {failed ? (
         <p className={s.bad} role="alert">
           {failed}
@@ -86,7 +82,7 @@ export const Unlinked = ({ sys, p }: { sys: System; p: Partner }) => (
   </div>
 );
 
-/** パートナーの新しい会話を始めるボタン。押すとすぐ始まり、今の会話は履歴に残る */
+/** パートナーの新しい会話を始めるボタン。押すとすぐ始まり、今の会話は記録に残る */
 export function Renew({ sys, p }: { sys: System; p: Partner }) {
   const { state, renewTalk } = sys;
   const busy = p.starting || state.acting === partnerId(p.id);

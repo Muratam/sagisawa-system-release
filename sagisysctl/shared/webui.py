@@ -30,7 +30,7 @@ _OUTPUT = {"web": "webui/dist/web", "chrome": "runtime/chrome/extension/dist"}  
 _USED = {"web": PLACE / "web", "chrome": CODE / _OUTPUT["chrome"]}
 _ENTRY = {"web": "index.html", "chrome": "popup.js"}
 _SOURCES = "webui", "runtime/chrome/extension"
-# 本人の設定で、取得先やビルドの結果が変わらないようにする。
+# ユーザーの設定で、取得先やビルドの結果が変わらないようにする。
 _FOREIGN = "NODE_", "NPM_"
 
 

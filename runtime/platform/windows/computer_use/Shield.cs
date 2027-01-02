@@ -6,13 +6,13 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace ComputerUse;
 
 /// <summary>
-/// 操作の間、裏の画面に入る、こちらの印（Input.Mark）のないマウスとキーの入力を捨てる。
-/// 本人が裏の画面を表示してマウスを動かすと、動かすのと押すのを一度に送っても間に入り、別の所を押してしまう。
-/// Most を過ぎるか、このプロセスが終われば外れる。本人の画面では付けられない。
+/// 操作の間、Child Session に入る、こちらの印（Input.Mark）のないマウスとキーの入力を捨てる。
+/// ユーザーが Child Session を表示してマウスを動かすと、動かすのと押すのを一度に送っても間に入り、別の所を押してしまう。
+/// Most を過ぎるか、このプロセスが終われば外れる。ユーザーの画面では付けられない。
 /// </summary>
 sealed class Shield : IDisposable
 {
-    const int Most = 8000;  // 本人を待たせる時間の上限（ミリ秒）
+    const int Most = 8000;  // ユーザーを待たせる時間の上限（ミリ秒）
 
     static int seen;  // フックが見た、こちらの入力の数
     static Point? aim;  // こちらが最後にカーソルを動かした先
@@ -26,7 +26,7 @@ sealed class Shield : IDisposable
     volatile bool expired;
     uint thread;
 
-    /// <summary>本人の画面なら、付けずに断る。付けられないときも断る。</summary>
+    /// <summary>ユーザーの画面なら、付けずに断る。付けられないときも断る。</summary>
     public Shield()
     {
         Input.Check();
@@ -44,7 +44,7 @@ sealed class Shield : IDisposable
 
     /// <summary>
     /// 狙いと違う所で、ボタンを押すかホイールを回したか。動かすのと押すのは続けて送る（Input.cs）ので、間に割り込まれなければ、位置は動かした先と同じになる。
-    /// 飛ばされたフックが本人の動きを 1 回だけ通したときや、アプリがカーソルの動ける範囲を限っているときに、ずれる。Intact の後に見る。
+    /// 飛ばされたフックがユーザーの動きを 1 回だけ通したときや、アプリがカーソルの動ける範囲を限っているときに、ずれる。Intact の後に見る。
     /// </summary>
     public bool Missed => missed;
 

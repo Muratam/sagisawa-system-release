@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 # 操作は一つのパケットで送り、長い返事は分割して切断まで読む。
 _PACKET_SIZE = 4096
 _REPLY = 5  # 再起動の前に、ツールの応答を書き終えるのを待つ秒数。AI が受け取らなければ諦める。
-PERSONAL = "鍵を作る・受け取る・替える操作は、本人だけが行えます。会話のコマンドからは使えません"
+PERSONAL = "鍵を作る・受け取る・替える操作は、ユーザーだけが行えます。会話のコマンドからは使えません"
 RESERVED = "再読込・再起動・停止と、接続の on・off は統括だけが行えます"  # ほかの会話のコマンドを断る文
 
 
@@ -101,6 +101,7 @@ class Control:
 
     def __init__(self, jobs: Jobs, mcp: "MCP", config: Config | None = None) -> None:
         """config は起動時に読んだもの。なければ、設定のファイルを使わない。"""
+        from . import receivers
         from .chrome import Chrome
         from .commands import Commands
         from .computer_use import ComputerUse
@@ -118,6 +119,7 @@ class Control:
         self.events = jobs.events
         self.conversations = mcp.conversations
         self.conversations.commands = Commands(config)
+        self.conversations.partners.define(config)
         self.quotas = Quotas()
         self.user = User(config.place if config else None)
         name = config.link.name if config and config.link else gethostname().partition(".")[0]
@@ -129,8 +131,9 @@ class Control:
         accepted = frozenset(peer.name for peer in config.link.peers.values() if peer.computer_use) if config and config.link else frozenset[str]()
         self.computer_use = ComputerUse(name, jobs.events, accepted, lambda peer, target, due: self.peers.read(peer, target, "", None, due),
                                         shape.program, partial(self.requests.report, "computer_use"))
-        self.pc = Pc(shape, self.chrome, self.computer_use)
-        self.streaming = Streaming(name, self.chrome, self.computer_use, self.requests, self.peers.streaming)
+        self.streaming = Streaming(name, self.chrome, self.computer_use, self.requests, self.peers.streaming, self.peers.media, jobs.events, self.conversations)
+        self.pc = Pc(shape, self.chrome, self.computer_use, self.streaming.manager)
+        self.chrome.asked = partial(receivers.answer, self)
         self._mcp = mcp
         self._config = config
         self._code = Fixed(*resident())
@@ -278,7 +281,7 @@ def _serve(server: socket.socket, api: "Server", control: Control, signals: _Sig
     from .operations import wake, watch
 
     if not signals.received:
-        control.conversations.partners.launch(control._config)  # 統括への起動の通知に、動いていない会話として載せないように、先に始める。
+        control.conversations.partners.launch()  # 統括への起動の通知に、動いていない会話として載せないように、先に始める。
         control.conversations.launch()
         if control.place:
             control.computer_use.start(control.place.computer_use, control.conversations.commands.computer_use_assigned, control.conversations.links)
@@ -318,7 +321,7 @@ def _serve(server: socket.socket, api: "Server", control: Control, signals: _Sig
 
 
 def _refusal(client: socket.socket, control: Control, *, personal: bool = False) -> str:
-    """再読込・再起動・停止を断る理由。本人の端末と統括のコマンドなら空。personal なら、統括のコマンドも断る。"""
+    """再読込・再起動・停止を断る理由。ユーザーの端末と統括のコマンドなら空。personal なら、統括のコマンドも断る。"""
     from .api.routes import UNKNOWN
 
     peer = platform.peer(client)
@@ -360,7 +363,7 @@ def _cli(server: socket.socket, control: Control) -> None:
                                         peers=control.peers.lines()))
             elif command.partition(b" ")[0] in (b"reload", b"restart", b"stop", b"on", b"off") and (refusal := _refusal(client, control)):
                 reply = _reply(Outcome(False, refusal))
-            elif command == b"personal":  # 何もせず、本人の端末からかだけを答える。
+            elif command == b"personal":  # 何もせず、ユーザーの端末からかだけを答える。
                 refusal = _refusal(client, control, personal=True)
                 reply = _reply(Outcome(not refusal, refusal))
             elif command == b"restart":
@@ -448,7 +451,7 @@ def run(config: Config, *, inherited: str = "", ready: Callable[["MCP"], None] |
                       closing(mcp.conversations.catalog), closing(control.quotas), closing(control.peers),
                       closing(control.chrome), closing(control.computer_use), closing(control.streaming)):
                     control.user.start()
-                    control.streaming.start()
+                    control.streaming.start(mcp.conversations.places.workspaces)
                     control.peers.start()
                     control.chrome.start(config.place.chrome)
                     if ready is not None:

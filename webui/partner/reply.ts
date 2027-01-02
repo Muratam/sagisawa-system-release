@@ -17,10 +17,10 @@ const REASONS: readonly PartnerFailure[] = ["wake", "interrupted", "limit", "aut
 const failureOf = (m: Message): PartnerReply["failure"] =>
   m.status === "unknown" ? { reason: "unknown", resetsAt: null } : m.status === "failed" ? { reason: REASONS.find((x) => x === m.reason) ?? "other", resetsAt: m.reason === "limit" && m.resets_at ? Date.parse(m.resets_at) / 1000 : null } : null;
 
-/** 最後の返答と、そのうち入力欄に戻せる文（返答を得られなかった本人の発言と、伝わらなかった追加指示。無ければ ""） */
+/** 最後の返答と、そのうち入力欄に戻せる文（返答を得られなかったユーザーの発言と、伝わらなかった追加指示。無ければ ""） */
 export type Last = { reply: PartnerReply; lost: string };
 
-/** 本人に見せる最後の返答（ほかの会話へ返すものは除く）。無ければ null */
+/** ユーザーに見せる最後の返答（ほかの会話へ返すものは除く）。無ければ null */
 export function lastReply(messages: readonly Message[], progress: Progresses, calls: readonly Call[]): Last | null {
   const m = messages.findLast((x) => !replyTo(x, calls, true) && (x.status !== "pending" || x.started_at));
   if (!m) return null;

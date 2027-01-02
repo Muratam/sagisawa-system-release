@@ -12,22 +12,19 @@ import os
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 if not __package__:
     sys.path[0] = str(Path(__file__).resolve().parents[2])
 
 from runtime import platform
+from runtime.web.state import STATE, pid_of, read
 from sagisysctl.shared import env, webui
-from sagisysctl.shared.common import SERVICE, WEB_LOG, Fail, log, wait, write
+from sagisysctl.shared.common import WEB_LOG, Fail, log, wait, write
 
 if sys.platform == "win32":
     from sagisysctl.windows import WEB
 else:
     from sagisysctl.macos import WEB
-
-# 入口が書く今の様子。process は入口のプロセスの印、port は待ち受けているポート、ready は配信を始めたか、failure はビルドか起動に失敗した理由。
-STATE = SERVICE / "web.json"
 
 TEXTS = {
     "worktree": "worktree 内や env がリンクの環境では、画面を起動できません。通常の作業コピーで実行してください",
@@ -36,40 +33,25 @@ TEXTS = {
     "older": "ビルドに失敗したため、前回の画面を配信しています。原因を直してから sagisysctl web restart を実行してください\n{why}",
     "failed": "Web サーバーを起動できませんでした。原因を直してから sagisysctl web restart を実行してください\n{why}",
     "crashed": "Web サーバーが停止しています。次のログを確認し、sagisysctl web restart で起動し直してください。\n{log}",
-    "stopped": "Web サーバーの自動起動は未登録です。起動するには、本人の端末で sagisysctl web start を実行してください",
+    "stopped": "Web サーバーの自動起動は未登録です。起動するには、ユーザーの端末で sagisysctl web start を実行してください",
     "stuck": "画面の Web サーバーを止められません",
 }
 
 
 # --- 操作 ---
 
-def _state() -> dict[str, Any]:
-    try:
-        found = json.loads(STATE.read_text(encoding="utf-8"))
-        return found if isinstance(found, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _pid(state: dict[str, Any]) -> int:
-    """状態を書いた入口の PID。もう動いていなければ 0。"""
-    process = str(state.get("process", ""))
-    pid = int(process.partition(" ")[0] or 0)
-    return pid if pid and platform.identity(pid) == process else 0
-
-
 def running() -> bool:
-    return bool(_pid(_state()))
+    return bool(pid_of(read()))
 
 
 def registered() -> bool:
-    """本人が web start で起動した状態か。失敗や異常終了で今は動いていなくても、web stop までは真。"""
+    """ユーザーが web start で起動した状態か。失敗や異常終了で今は動いていなくても、web stop までは真。"""
     return WEB.exists()
 
 
 def status() -> int:
     """今の様子を表示する。求めたとおりに動いていなければ 1。"""
-    alive, state = running(), _state()  # 終わる直前に書いた理由を読み落とさないように、この順で見る。
+    alive, state = running(), read()  # 終わる直前に書いた理由を読み落とさないように、この順で見る。
     if alive and not state["ready"]:
         print(TEXTS["building"])
         return 0
@@ -87,12 +69,12 @@ def status() -> int:
 
 def _halt() -> None:
     """動いていれば止める。"""
-    state = _state()
+    state = read()
     if sys.platform != "win32":
         WEB.halt()
-    elif pid := _pid(state):  # タスク スケジューラの停止は、仮想環境の pythonw.exe だけに届く。その子の本体を止める。
+    elif pid := pid_of(state):  # タスク スケジューラの停止は、仮想環境の pythonw.exe だけに届く。その子の本体を止める。
         platform.kill(pid)
-    if not wait(lambda: not _pid(state), 10):
+    if not wait(lambda: not pid_of(state), 10):
         raise Fail(TEXTS["stuck"])
 
 
@@ -100,16 +82,16 @@ def _begin() -> int:
     """OS に入口を始めさせ、ビルドを終えて配信を始めるか、失敗して終わるのを待つ。"""
     _halt()
     WEB.register()
-    before = _state().get("process")
+    before = read().get("process")
 
     def up() -> bool:
         WEB.launch()  # 止めた直後は、OS が前の回をまだ実行中とみなして始めないことがあるので、繰り返す。
-        return wait(lambda: _state().get("process") != before, 5, 0.2)
+        return wait(lambda: read().get("process") != before, 5, 0.2)
 
     if not wait(up, 60):
         raise Fail(TEXTS["crashed"].format(log=log(8, WEB_LOG)))
     print(TEXTS["building"], flush=True)
-    wait(lambda: not running() or _state().get("ready") is True, 3600)
+    wait(lambda: not running() or read().get("ready") is True, 3600)
     return status()
 
 
@@ -129,7 +111,7 @@ def stop() -> int:
 
 
 def restart() -> int:
-    """止めてあるものは起動しない。起動と停止は本人だけが決め、会話からは動いているものの更新だけができる。"""
+    """止めてあるものは起動しない。起動と停止はユーザーだけが決め、会話からは動いているものの更新だけができる。"""
     if not registered():
         raise Fail(TEXTS["stopped"])
     return _begin()

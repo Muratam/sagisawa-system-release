@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..adaptors.base import SHELL, WEB
-from ..chrome import DRIVERS
+from ..owners import DRIVERS
 from ..commands import Command
 from ..documents import Documents, load
 from ..history import History

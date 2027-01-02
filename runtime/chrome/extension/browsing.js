@@ -1,4 +1,4 @@
-// 閲覧履歴の読み取り。本人が許可したときだけ読む（consent.js の lookUp）。シークレットの分は、Chrome の履歴に残らない。
+// 閲覧履歴の読み取り。ユーザーが許可したときだけ読む（consent.js の lookUp）。シークレットの分は、Chrome の履歴に残らない。
 //
 // Chrome の検索は、伏せる前の URL と照らすので、秘密の値を探り当てられる。いつも期間内の全部を受け取り、伏せ字にした後の題名と URL から探す。
 import "./address.js";
@@ -29,7 +29,7 @@ function has({ title, url }, words) {
 // host か、そのサブドメインか。
 const within = (url, host) => `.${URL.parse(url)?.hostname}`.endsWith(`.${host}`);
 
-// 続きの指定（cursor）は「何件目から-いつまで」。間に訪問が増えても、ずれないようにする。until と違っても cursor の方で読み、本人にもそれを見せる。
+// 続きの指定（cursor）は「何件目から-いつまで」。間に訪問が増えても、ずれないようにする。until と違っても cursor の方で読み、ユーザーにもそれを見せる。
 // どちらもなければ end はなく、読むときまでの全部になる。
 function placeOf(cursor, until) {
   const [offset, end] = cursor?.split("-").map(Number) ?? [0, until];

@@ -20,7 +20,7 @@ from runtime.github import UNSET as UNSET, certificates as certificates, token
 
 
 class Fail(Exception):
-    """本人に伝える操作の失敗。"""
+    """ユーザーに伝える操作の失敗。"""
 
 
 SERVICE = HERE.data / "service"
@@ -55,7 +55,7 @@ def remember(**values: object) -> bool:
 
 
 def write(path: Path, data: bytes) -> None:
-    """本人だけが読めるファイルを、途中の中身を見せずに置き換える。"""
+    """この OS ユーザーだけが読めるファイルを、途中の中身を見せずに置き換える。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_name(f"{path.name}.new")
     fresh.touch(0o600)
@@ -129,7 +129,7 @@ def stored() -> str:
 
 
 def registered() -> bool:
-    """本人が AI 用の token を登録したか。読めない設定は、登録前とみなして作り直さない。"""
+    """ユーザーが AI 用の token を登録したか。読めない設定は、登録前とみなして作り直さない。"""
     return (GH / "hosts.yml").exists() and stored() != UNSET
 
 
@@ -140,12 +140,12 @@ def environment() -> dict[str, str]:
             with (GH / name).open("rb"):
                 pass
     except OSError:
-        raise Fail("AI 用の GitHub の設定を読めません。本人の認証には切り替えずに中止します。sagisysctl install を実行し、直らなければ sagisysctl github token で登録し直してください") from None
+        raise Fail("AI 用の GitHub の設定を読めません。ユーザーの認証には切り替えずに中止します。sagisysctl install を実行し、直らなければ sagisysctl github token で登録し直してください") from None
     dropped = {"GH_TOKEN", "GITHUB_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND",
                "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"}
     found = {key: value for key, value in os.environ.items() if key.upper() not in dropped}
     found.update(GH_CONFIG_DIR=str(GH), GIT_CONFIG_GLOBAL=str(GH / "gitconfig"), GCM_INTERACTIVE="never", GH_TELEMETRY="false")
-    if not registered():  # 作業コピーの設定は登録まで替えないので、そこに本人の credential.helper があっても使わせない。
+    if not registered():  # 作業コピーの設定は登録まで替えないので、そこにユーザーの credential.helper があっても使わせない。
         found.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper", GIT_CONFIG_VALUE_0="")
     if sys.platform == "win32":
         found["NoDefaultCurrentDirectoryInExePath"] = "1"

@@ -12,8 +12,8 @@ const glow = (() => {
 
   // ripple は波紋の色と数。drag は、押したまま動かしている間。
   const ACTS = {
-    click: { ripple: CYAN }, check: { ripple: CYAN }, double_click: { ripple: CYAN, twice: true }, right_click: { ripple: VIOLET },
-    hover: {}, select: {}, fill: {}, focus: {}, key: {}, attach: {},
+    click: { ripple: CYAN }, check: { ripple: CYAN }, double_click: { ripple: CYAN, twice: true }, triple_click: { ripple: CYAN, twice: true }, right_click: { ripple: VIOLET },
+    hover: {}, select: {}, fill: {}, focus: {}, key: {}, deliver: {},
     grab: { drag: true }, pull: { drag: true }, drop: { ripple: CYAN }, cancel: {},
   };
 

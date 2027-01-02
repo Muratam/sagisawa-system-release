@@ -17,7 +17,7 @@ export function without<T>(r: Readonly<Record<string, T>>, key: string): Record<
 /** 文を下書きの前に足す（書いてあった文は後ろに残す）。過去の発言の再利用に使い、送信の状態には触らない */
 export const addDraft = <S extends Texts>(s: S, id: string, text: string): S => ({ ...s, drafts: { ...s.drafts, [id]: [text, s.drafts[id]].filter(Boolean).join("\n") } });
 
-/** この画面で送った発言を取り下げて、文を下書きに戻す（断られたとき・未確認を本人が戻すとき） */
+/** この画面で送った発言を取り下げて、文を下書きに戻す（断られたとき・未確認をユーザーが戻すとき） */
 export function takeBack<S extends Texts>(s: S, id: string): S {
   const sent = s.sending[id];
   return sent ? { ...addDraft(s, id, sent.text), sending: without(s.sending, id) } : s;
@@ -216,7 +216,7 @@ export const steered = (progress: Progresses, sent: Omit<Sending, "state">): boo
   sent.steer !== undefined && !!progress[sent.steer]?.steps.some((x) => x.kind === "steer" && x.id > sent.base && x.text === sent.text);
 
 /**
- * 返答の宛先（「→ T46」「→ desktop-pc 統括」）。本人の発言とランタイムの通知への返答は ""。統括からの依頼への返答も、終わっても統括には戻らないので "" にする（統括にも戻るパートナーの会話だけは出す。partner）。
+ * 返答の宛先（「→ T5」「→ desktop-pc 統括」）。ユーザーの発言とランタイムの通知への返答は ""。統括からの依頼への返答も、終わっても統括には戻らないので "" にする（統括にも戻るパートナーの会話だけは出す。partner）。
  * 送り元に届いたと分かるまでは、届いたように見せない（別の機械に届いたかは、履歴では分からない）。
  */
 export function replyTo(m: Pick<Message, "metadata" | "sender_id" | "status" | "reply">, calls: readonly Pick<Call, NamedBy | "role">[], partner = false): string {
@@ -234,7 +234,7 @@ const failOf = (why: string): string => FAILS[why] ?? LOST;
 
 const FEATURES: Readonly<Record<string, string>> = { chrome: "Chrome", computer_use: "アプリ操作" };
 export const featureName = (x: Pick<Permission, "feature">): string => FEATURES[x.feature] ?? x.feature;
-const NEEDS: Readonly<Record<string, string>> = { read: "読み取り", operate: "操作", act: "重要操作", upload: "ファイルのアップロード", stream: "タブの映像と音声の配信", tabs: "全タブ一覧の読み取り", history: "閲覧履歴の読み取り" };
+const NEEDS: Readonly<Record<string, string>> = { read: "読み取り", operate: "操作", act: "重要操作", upload: "ファイルのアップロード", stream: "タブの配信開始", tabs: "全タブ一覧の読み取り", history: "閲覧履歴の読み取り", apps: "全アプリ一覧の読み取り", installed_apps: "インストール済みアプリ一覧の読み取り", attach: "未割当の取得" };
 /** 必要な許可（「重要操作（送信ボタンを押す）」など） */
 export const needsWord = ({ needs, action }: Pick<Permission, "needs" | "action">): string => (NEEDS[needs] ?? needs) + (action ? `（${action}）` : "");
 /** 操作先のホストと、サイトかアプリ */
@@ -262,6 +262,7 @@ export function noticeTitle({ metadata: d }: Pick<Message, "metadata">, calls: r
     case "boot":
       return "起動";
     case "permission":
+      if (d.needs === "stream") return `${d.result === "allowed" ? "配信開始" : "配信を拒否"}｜${featureName(d)}｜${permissionPlace(d)}`;
       return `${d.result === "allowed" ? "許可" : "拒否"}｜${featureName(d)}・${needsWord(d)}｜${permissionPlace(d)}`;
     case "unrevived":
       return `${d.conversation_id ? `${who(d.conversation_id)} の` : ""}起動後の続き${d.reason ? `: ${failOf(d.reason)}` : ""}`;
@@ -287,9 +288,9 @@ export function noticePlain(m: Pick<Message, "metadata">): boolean {
   const kind = m.metadata?.kind;
   return noticeFailed(m) || (!!kind && ["job", "long_job", "available", "boot", "permission", "handover"].includes(kind));
 }
-/** 統括からの発言に、本人の確認や操作を求める印が付いているか */
+/** 統括からの発言に、ユーザーの確認や操作を求める印が付いているか */
 export const asksUser = ({ metadata: d }: Pick<Message, "metadata">): boolean => !!d && d.kind === undefined && !!d.needs_user;
-/** 返答に本人の確認や操作を求める印が付いているか。生成中は、発言よりも頻繁に更新する経過（p）を見る */
+/** 返答にユーザーの確認や操作を求める印が付いているか。生成中は、発言よりも頻繁に更新する経過（p）を見る */
 export const replyAsksUser = (m: Pick<Message, "status" | "response_metadata">, p: Progress | undefined): boolean => !!(m.status === "pending" && p ? p : m).response_metadata?.needs_user;
 
 /** 開いている会話の、発言ごとの経過 */
@@ -558,7 +559,7 @@ export function readSaved(json: string | null): Saved | null {
 
 /** 会話の様子（一覧の右端の言葉とランプ） */
 /** hold は、返答は終わっていて、裏のコマンドを待っているもの。jobs はその会話の実行中のコマンドの数 */
-/** ask は本人の対応待ち（チャットの一覧と履歴の行だけ。talkLamp） */
+/** ask はユーザーの対応待ち（チャットの一覧と履歴の行だけ。talkLamp） */
 export type Lamp = "run" | "hold" | "bad" | "ask" | null;
 export function callState(c: Call, jobs = 0): { word: string; lamp: Lamp } {
   if (!c.running) return c.ending === "failed" ? { word: "失敗", lamp: "bad" } : { word: "終了", lamp: null };
@@ -567,11 +568,11 @@ export function callState(c: Call, jobs = 0): { word: string; lamp: Lamp } {
   return jobs ? { word: `待機中: 裏の作業 ${jobs}`, lamp: "hold" } : { word: "待機中", lamp: null };
 }
 
-/** 本人の返事を待っているチャットかパートナーか */
+/** ユーザーの返事を待っているチャットかパートナーか */
 const awaitsReply = (c: Call): boolean => (isTalk(c) || isPartner(c)) && !!c.needs_user;
-/** 本人の返事か、操作の許可を待っている会話か。ランタイムの値だけで決め、開いた・読んだでは変えない */
+/** ユーザーの返事か、操作の許可を待っている会話か。ランタイムの値だけで決め、開いた・読んだでは変えない */
 export const awaitsUser = (c: Call, status: Status | null): boolean => awaitsReply(c) || !!status?.requests.some((x) => x.conversation_id === c.id);
-/** 一覧と履歴の行のランプ: 失敗、本人の対応待ち、作業中の順に優先する */
+/** 一覧と履歴の行のランプ: 失敗、ユーザーの対応待ち、作業中の順に優先する */
 export const talkLamp = (c: Call, status: Status | null, lamp: Lamp): Lamp => (lamp !== "bad" && awaitsUser(c, status) ? "ask" : lamp);
 
 /** 知らせる異常。key は同じ異常を二度知らせないための番号だけの印、text はつまみに出す短い文（会話や報告の本文は入れない）、kind と id は何の異常か（front と handover は表の統括、call は会話、task はタスクの番号） */
@@ -593,24 +594,24 @@ export function alertsOf({ status, calls, tasks }: Pick<Shown, "status" | "calls
 /** タブの外（タブの印・題名）で知らせてよい異常。最後の読み込みに失敗している・403 で隠している・まだ読めていないときは、今のことか分からないので null */
 export const knownAlerts = (s: Pick<Shown, "status" | "calls" | "tasks" | "error" | "hidden">): Alert[] | null => (s.error || s.hidden || !s.status ? null : alertsOf(s));
 /**
- * 本人の対応待ち（「確認が要るもの」）: 本人宛ての質問があるタスクと、本人の返事を待っているチャットと今のパートナー、操作の許可待ち。どれも新しい順。返事と許可の両方を待つ会話は、両方に入る。
+ * ユーザーの対応待ち（「確認が要るもの」）: ユーザー宛ての質問があるタスクと、ユーザーの返事を待っているチャットと今のパートナー、操作の許可待ち。どれも新しい順。返事と許可の両方を待つ会話は、両方に入る。
  * 件数・一覧・つまみ・タブの印・題名は、全部これで決める。切れているホストのものは前回の内容のまま残す（まだ読めていなければ空なので、status が null なら「無い」とは言わない）
  */
 export type Turns = { tasks: readonly Task[]; calls: readonly Call[]; requests: readonly PermissionRequest[]; count: number };
 export function turnsOf({ status, calls: all, tasks: list }: Pick<Shown, "status" | "calls" | "tasks">): Turns {
   const tasks = list.filter((t) => questionTarget(t) === "user").reverse();
-  // パートナーの前の会話は、履歴を開くと一覧に入る
+  // パートナーの前の会話は、履歴を出すと一覧に入る
   const calls = all.filter((c) => awaitsReply(c) && !c.archived && (!isPartner(c) || partnerOf(c, status)?.conversation_id === c.id)).reverse();
   const requests = [...(status?.requests ?? [])].reverse();
   return { tasks, calls, requests, count: tasks.length + calls.length + requests.length };
 }
-/** PC 操作で本人の回答を待っている確認。許可して使われるのを待っているものは数えない */
+/** PC 操作でユーザーの回答を待っている確認。許可して使われるのを待っているものは数えない */
 export const awaitedAsks = (pc: { state: { status: { asks: readonly PcAsk[] } | null } }): readonly PcAsk[] => pc.state.status?.asks.filter((x) => !x.answer) ?? [];
-/** 知らせの印。bad は異常（赤）、ask は本人の対応待ち（黄色） */
+/** 知らせの印。bad は異常（赤）、ask はユーザーの対応待ち（黄色） */
 export type Mark = "bad" | "ask" | null;
 /**
- * タブ（tab。alertchange）と、つまみ（work・ask・pc）の印。どれも、異常を本人の対応待ち（turnsOf と awaitedAsks）より優先する。pc は操作の確認待ちだけ。
- * work の本人の対応待ちはタスク、ask はチャットとパートナーの分（操作の許可を待つのも、この 2 つだけ）。ask の異常は、つながらない・返答の失敗のパートナーで、チャットの失敗は出さない。切れているホストのパートナーの分は、今のことか分からないので出さない
+ * タブ（tab。alertchange）と、つまみ（work・ask・pc）の印。どれも、異常をユーザーの対応待ち（turnsOf と awaitedAsks）より優先する。pc は操作の確認待ちだけ。
+ * work のユーザーの対応待ちはタスク、ask はチャットとパートナーの分（操作の許可を待つのも、この 2 つだけ）。ask の異常は、つながらない・返答の失敗のパートナーで、チャットの失敗は出さない。切れているホストのパートナーの分は、今のことか分からないので出さない
  */
 export function marksOf(systems: readonly { state: Parameters<typeof knownAlerts>[0] }[], pcs: readonly Parameters<typeof awaitedAsks>[0][]): { tab: Mark; work: Mark; ask: Mark; pc: Mark } {
   const states = systems.map((x) => x.state);
@@ -627,8 +628,8 @@ export function marksOf(systems: readonly { state: Parameters<typeof knownAlerts
 }
 
 /**
- * 題名に印を付けるために比べる値（異常と本人の対応待ちの印を空白でつないだもの。無ければ ""）。確かめられない間は null。
- * 異常には起動の識別子を付ける（ランタイムが替わると、同じ番号が別のものになる）。本人の対応待ちは再起動の後も続くので付けず、起動し直すたびに知らせない
+ * 題名に印を付けるために比べる値（異常とユーザーの対応待ちの印を空白でつないだもの。無ければ ""）。確かめられない間は null。
+ * 異常には起動の識別子を付ける（ランタイムが替わると、同じ番号が別のものになる）。ユーザーの対応待ちは再起動の後も続くので付けず、起動し直すたびに知らせない
  */
 export function alertMark(s: Parameters<typeof knownAlerts>[0]): string | null {
   const alerts = knownAlerts(s);
@@ -704,7 +705,7 @@ export const endedCalls = ({ status, calls, tasks }: Pick<Shown, "status" | "cal
     .reverse();
 
 /**
- * 「システムの異常・未処理」の一覧。本人の対応待ち（turnsOf）は入れない。異常と未配信の報告は、つまみやタブの印と同じ判定（knownAlerts）を使い、確かめられない間は null（「無い」とは言わない）。
+ * 「システムの異常・未処理」の一覧。ユーザーの対応待ち（turnsOf）は入れない。異常と未配信の報告は、つまみやタブの印と同じ判定（knownAlerts）を使い、確かめられない間は null（「無い」とは言わない）。
  * chats は返答なし・結果不明のチャット（アーカイブしたものは除く。つまみやタブの印では知らせない。並びはチャットの欄と同じ新しい順）、questions は統括か宛先不明の判断・承認を待つタスク（questionTarget で分ける）、unstarted は開始待ちと記録され、ワーカーの会話も無いタスク。どれも新しい順。
  * lost は、どの会話にもまだ知らせていない結果不明のコマンド、ended は返答を得られなかった発言の残る終了した会話。
  * unsure は、後から起動した同じ役割の会話が残りを引き継いだかもしれず、片付いたか分からない会話の数で、count には入れない

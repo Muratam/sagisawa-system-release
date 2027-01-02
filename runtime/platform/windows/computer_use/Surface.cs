@@ -87,11 +87,18 @@ static class Surface
         return found;
     }
 
-    /// <summary>本人の入力が今届く部品。なければ、その窓。</summary>
+    /// <summary>ユーザーの入力が今届く部品。なければ、その窓。</summary>
     public static unsafe HWND Focus()
     {
         var found = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
         return PInvoke.GetGUIThreadInfo(0, ref found) ? found.hwndFocus.IsNull ? found.hwndActive : found.hwndFocus : default;
+    }
+
+    /// <summary>window と同じスレッドで、今使われている窓。スレッドの窓がどれも使われていなければ、ないことがある。</summary>
+    public static unsafe HWND Active(HWND window)
+    {
+        var found = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        return PInvoke.GetGUIThreadInfo(Thread(window), ref found) ? found.hwndActive : default;
     }
 
     /// <summary>重なりの順で、すぐ上にある別のアプリの窓。同じアプリの見えない窓は、この窓と一緒に動くので飛ばす。</summary>
@@ -104,7 +111,7 @@ static class Surface
         return above;
     }
 
-    /// <summary>重なりの順を above のすぐ下に戻す。標準のボタンは、押されると自分の窓を上に出すことがある。本人が今使っている窓なら、そのままにする。</summary>
+    /// <summary>重なりの順を above のすぐ下に戻す。標準のボタンは、押されると自分の窓を上に出すことがある。ユーザーが今使っている窓なら、そのままにする。</summary>
     public static void Settle(HWND window, HWND above)
     {
         if (!above.IsNull && Above(window) != above && !Same(Focus(), window))
@@ -121,7 +128,7 @@ static class Surface
         return front == window || Sights.Loose(window) && Thread(front) == Thread(window);
     }
 
-    /// <summary>窓を前面に出す。最小化していれば戻す。本人の画面では使わない（呼ぶのは Touches.cs だけ）。</summary>
+    /// <summary>窓を前面に出す。最小化していれば戻す。ユーザーの画面では使わない（呼ぶのは Touches.cs だけ）。</summary>
     public static void Raise(HWND window)
     {
         if (PInvoke.IsIconic(window))
@@ -147,10 +154,7 @@ static class Surface
         return Class(window) == "#32768" && PInvoke.GetGUIThreadInfo(Thread(window), ref found) ? found.hwndMenuOwner : default;
     }
 
-    /// <summary>known と同じスレッドに、known にない、メニューなどではない窓が見えているか。一覧に出さない小さな窓も数える。</summary>
-    public static bool Beside(HWND[] known) => Siblings(known[0]).Select(each => (HWND)each).Any(each => Thread(each) == Thread(known[0]) && !known.Contains(each) && !Sights.Loose(each) && !Frame(each).IsEmpty && Class(each) != "SysShadow");  // メニューの影も、窓になっている。
-
-    /// <summary>本人に見えている、メニューなどではない窓か。</summary>
+    /// <summary>ユーザーに見えている、メニューなどではない窓か。</summary>
     public static bool Plain(HWND window) => Sights.Shown(window) && !Sights.Loose(window);
 
     /// <summary>タイトルバーのない窓か。</summary>

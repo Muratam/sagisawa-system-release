@@ -2,10 +2,10 @@
  * 1 つのホストの会話の取得と操作（画面を持たない）。
  * ホストの数だけ使い、状態・識別子・書きかけ・添付・進行中の要求を、ホストの間で混ぜない。番号（C1 など）はホストごとに別なので、いつもこの単位の中で使う
  * - 取得: ランタイムの今の状態（/overview）は、同じホストのほかの画面と分け合う（feed.ts）。会話を開いているホスト（open）は短い間隔で読み、開いているものの中身は、その会話の changed_event_id が増えたときだけ読み直す
- * - 全体に入らない会話は、要るものだけを番号で読む（feed の fill）: リンク・書きかけの宛先・開いた会話に名前の出る相手・コマンドの起動元。全部を読むのは、履歴を開いている間だけ（wantPast）。どちらも、全体が届いたら読み直す
+ * - 全体に入らない会話は、要るものだけを番号で読む（feed の fill）: リンク・書きかけの宛先・開いた会話に名前の出る相手・コマンドの起動元。全部を読むのは、履歴を出している間だけ（wantPast）で、ほかの表示を待たせない。どちらも、全体が届いたら読み直す
  * - 途中で失敗しても、読めた所までは残し、次はその続きから読む
  * - 一覧だけ: ほかのホストは、右の欄が見えている間（list）、欄に出す分だけを少し長い間隔で読む。開いているものの中身・経過・ファイルは読まず、何も開かない
- * - 見張り（watch）: ほかのタブを見ている間と画面が隠れている間は、異常と本人の対応待ちの印のために状態の差分だけを長い間隔で読む。開いているものの中身・経過・ファイル・コマンドは読まず、何も開かない
+ * - 見張り（watch）: ほかのタブを見ている間と画面が隠れている間は、異常とユーザーの対応待ちの印のために状態の差分だけを長い間隔で読む。開いているものの中身・経過・ファイル・コマンドは読まず、何も開かない
  * - ランタイムの識別子（instance）は起動のたびに変わり、控えを復元した後は同じ番号が別の会話を指すことがある。会話を読んだときの識別子をどの要求にも付け、
  *   替わっていればランタイムが操作の前に 409 で断る。古い操作を新しい識別子で送り直さない（読むだけの要求と、添付の転送だけは、同じ会話と確かめてからやり直す）
  * - 読み込みは 1 列に並べる（sync）。開いている会話の返答中の経過だけは、画面を見ている間、列とは別に短い間隔でも読む（STREAM_MS）。
@@ -25,7 +25,7 @@
  */
 import { createAttachments, type Attached } from "./attachments.ts";
 import type { Feed } from "./feed.ts";
-import type { Place } from "./place.ts";
+import { pcSettingsOf, type Place } from "./place.ts";
 import { SystemError, archiveCall, asError, cancelRequest, changeSettings, checkCatalog, chooseNext, getAdded, getBlob, getCapabilities, getCatalog, getDetail, getFiles, getHidden, getIcon, getJob, getMessages, getOutput, getProgress, getPrompt, getSettings, getStatus, refused, renewPartner, resumeCall, sendMessage, startCall, steerReply, type Call, type Capability, type Catalog, type Choice, type FileInfo, type Message, type Provider, type Status, type Task } from "./api.ts";
 import { type Later, FIRST_PICK, STARTABLE, usablePick, sendWay, addDraft, arrived, carryDraft, type Change, type Changes, changing, type Details, FIRST, gaveUp, type Heads, isCallId, isPartner, type Jobs, type Links, linksOf, mergeCalls, mergeMessages, mergeProgress, NEW, nextLead, peopleOf, placeFound, placeOf, type Progresses, readSaved, relink, replying, samePlace, savedOf, type Sending, settleChanges, type Spot, staleCatalog, staleJobs, steered, strayTo, takeBack, toRead, type Tries, withError, without } from "./model.ts";
 import { checkSize, downloadFile, uploadFile } from "./files.ts";
@@ -51,19 +51,10 @@ const SOON_MS = 5000;
 /** 開いたときに経過も読む、追加指示か遅れた返答のある発言の数（新しい順）。前のものは、押して開いたときに読む */
 const MARKED = 10;
 
-/** 番号の無い画面（URL には出さない）: 新しい会話・確認が要るもの（TURNS）・システムの異常・未処理（NOTICES）・PC 操作の設定（pcSettingsId） */
+/** 番号の無い画面（URL には出さない）: 新しい会話・確認が要るもの（TURNS）・システムの異常・未処理（NOTICES）・PC 操作の設定（pcSettingsId。URL から開いた Chrome の設定だけは、URL に残る） */
 export { FIRST, NEW };
 export const TURNS = "turns";
 export const NOTICES = "notices";
-/** PC 操作の対象: Chrome と Computer Use（裏の画面を含む） */
-export type PcFeature = "chrome" | "apps";
-/** PC 操作の設定の画面。操作先のホスト（このホストなら ""）と対象、Chrome ならプロファイル（番号が分からなければ ""）を含む */
-export const pcSettingsId = (machine: string, feature: PcFeature, profile = "") => `pc:${machine}/${feature}/${profile}`;
-/** PC 操作の設定の画面なら、その操作先と対象 */
-export function pcSettingsOf(id: string | null): { machine: string; feature: PcFeature; profile: string } | null {
-  const [, machine, feature, profile] = /^pc:([^/]*)\/(chrome|apps)\/(.*)$/.exec(id ?? "") ?? [];
-  return machine === undefined ? null : { machine, feature: feature as PcFeature, profile };
-}
 /** 会話を開いていないホストの分も出す画面か */
 export const isBoard = (id: string | null): boolean => id === TURNS || id === NOTICES || !!pcSettingsOf(id);
 /** チャットのアーカイブと解除の、操作の対象としての名前（会話の再開と分ける） */
@@ -100,7 +91,7 @@ export type SystemState = {
   error: SystemError | null;
   /** 切れたまま長いか（CUT_MS）。画面を見ていない間と、戻って読み直すまでは偽 */
   cut: boolean;
-  /** 見る役で断られた（403）。本人として全部読み直せるまで、どの内容も書きかけも出さない */
+  /** 見る役で断られた（403）。ユーザーとして全部読み直せるまで、どの内容も書きかけも出さない */
   hidden: boolean;
   /** 開いているもの（会話の id か、番号の無い画面） */
   picked: string | null;
@@ -226,8 +217,9 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
   // 履歴を読んだ会話と、設定を読んだ会話の、読んだときの revision
   let shown = "";
   const headAt = new Map<string, number>();
-  // 全部の会話を要る所
-  const pastBy = new Set<string>();
+  // 履歴を出していて、全部の会話が要るか。readingPast は読んでいる途中か
+  let needPast = false;
+  let readingPast = false;
   // この画面で開いた会話。全体を読み直しても、戻れるように残す
   const visited = new Set<string>();
   // 起動できて、一覧に出たら開く会話。from は起動した画面で、そこから移っていたら開かない
@@ -454,8 +446,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
       const to = status.partners.find((p) => p.id === id)?.conversation_id;
       return from && to && from !== to ? [{ from, to }] : [];
     });
-    if (pastBy.size) await feed.all();
-    else await feed.fill([s.picked, ...visited, wanted?.id, sheet, tuning, opening?.id, ...status.partners.map((p) => p.conversation_id), ...status.requests.map((x) => x.conversation_id), ...texts, ...Object.keys(s.missing), ...attachedNow().map((x) => x.to), ...origins]);
+    await feed.fill([s.picked, ...visited, wanted?.id, sheet, tuning, opening?.id, ...status.partners.map((p) => p.conversation_id), ...status.requests.map((x) => x.conversation_id), ...texts, ...Object.keys(s.missing), ...attachedNow().map((x) => x.to), ...origins]);
     const got = feed.now();
     if (!alive() || got?.epoch !== epoch) return null;
     const { calls, tasks, jobs, past } = got;
@@ -711,11 +702,24 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
     }
   };
 
-  /** 全部の会話を読むように頼む。key は頼む所の名前で、on が偽なら外す */
-  const wantPast = (key: string, on: boolean) => {
-    if (!on) return void pastBy.delete(key);
-    pastBy.add(key);
-    if (!now.past) void sync();
+  /** 履歴に要る全部の会話を読む。表示を待たせないように、読み込みの列（sync）には入れない。読めなければ、次の読み込みの後にまた読む */
+  const loadPast = async () => {
+    if (!needPast || readingPast || now.past || !instance || !looking()) return;
+    readingPast = true;
+    try {
+      await feed.all();
+      // 足した会話を画面に出す
+      await sync(JUST_MS);
+    } catch {
+      /* 切断などの知らせは、通常の読み込みに任せる */
+    } finally {
+      readingPast = false;
+    }
+  };
+  /** 全部の会話が要るか（履歴を出しているか）を伝える */
+  const wantPast = (on: boolean) => {
+    needPast = on;
+    void loadPast();
   };
 
   /** 詳細の要るコマンドを頼む。まだ無いものを読む。key は頼む所の名前で、頼み直すと前の分と入れ替わる（空なら外す）。諦めたものも、頼み直せばまた読む */
@@ -749,6 +753,7 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
         return void tick(JUST_MS);
       }
       void loadJobs();
+      void loadPast();
       const s = now;
       const open = level === "open";
       // 一覧だけのときは、ここで頼んで結果を待っているものだけを急ぐ
@@ -886,7 +891,10 @@ export function createSession(feed: Feed, { partner = "", onAt = () => {} }: { p
     if (!at) return home();
     // タスクとコマンドの画面があった頃のリンク。URL を書き替えると、戻るを押すたびにここへ来るので、そのままにする
     if (/^[TJ]\d+$/.test(at.id)) showFront();
-    else wanted = at;
+    else if (pcSettingsOf(at.id)) {
+      wanted = null;
+      show(at.id);
+    } else wanted = at;
     if (instance !== null) void sync();
   };
 
@@ -1075,7 +1083,7 @@ const deliver = async (id: string, base: number, what: string, run: (at: string,
     if (s.picked === id && !s.onLead && s.status?.supervisor.front_id === id) home();
   };
 
-  /** パートナーの新しい会話を始める。用意ができると、開いている画面と書きかけは新しい会話へ移る（readList）。前の会話は履歴に残る */
+  /** パートナーの新しい会話を始める。用意ができると、開いている画面と書きかけは新しい会話へ移る（readList）。前の会話は記録に残る */
   const renewTalk = (partner: string) => operate(partnerId(partner), "新しい会話を開始", "一覧で確認する", (at) => renewPartner(at, partner));
 
   /** モデルの面を開いた会話の設定を読む（閉じたら null） */

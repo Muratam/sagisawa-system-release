@@ -1,6 +1,6 @@
 // ページの上に描く場所（Content Script）。AI の操作を示す印（glow.js）とガイドカーソル（guide.js）が、それぞれの Canvas を重ねて使う。
 //
-// ページより上（top layer）に 1 つだけ出す。本人の入力は通り抜け、中はページから見えず、ページの CSS も効かない。撮影の間と印刷では、まとめて隠す。
+// ページより上（top layer）に 1 つだけ出す。ユーザーの入力は通り抜け、中はページから見えず、ページの CSS も効かない。撮影の間と印刷では、まとめて隠す。
 const STAGE = "sagisawa-pointer"; // 描くために足す要素。ほかの部品（query、page.js の changed）は、これを数えない。
 
 const stage = (() => {

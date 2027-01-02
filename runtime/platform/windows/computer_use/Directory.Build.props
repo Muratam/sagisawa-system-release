@@ -13,7 +13,7 @@
     <!-- 同じソースからは、場所やコミットが違っても同じものを作る。 -->
     <DebugType>none</DebugType>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <!-- 本人の NuGet の設定を読まない。PackageReference の部品とその依存の版とハッシュは、packages.lock.json で固定する。 -->
+    <!-- ユーザーの NuGet の設定を読まない。PackageReference の部品とその依存の版とハッシュは、packages.lock.json で固定する。 -->
     <RestoreConfigFile>$(MSBuildThisFileDirectory)NuGet.config</RestoreConfigFile>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestoreLockedMode Condition="Exists('$(MSBuildProjectDirectory)/packages.lock.json')">true</RestoreLockedMode>

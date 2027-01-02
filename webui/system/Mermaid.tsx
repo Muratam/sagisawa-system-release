@@ -1,7 +1,7 @@
 /** 閉じた mermaid の囲み。描き終わるまでと、描けないときは、元のコードを出す */
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useModal } from "./modal.tsx";
-import { CodeBlock, CopyButton } from "./Code.tsx";
+import { CodeBlock, CopyButton } from "../shared/components/Code.tsx";
 import { drawFigure, drawnFigure, type Figure } from "./figure.ts";
 import s from "./mermaid.module.css";
 

@@ -45,7 +45,7 @@ def _unit() -> bytes:
 
 def check() -> None:
     if not platform.owned(HERE.root) or not platform.secluded(HERE.secrets):
-        raise Fail(f'{HERE.secrets} に他のユーザーが入れます。次を実行してください。\nchmod 700 "{HERE.secrets}"')
+        raise Fail(f'{HERE.secrets} に他の OS ユーザーが入れます。次を実行してください。\nchmod 700 "{HERE.secrets}"')
 
 
 def exists() -> bool:

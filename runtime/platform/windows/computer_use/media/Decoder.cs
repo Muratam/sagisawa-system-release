@@ -76,6 +76,18 @@ sealed unsafe class Decoder : IDisposable
             End.CopyTo(new Span<byte>(room + frame.Length, End.Length));
         }))
             Mf.Give(transform, buffer, 0, 0).ThrowOnFailure();
+        Take();
+    }
+
+    /// <summary>もう渡さない。中に残っている絵を、全部出させる。</summary>
+    public void Finish()
+    {
+        transform.P->ProcessMessage(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_DRAIN, 0).ThrowOnFailure();
+        Take();
+    }
+
+    void Take()
+    {
         while (Mf.Take(transform, 0, Choose) is { } sample)
             using (sample)
             {
@@ -102,7 +114,7 @@ sealed unsafe class Decoding : IDisposable
 {
     const int Queue = 60;  // デコードを待つ枚数の上限
 
-    /// <summary>絵を置く 1 枚。写す部品は、大きさごとに作り直す。</summary>
+    /// <summary>絵を置く 1 枚。</summary>
     sealed class Slot(Gpu gpu, int width, int height) : IDisposable
     {
         public readonly int Width = width, Height = height;
@@ -111,20 +123,18 @@ sealed unsafe class Decoding : IDisposable
     }
 
     readonly Gpu gpu;
+    readonly Develop develop;
     readonly Action fresh, broken;
     readonly BlockingCollection<byte[]> frames = new(Queue);
     readonly Lock gate = new();
     readonly Slot?[] slots = new Slot?[3];  // 合成が読んでいる 1 枚、最新の 1 枚、書いている 1 枚
     int shown = 0, ready = 1, writing = 2;
     bool news, ended, finished;  // ended は Dispose した、finished はスレッドが終わった。
-    (int Width, int Height) size;
-    Com<ID3D11VideoProcessorEnumerator>? kinds;
-    Com<ID3D11VideoProcessor>? processor;
 
     /// <summary>fresh は新しい絵ができたとき、broken は次のキーフレームまで続けられなくなったときに呼ぶ。</summary>
     public Decoding(Gpu gpu, Action fresh, Action broken)
     {
-        (this.gpu, this.fresh, this.broken) = (gpu, fresh, broken);
+        (this.gpu, develop, this.fresh, this.broken) = (gpu, new(gpu), fresh, broken);
         new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
     }
 
@@ -171,8 +181,7 @@ sealed unsafe class Decoding : IDisposable
             }
         }
         decoder?.Dispose();
-        processor?.Dispose();
-        kinds?.Dispose();
+        develop.Dispose();
         lock (gate)
         {
             finished = true;
@@ -191,52 +200,15 @@ sealed unsafe class Decoding : IDisposable
     void Show(ID3D11Texture2D* texture, uint slice, RECT area)
     {
         var (width, height) = (area.right - area.left, area.bottom - area.top);
-        using var films = gpu.Device.As<ID3D11VideoDevice>();
-        using var video = gpu.Context.As<ID3D11VideoContext1>();
-        if (size != (width, height))
-            Prepare(films, video, width, height);
-        if (slots[writing] is not { } slot || (slot.Width, slot.Height) != size)
+        if (slots[writing] is not { } slot || (slot.Width, slot.Height) != (width, height))
         {
             slots[writing]?.Dispose();
             slots[writing] = slot = new(gpu, width, height);
         }
-        var from = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension = D3D11_VPIV_DIMENSION.D3D11_VPIV_DIMENSION_TEXTURE2D };
-        from.Anonymous.Texture2D.ArraySlice = slice;
-        ID3D11VideoProcessorInputView* before;
-        films.P->CreateVideoProcessorInputView((ID3D11Resource*)texture, kinds!, &from, &before);
-        using var input = new Com<ID3D11VideoProcessorInputView>(before);
-        var into = new D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension = D3D11_VPOV_DIMENSION.D3D11_VPOV_DIMENSION_TEXTURE2D };
-        ID3D11VideoProcessorOutputView* after;
-        films.P->CreateVideoProcessorOutputView((ID3D11Resource*)slot.Texture.P, kinds!, &into, &after);
-        using var output = new Com<ID3D11VideoProcessorOutputView>(after);
-        video.P->VideoProcessorSetStreamSourceRect(processor!, 0, true, &area);
-        var stream = new D3D11_VIDEO_PROCESSOR_STREAM { Enable = true, pInputSurface = input };
-        video.P->VideoProcessorBlt(processor!, output, 0, 1, &stream);
+        develop.Draw(texture, slice, area, slot.Texture);
         lock (gate)
             (ready, writing, news) = (writing, ready, true);
         fresh();
-    }
-
-    void Prepare(ID3D11VideoDevice* films, ID3D11VideoContext1* video, int width, int height)
-    {
-        processor?.Dispose();
-        kinds?.Dispose();
-        var rate = new DXGI_RATIONAL { Numerator = 30, Denominator = 1 };  // 色の変換だけに使うので、実際の fps でなくてよい。
-        var content = new D3D11_VIDEO_PROCESSOR_CONTENT_DESC
-        {
-            InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT.D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, InputFrameRate = rate, OutputFrameRate = rate, InputWidth = (uint)width, InputHeight = (uint)height,
-            OutputWidth = (uint)width, OutputHeight = (uint)height, Usage = D3D11_VIDEO_USAGE.D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
-        };
-        ID3D11VideoProcessorEnumerator* found;
-        films->CreateVideoProcessorEnumerator(&content, &found);
-        kinds = new(found);
-        ID3D11VideoProcessor* made;
-        films->CreateVideoProcessor(found, 0, &made);
-        processor = new(made);
-        video->VideoProcessorSetStreamColorSpace1(made, 0, DXGI_COLOR_SPACE_TYPE.DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
-        video->VideoProcessorSetOutputColorSpace1(made, DXGI_COLOR_SPACE_TYPE.DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-        video->VideoProcessorSetStreamAutoProcessingMode(made, 0, false);  // GPU の設定による画質の補正をかけさせない。
-        size = (width, height);
     }
 
     public void Dispose()

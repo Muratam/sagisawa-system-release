@@ -1,4 +1,4 @@
-"""ログイン中の本人の権限で動く launchd の LaunchAgent。ランタイムと、画面の Web サーバーの 2 つ。"""
+"""ログイン中の OS ユーザーの権限で動く launchd の LaunchAgent。ランタイムと、画面の Web サーバーの 2 つ。"""
 import sys
 
 assert sys.platform == "darwin"  # 型の検査を、macOS のときだけにする。
@@ -88,7 +88,7 @@ def check() -> None:
         if not platform.owned(real) or not any(platform.secluded(place) for place in (real, *real.parents)):
             # ホームのすぐ下から絞る。ホームそのものは変えさせない。
             top = next((place for place in (real, *real.parents) if place.parent == Path.home()), real)
-            raise Fail(f"{real} に他のユーザーが入れます。専用フォルダであることを確認し、次を実行してください。\n"
+            raise Fail(f"{real} に他の OS ユーザーが入れます。専用フォルダであることを確認し、次を実行してください。\n"
                        f'chmod -N "{top}" && chmod 700 "{top}"')
 
 

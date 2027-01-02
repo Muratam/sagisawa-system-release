@@ -361,7 +361,7 @@ def me() -> str:
 
 
 def owner(peer: Peer, processes: Mapping[int, subprocess.Popen[bytes]]) -> int | None:
-    """ランタイムが起動した処理なのに、どのコマンドか決まらなければ PermissionError にし、本人の操作とはみなさない。"""
+    """ランタイムが起動した処理なのに、どのコマンドか決まらなければ PermissionError にし、ユーザーの操作とはみなさない。"""
     commands = {number: process for number, process in processes.items() if isinstance(process, Process)}
     for number, process in commands.items():
         if process.job.holds(peer.handle):

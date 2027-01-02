@@ -5,7 +5,7 @@ from contextlib import suppress
 from threading import Lock
 from time import monotonic
 
-from runtime.chrome import Owner
+from runtime.owners import Owner
 from runtime.peers.relay import Failed
 
 _AWAY = 120  # 会話が動いているかを確かめられないまま、担当を残す秒数。つなぎ直しの間隔の上限（peers/link.py の _RETRY）より長くする。

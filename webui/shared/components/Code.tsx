@@ -1,11 +1,12 @@
 /** コードの囲みと、コピーのボタン */
 import { useEffect, useRef, useState } from "react";
-import s from "./markdown.module.css";
+import s from "./Markdown.module.css";
 
-/** コピー（枠の外なので navigator.clipboard が使える。使えなければ選んでコピー） */
-export async function copyText(t: string): Promise<void> {
+/** コピー（枠の外なので navigator.clipboard が使える。http などで使えなければ選んでコピー）。できたか */
+export async function copyText(t: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(t);
+    return true;
   } catch {
     const ta = document.createElement("textarea");
     ta.value = t;
@@ -13,8 +14,9 @@ export async function copyText(t: string): Promise<void> {
     ta.style.opacity = "0";
     document.body.append(ta);
     ta.select();
-    document.execCommand("copy");
+    const done = document.execCommand("copy");
     ta.remove();
+    return done;
   }
 }
 

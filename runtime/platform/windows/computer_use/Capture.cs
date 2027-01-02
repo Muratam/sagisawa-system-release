@@ -45,6 +45,15 @@ static class Capture
         }
     }
 
+    /// <summary>変化が止まるまで、wait ミリ秒を上限に待つ。止まったら真。</summary>
+    public static bool Settled(HWND window, int wait)
+    {
+        Surface.Check(window);
+        var (picture, settled) = Shoot(window, null, true, wait);
+        picture.Dispose();
+        return settled;
+    }
+
     static (Bitmap, bool) Shoot(HWND window, Rectangle? area, bool still, int wait)
     {
         var item = Item(window);
@@ -63,7 +72,7 @@ static class Capture
     {
         var session = pool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled = false;
-        session.IsBorderRequired = false;  // 本人の画面で、窓の周りに黄色い枠を出さない。
+        session.IsBorderRequired = false;  // ユーザーの画面で、窓の周りに黄色い枠を出さない。
         session.StartCapture();
         return session;
     }

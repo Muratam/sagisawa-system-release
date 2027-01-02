@@ -10,6 +10,39 @@
       body { min-width: 360px; margin: 0; color: #e3eaef; font: 14px/1.6 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
       /* 拡大していて画面が 360px より狭くても、ボタンは横に送らずに見える。 */
       header { position: sticky; top: 0; left: 0; z-index: 1; box-sizing: border-box; width: 100vw; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #0a0f13; border-bottom: 1px solid #222e39; }
+      /* 今のタブのサイトの許可。長い名前は、登録されたドメインのある末尾を残して、頭の方を省く。 */
+      #permit { position: sticky; left: 0; box-sizing: border-box; width: 100vw; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #0a0f13; border-bottom: 1px solid #222e39; }
+      #permit[hidden] { display: none; }
+      #site { flex: 1; min-width: 0; display: flex; white-space: nowrap; }
+      @media (max-width: 320px) { #scheme { display: none; } } /* 狭ければ、末尾の方を残す。 */
+      #rest { min-width: 0; overflow: hidden; direction: rtl; text-overflow: ellipsis; }
+      /* 今のタブの担当。中身は webui/chrome/Owner.tsx。選んだ名前の幅にし、長ければ縮める。 */
+      #owner { flex: 0 1 auto; min-width: 0; max-width: 40%; display: flex; }
+      #owner:empty { display: none; }
+      #owner select { min-width: 0; max-width: 100%; field-sizing: content; text-overflow: ellipsis; }
+      /* サイトのアイコン。分からなければ、Web UI と同じ地球の絵 */
+      #icon { flex: none; width: 16px; height: 16px; color: #8d9cab; }
+      #icon > * { display: block; width: 16px; height: 16px; }
+      #icon > [hidden], #picture:not([hidden]) + svg { display: none; }
+      #choice { flex: none; position: relative; display: flex; align-items: center; color: #8d9cab; }
+      #choice:has([value=""]:checked) { --grade: #f0b445; }
+      #choice:has([value="deny"]:checked) { --grade: #f26d6d; }
+      #choice:has([value="read"]:checked) { --grade: #47c8e6; }
+      #choice:has([value="operate"]:checked) { --grade: #cf8af0; }
+      #mark { position: absolute; left: 8px; width: 16px; height: 16px; color: color-mix(in oklab, var(--grade) 92%, #8d9cab); pointer-events: none; }
+      #mark path { display: none; }
+      #choice:has([value=""]:checked) [data-level=""], #choice:has([value="deny"]:checked) [data-level="deny"], #choice:has([value="read"]:checked) [data-level="read"], #choice:has([value="operate"]:checked) [data-level="operate"] { display: inline; }
+      #permit select { box-sizing: border-box; min-height: 34px; padding: 4px 30px 4px 10px; color: #e3eaef; background: #141c23 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238d9cab' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E") right 9px center / 14px no-repeat; border: 1px solid #31414f; border-radius: 5px; appearance: none; font: inherit; font-size: 12.6px; cursor: pointer; }
+      #permit #level { padding-inline: 29px 24px; }
+      /* 400% 以上に拡大したときも、サイト名の末尾が残るように、アイコンを省いて詰める。 */
+      @media (max-width: 220px) {
+        #permit { gap: 4px; }
+        #icon, #mark { display: none; }
+        #permit select, #permit #level { padding-inline: 6px 17px; background-position: right 3px center; }
+        #owner { max-width: 30%; }
+      }
+      #permit select:disabled { opacity: 0.45; cursor: default; }
+      #permit select:focus-visible { outline: 2px solid #47c8e6; outline-offset: 2px; }
       h1 { flex: none; margin: 0; font-size: 14px; font-weight: 650; }
       img { flex: none; width: 24px; height: 24px; }
       #state { min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 6px; padding: 1px 9px 1px 8px; color: #8d9cab; background: #212d38; border-radius: 999px; font-size: 12px; font-weight: 600; }
@@ -21,6 +54,11 @@
       #state[data-now="off"]::before { background: none; box-shadow: inset 0 0 0 1.5px #627281; }
       #host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       #state, #host, h1, #switch { white-space: nowrap; }
+      /* 幅 360px でも、短い接続先なら「鷺沢システム」の文字と並ぶように、横を詰める。 */
+      #web { flex: none; box-sizing: border-box; width: 28px; height: 34px; margin: 0 -3px; display: grid; place-items: center; padding: 0; color: #8d9cab; background: none; border: 0; border-radius: 5px; font-size: 18px; cursor: pointer; }
+      #web[hidden] { display: none; }
+      #web:hover { color: #e3eaef; background: #141c23; }
+      #web:focus-visible { outline: 2px solid #47c8e6; outline-offset: 2px; }
       #switch { flex: none; min-height: 34px; padding: 4px 12px; color: #e3eaef; background: #141c23; border: 1px solid #31414f; border-radius: 5px; font: inherit; font-weight: 600; cursor: pointer; }
       #switch[data-connect] { color: #0e1419; background: #e3eaef; border-color: #e3eaef; }
       #switch:focus-visible { outline: 2px solid #47c8e6; outline-offset: 2px; }
@@ -35,12 +73,34 @@
       <h1 id="name">鷺沢システム</h1>
       <span id="state" role="status"></span>
       <span id="host"></span>
+      <!-- 歯車は webui/shared/icons/Icon.tsx の settings と同じ。 -->
+      <button id="web" type="button" title="設定を開く" aria-label="設定を開く" hidden><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.02 5.91L10.15 3.29A8.9 8.9 0 0 1 13.85 3.29L13.98 5.91A6.4 6.4 0 0 1 16.28 7.24L18.61 6.04A8.9 8.9 0 0 1 20.46 9.25L18.26 10.67A6.4 6.4 0 0 1 18.26 13.33L20.46 14.75A8.9 8.9 0 0 1 18.61 17.96L16.28 16.76A6.4 6.4 0 0 1 13.98 18.09L13.85 20.71A8.9 8.9 0 0 1 10.15 20.71L10.02 18.09A6.4 6.4 0 0 1 7.72 16.76L5.39 17.96A8.9 8.9 0 0 1 3.54 14.75L5.74 13.33A6.4 6.4 0 0 1 5.74 10.67L3.54 9.25A8.9 8.9 0 0 1 5.39 6.04L7.72 7.24A6.4 6.4 0 0 1 10.02 5.91zM12 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4"/></svg></button>
       <button id="switch" type="button">停止</button>
     </header>
+    <div id="permit" hidden>
+      <span id="icon"><img id="picture" alt="" hidden><svg  viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17M3.5 12h17M12 3.5c2.5 2.3 3.7 5.2 3.7 8.5s-1.2 6.2-3.7 8.5c-2.5-2.3-3.7-5.2-3.7-8.5s1.2-6.2 3.7-8.5"/></svg></span>
+      <span id="site"><span id="scheme"></span><span id="rest"><bdi id="domain" dir="ltr"></bdi></span></span>
+      <span id="owner"></span>
+      <!-- 選んだ許可の印。形は webui/shared/icons/Icon.tsx、許可ごとの形と色は webui/system/pcTexts.ts の GRADES と同じ。 -->
+      <span id="choice">
+        <select id="level" aria-label="許可" aria-describedby="site">
+          <option value="">未設定</option>
+          <option value="deny">拒否</option>
+          <option value="read">読取</option>
+          <option value="operate">操作</option>
+        </select>
+        <svg id="mark" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path data-level="" d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17M9.7 9.6a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.6M12 16.6v.1"/>
+          <path data-level="deny" d="M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17M6 6l12 12"/>
+          <path data-level="read" d="M2.5 12c2.3-4.2 5.5-6.3 9.5-6.3s7.2 2.1 9.5 6.3c-2.3 4.2-5.5 6.3-9.5 6.3S4.8 16.2 2.5 12M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6"/>
+          <path data-level="operate" d="M4.5 19.5l1-4.2L15.8 5a1.8 1.8 0 0 1 2.5 0l.7.7a1.8 1.8 0 0 1 0 2.5L8.7 18.5zM13.8 7l3.2 3.2"/>
+        </svg>
+      </span>
+    </div>
     <div id="screen"></div>
     <div id="broken" hidden>
       <p>画面を表示できません。停止は使えます。</p>
-      <p>本人の端末で sagisysctl chrome install を実行し、chrome://extensions で「鷺沢システム」を再読み込みしてください。</p>
+      <p>この PC の会話か端末で sagisysctl chrome build を実行し、chrome://extensions で「鷺沢システム」を再読み込みしてください。</p>
     </div>
     <script type="module" src="popup.js"></script>
   </body>

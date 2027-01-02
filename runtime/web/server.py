@@ -277,7 +277,7 @@ def main(arguments: Sequence[str]) -> int:
     parser.add_argument("--dist", type=Path, required=True, help="画面の成果物のフォルダ。なくても API は動く")
     parser.add_argument("--base", default="/", help="配置先のベースパス。/ で始めて / で終える（既定は /）")
     parser.add_argument("--systemd", action="store_true",
-                        help="systemd から受け取ったソケットで待ち、nginx が確かめた本人だけを通す（Linux）。省くと、localhost の [web] port で待つ")
+                        help="systemd から受け取ったソケットで待ち、nginx が確かめたユーザーだけを通す（Linux）。省くと、localhost の [web] port で待つ")
     args = parser.parse_args(arguments)
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", args.base):
         parser.error("--base は、/ で始めて / で終えてください")

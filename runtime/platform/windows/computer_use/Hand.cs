@@ -1,27 +1,29 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.Shell;
 
 namespace ComputerUse;
 
 /// <summary>
-/// 裏の画面の中の操作役。窓口（Back.cs）に頼まれて、窓を調べ、アプリを起動し、作業プロセス（Work.cs）と配信の裏の取得役（Feeder.cs）を動かす。許可と担当は、窓口が確かめている。
+/// Child Session の中の操作役。窓口（ChildSession.cs）に頼まれて、窓を調べ、アプリを起動し、作業プロセス（Work.cs）と、配信で使う Child Session の取得役（Feeder.cs）を動かす。許可と担当は、窓口が確かめている。
 /// 窓口との接続が切れるか、窓口が固まったら、押したままのボタンとキーを離して終わる。起動したアプリは残る。
 /// </summary>
 static class Hand
 {
     public const int Turn = 5000;  // ほかの会話の操作が終わるのを待つ時間（ミリ秒）
-    const int Stuck = 5 * 60 * 1000;  // これだけ離せなければ（ミリ秒）、窓口が本人に、終えて開き直すよう伝える。
+    const int Stuck = 5 * 60 * 1000;  // これだけ離せなければ（ミリ秒）、窓口がユーザーに、終えて開き直すよう伝える。
 
-    const int Silence = 5;  // 窓口の合図（Back.cs の Beat）がこの秒数届かなければ、固まったとみなす。
+    const int Silence = 5;  // 窓口の合図（ChildSession.cs の Beat）がこの秒数届かなければ、固まったとみなす。
 
     static readonly SemaphoreSlim turn = new(1);  // カーソルとフォーカスは、会話が複数あっても 1 つしかない。変える操作は 1 つずつ通し、判定してから送り終えるまで、ほかの会話の操作を挟ませない。
     static readonly ConcurrentDictionary<int, Worker> workers = [];
     static long since;  // 離せるのを待ち始めた時刻。待っていなければ 0
 
-    /// <summary>pipe は窓口が待つパイプの名前、session は裏の画面の番号。</summary>
+    /// <summary>pipe は窓口が待つパイプの名前、session は Child Session の番号。</summary>
     public static void Run(string pipe, uint session)
     {
         Input.Allow(session);
@@ -44,13 +46,13 @@ static class Hand
         {
             "beat" => Interlocked.Read(ref since) is var began && began != 0 && Environment.TickCount64 - began > Stuck,
             "look" => sights.Look(),
-            "start" => Start(given.GetProperty("path").GetString()!),
+            "start" => given.GetProperty("store").GetString() is { } store ? Activate(store) : Start(given.GetProperty("file").GetString()!, given.GetProperty("arguments").GetString()!, given.GetProperty("folder").GetString()!),
             "feed" => Feed(given.GetProperty("pipe").GetString()!),
             "ask" => Ask(worker ?? throw new Refused("stopped"), given),
             _ => throw new Refused("unknown"),
         };
         var dropped = new HashSet<int>();  // 止められた作業役。番号は使い回されない。
-        // 窓口が固まると、本人は停止を選べない。時刻ではなく回数で数え、PC のスリープを挟んでも固まったとみなさない。
+        // 窓口が固まると、ユーザーは停止を選べない。時刻ではなく回数で数え、PC のスリープを挟んでも固まったとみなさない。
         var silent = 0;
         new Thread(() =>
         {
@@ -63,7 +65,7 @@ static class Hand
             while (reader.ReadLine() is { } line)
             {
                 Volatile.Write(ref silent, 0);
-                if (!begun)  // 窓口が、ここが裏の画面だと照合し終えた。前の操作役が途中で終わっていれば、ここで離す。
+                if (!begun)  // 窓口が、ここが Child Session だと照合し終えた。前の操作役が途中で終わっていれば、ここで離す。
                 {
                     begun = true;
                     Free(false);
@@ -87,13 +89,13 @@ static class Hand
             return;
         foreach (var each in workers.Keys)
             Drop(each);
-        turn.Wait();  // 途中だった実入力は、離してから順番を返す。裏の画面が終われば、このプロセスも終わる。
+        turn.Wait();  // 途中だった実入力は、離してから順番を返す。Child Session が終われば、このプロセスも終わる。
     }
 
     static object Ask(Worker worker, JsonElement given)
     {
         var operation = given.GetProperty("operation").GetString()!;
-        object Work() => worker.Ask(operation, given.GetProperty("target").Deserialize<Target>()!, given.GetProperty("given"), given.GetProperty("approved").GetString());
+        object Work() => worker.Ask(operation, given.GetProperty("target").Deserialize<Target>()!, given.GetProperty("given"));
         if (!Elements.Touches.Contains(operation) && !Elements.Acts.Contains(operation))
             return Work();
         if (!turn.Wait(Turn))
@@ -144,19 +146,41 @@ static class Hand
             found.Dispose();
     }
 
-    /// <summary>配信の裏の取得役（Feeder.cs）を起動する。合成役とは、自分でつながる。</summary>
+    /// <summary>配信で使う Child Session の取得役（Feeder.cs）を起動する。合成役とは、自分でつながる。</summary>
     static object? Feed(string pipe)
     {
-        using var started = Job.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["stream", "back", pipe]))!);
+        using var started = Job.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["stream", "child-session", pipe]))!);
         return null;
     }
 
-    static object? Start(string path)
+    /// <summary>ストアアプリを起動する。実行ファイルを直接始めると、Windows に断られる。前から動いていれば、そのプロセスの番号が返ることがある。</summary>
+    static object Activate(string id)
     {
         try
         {
-            using var started = Process.Start(new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! });
-            return null;
+            return Shell.Run(() =>
+            {
+                unsafe
+                {
+                    uint process;
+                    fixed (char* name = id)
+                        ((IApplicationActivationManager)new ApplicationActivationManager()).ActivateApplication(name, null, ACTIVATEOPTIONS.AO_NOERRORUI, out process);
+                    return process;
+                }
+            }).GetAwaiter().GetResult();
+        }
+        catch (Exception error) when (error is COMException or UnauthorizedAccessException or FileNotFoundException or ArgumentException)  // Windows の答えは、番号ごとに違う例外になる。
+        {
+            throw new Refused("start", new { detail = error.Message });
+        }
+    }
+
+    static object Start(string file, string arguments, string folder)
+    {
+        try
+        {
+            using var started = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, WorkingDirectory = Directory.Exists(folder) ? folder : Path.GetDirectoryName(file)! })!;
+            return started.Id;
         }
         catch (Win32Exception error)
         {

@@ -55,7 +55,7 @@ class Socket(socket.socket):
         self._name(_winsock.connect, address)
 
     def accept(self) -> tuple[socket.socket, str]:
-        """本人の OS ユーザーのプロセスからの接続だけを返す。確かめられなければ断る。"""
+        """ランタイムと同じ OS ユーザーのプロセスからの接続だけを返す。確かめられなければ断る。"""
         found = _winsock.accept(self.fileno(), None, None)
         if found == c_size_t(-1).value:
             raise ctypes.WinError(_winsock.WSAGetLastError())
@@ -130,9 +130,9 @@ def peer(connection: socket.socket) -> Peer:
 
 
 def personal(connection: socket.socket) -> bool:
-    """ランタイムが起動した処理と、調べられないもののほかは、本人とみなす。ほかの OS ユーザーは accept が断っている。
+    """ランタイムが起動した処理と、調べられないもののほかは、ユーザーとみなす。ほかの OS ユーザーは accept が断っている。
 
-    会話のコマンドが WMI やタスク スケジューラに頼んで始めた処理も、本人として通る。本人の端末と見分ける方法がなく、受け入れている。
+    会話のコマンドが WMI やタスク スケジューラに頼んで始めた処理も、ユーザーとして通る。ユーザーの端末と見分ける方法がなく、受け入れている。
     """
     return not inside(peer(connection))
 

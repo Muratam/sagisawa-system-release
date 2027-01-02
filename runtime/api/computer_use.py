@@ -1,34 +1,42 @@
 """computer_use の API。使える会話かは、routes.py が先に確かめる。"""
 import json
+from base64 import b64decode
 from collections.abc import Callable
+from hashlib import sha256
+from pathlib import Path
 from typing import Any
 
 from runtime import Control
-from runtime.chrome import Owner, Refused
 from runtime.computer_use import refusal
-from runtime.computer_use.operations import check
+from runtime.computer_use.operations import check, parse_query
 from runtime.computer_use.shape import sent, shown
 from runtime.computer_use.texts import ERRORS, OLD, placed
 from runtime.history import History
+from runtime.owners import Owner, Refused, holder
 from runtime.peers.relay import Failed
+from runtime.receivers import resolve
 from . import chrome
 from .base import Driver, Guest, Sender, Waiting, decode, encode
 from .spec import WINDOWS
 
 Answer = tuple[int, dict[str, Any]]
-_TITLE = 40  # 別のホストの会話の題名を、本人の画面に出す長さ
+_TITLE = 40  # 別のホストの会話の題名を、ユーザーの画面に出す長さ
 
 
 def parse(operation: str, data: bytes) -> dict[str, object]:
     return decode(data, lambda body: check(WINDOWS[operation], body))
 
 
+def parse_get(operation: str, query: str) -> dict[str, object]:
+    return chrome.examined(lambda: parse_query(_name(operation), query))
+
+
 def _name(operation: str) -> str:
-    return WINDOWS.get(operation, "windows")
+    return WINDOWS.get(operation) or operation.removeprefix("computerUse").lower()
 
 
 def who(driver: Driver) -> str:
-    """本人の画面に出す、依頼元の会話。
+    """ユーザーの画面に出す、依頼元の会話。
 
     別のホストの会話の題名は、相手が決めた文なので、画面の説明やホストの名前と紛れないように、短い 1 行にして括弧に入れる。
     """
@@ -39,7 +47,7 @@ def who(driver: Driver) -> str:
 
 
 def drive(control: Control, chat: History, operation: str, body: dict[str, object], send: Callable[[str], Answer], *, host: str = "") -> Waiting:
-    """手元の会話からの操作。結果が届いたかを残し、画像を保存するのは、窓がどのホストにあっても、会話のあるここで行う。send は、本人に尋ねるときの番号を渡し、応答を待つ処理。"""
+    """手元の会話からの操作。結果が届いたかを残し、画像を保存するのは、窓がどのホストにあっても、会話のあるここで行う。send は、ユーザーに尋ねるときの番号を渡し、応答を待つ処理。"""
     name, doubts = _name(operation), control.computer_use.doubts
     room = control.conversations.places.room(chat.role, chat.number)
     mark = ""
@@ -54,12 +62,33 @@ def drive(control: Control, chat: History, operation: str, body: dict[str, objec
             with control.requests.asking(chat) as request:
                 code, result = send(request)
                 result = control.requests.note(chat, "computer_use", host, name, result)
+        _keep_icons(result, room / "computer_use/icons")
         chrome.keep(result, room / "computer_use")  # batch は、止まっても済んだ分の画像を返す。保存に失敗すれば、結果は届かない。
         if result.get("state") != "unknown":
             doubts.settle(chat.id, mark)
         return code, encode(result)
 
     return Waiting(run, lambda: doubts.miss(chat.id, mark))
+
+
+def _keep_icons(result: dict[str, Any], folder: Path) -> None:
+    """インストール済みのアプリのアイコンを保存し、パスに置き換える。同じ絵は 1 つのファイルにする。"""
+    for each in result.get("items", ()):
+        if icon := each.get("icon"):
+            data = b64decode(icon)
+            path = folder / f"{sha256(data).hexdigest()[:16]}.png"
+            if not path.exists():
+                folder.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            each["icon"] = str(path)
+
+
+def _hold(result: dict[str, Any], owner: Owner, name: str) -> dict[str, Any]:
+    """応答の中のウインドウの担当を、API の形にする。"""
+    for each in (result, *result.get("items", ()), *result.get("results", ())):
+        if "holder" in each:
+            each["holder"] = holder(each["holder"], owner, name)
+    return result
 
 
 def fetch(operation: str, host: str, wait: Callable[[], tuple[int, bytes]]) -> Answer:
@@ -93,13 +122,25 @@ def handle(control: Control, operation: str, body: dict[str, object], sender: Se
         return control.computer_use.status(sender.host if isinstance(sender, Guest) else "")
     driver = chrome.identify(control, sender) if isinstance(sender, History) else sender
     assert isinstance(driver, Driver)
+    owner = Owner(driver.host, driver.conversation, driver.link)
+
+    def given(name: str) -> dict[str, Any]:
+        found = sent(body)
+        if name == "handover":
+            try:
+                found["to"] = resolve(control, driver.host, found["to"], windowed=True)
+            except KeyError:
+                raise refusal(name, *ERRORS["receiver"], "receiver", "stopped") from None
+            except Failed as error:
+                raise refusal(name, error.code, str(error), "peer", "stopped") from None
+        return found
 
     def ask(request: str) -> Answer:
         try:
             name = _name(operation)
-            return 200, shown(name, control.computer_use.ask(Owner(driver.host, driver.conversation, driver.link), who(driver), name, sent(body), request))
+            return 200, _hold(shown(name, control.computer_use.ask(owner, who(driver), name, given(name), request)), owner, control.name)
         except Refused as error:
-            return error.code, shown("refused", error.body)
+            return error.code, _hold(shown("refused", error.body), owner, control.name)
 
     if isinstance(sender, History):
         return drive(control, sender, operation, body, ask)

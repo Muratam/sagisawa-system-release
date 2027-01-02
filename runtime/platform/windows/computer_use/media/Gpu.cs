@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -103,6 +104,20 @@ public sealed unsafe class Gpu : IDisposable
         ID3D11Texture2D* made;
         Device.P->CreateTexture2D(&about, null, &made);
         return new(made);
+    }
+
+    /// <summary>B8G8R8A8 の絵を読む。1 画素は B・G・R・A の 4 バイトで、行の間に隙間はない。</summary>
+    internal byte[] Read(ID3D11Texture2D* picture, int width, int height)
+    {
+        using var staging = Texture(width, height, DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 0, read: true);
+        Context.P->CopyResource((ID3D11Resource*)staging.P, (ID3D11Resource*)picture);
+        D3D11_MAPPED_SUBRESOURCE seen;
+        Context.P->Map((ID3D11Resource*)staging.P, 0, D3D11_MAP.D3D11_MAP_READ, 0, &seen);
+        var data = new byte[width * height * 4];
+        for (var row = 0; row < height; row++)
+            Marshal.Copy((nint)seen.pData + row * (nint)seen.RowPitch, data, row * width * 4, width * 4);
+        Context.P->Unmap((ID3D11Resource*)staging.P, 0);
+        return data;
     }
 
     /// <summary>頼んだ処理を、ほかのプロセスやエンコードの前に始めさせる。</summary>

@@ -1,16 +1,17 @@
 """Windows のアプリの操作（computer_use）。操作プログラムを動かし、会話を示して要求を渡す。
 
 使える会話は、割り当て（commands.py）を、会話のあるホストの api/routes.py が照合して決める。別のホストの会話は、設定で受け付けるとした相手からだけ通す。
-窓の担当とアプリの許可は、操作プログラムだけが決め、操作のたびに確かめる。ここでは持たない。本人の画面からの管理（runtime/pc/）は、操作とは別の電文で届ける。
+窓の担当とアプリの許可は、操作プログラムだけが決め、操作のたびに確かめる。ここでは持たない。ユーザーの画面からの管理（runtime/pc/）は、操作とは別の電文で届ける。
 """
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from runtime import platform
-from runtime.chrome import Owner, Refused
 from runtime.events import Events
+from runtime.owners import Owner, Refused
 from runtime.peers.relay import Failed
+from runtime.streaming.history import Untaken
 
 from . import program
 from .connection import Connection, Cut
@@ -20,13 +21,23 @@ from .texts import AFTER, ERRORS, LATE, LOST, NO_FRAME, REASONS
 from .visitors import Read, Visitors
 
 STATES = "connected", *REASONS
+_HISTORY = "history", "take", "part", "drop"  # 配信の履歴の要求。別のホストから名前が届くので、ほかの操作は通さない。
 _ANSWER = 45  # 応答を待つ秒数。操作プログラムの中の、1 つの要求の全体の期限（Desk.cs の Whole）より長く、runtime_api の 60 秒より短くする。
 
 
+# 始めていない操作の、断った理由ごとの状況。拡張の acts.js の STATES と同じ語
+_STATES = {**dict.fromkeys(("permission", "confirm", "leaving"), "asking"), **dict.fromkeys(("denied", "read_only", "declined", "disallowed", "secret"), "refused")}
+
+
 def refusal(operation: str, code: int, text: str, reason: str, state: str, more: Mapping[str, object] = {}) -> Refused:
-    if operation not in (*CHANGES, "batch"):
-        return Refused(code, {"error": text, "reason": reason, **more})
-    return Refused(504 if state == "unknown" else code, {"error": text.removesuffix("。") + AFTER[state], "reason": reason, "state": state, **more})
+    """state は、始めていない（stopped）・済んだ（done）・不明（unknown）のどれか。読み取りは何も変えないので、いつも始めていないのと同じに扱う。"""
+    if reason == "leaving":  # 閉じる頼みは届いていて、アプリがユーザーに尋ねている。
+        pass
+    elif operation in (*CHANGES, "batch"):
+        text, code = text.removesuffix("。") + AFTER[state], 504 if state == "unknown" else code
+    else:
+        state = "stopped"
+    return Refused(code, {"error": text, "reason": reason, "state": _STATES.get(reason, state) if state == "stopped" else state, **more})
 
 
 class ComputerUse:
@@ -34,7 +45,7 @@ class ComputerUse:
                  shape: Callable[[dict[str, Any]], dict[str, Any]], report: Callable[[Sequence[Mapping[str, Any]]], None]) -> None:
         """name は、トレイに出すこのホストの名前。accepted は、操作を受け付ける別のホスト。read は、その API を読む処理。
 
-        shape は、操作プログラムが知らせた今の姿を画面に渡す形に直す処理（runtime/pc/shape.py）。report には、本人に尋ねていることと答えを渡す。
+        shape は、操作プログラムが知らせた今の姿を画面に渡す形に直す処理（runtime/pc/shape.py）。report には、ユーザーに尋ねていることと答えを渡す。
         """
         def save(key: str, value: object) -> None:
             with events.settle():
@@ -74,7 +85,7 @@ class ComputerUse:
         self._connection.streamed = hear
 
     def barred(self, manager: str) -> str:
-        """配信に使えない状態。使えるなら空。本人が接続していなくても、合成には使える。"""
+        """配信に使えない状態。使えるなら空。ユーザーが接続していなくても、合成には使える。"""
         return self._barred(manager) or self._connection.stage
 
     def tell(self, message: Mapping[str, object]) -> None:
@@ -94,6 +105,21 @@ class ComputerUse:
         found: dict[str, Any] = answer["result"]
         return found
 
+    def history(self, manager: str, operation: str, arguments: Mapping[str, object], seconds: float) -> dict[str, Any]:
+        """配信の履歴の要求（runtime/streaming/history.py）。得られなければ Untaken"""
+        if operation not in _HISTORY or self.barred(manager):
+            raise Untaken("away")
+        try:
+            answer = self._connection.request(operation, {**arguments, "from": manager}, seconds)
+        except Cut:
+            raise Untaken("away") from None
+        except TimeoutError:
+            raise Untaken("late") from None
+        if "error" in answer:
+            raise Untaken(answer["error"], answer["more"] or {})
+        found: dict[str, Any] = answer["result"]
+        return found
+
     def welcome(self, owner: Owner) -> None:
         """別のホストの会話が、窓の配信を頼んだ。"""
         self._visitors.welcome(owner)
@@ -104,9 +130,10 @@ class ComputerUse:
 
     def status(self, visitor: str = "") -> dict[str, object]:
         state = self._barred(visitor) or self._connection.state
-        return {"connected": state == "connected", "state": state, "reason": REASONS.get(state)}
+        found = self._connection.shown if state == "connected" else None
+        return {"connected": state == "connected", "state": state, "reason": REASONS.get(state), "lookup": found and found["lookup"], "attach": found and found["attach"]}
 
-    # --- 本人の画面からの管理（runtime/pc/） ---
+    # --- ユーザーの画面からの管理（runtime/pc/） ---
 
     @property
     def shown(self) -> dict[str, Any] | None:
@@ -124,9 +151,9 @@ class ComputerUse:
     # --- 会話からの操作 ---
 
     def ask(self, owner: Owner, who: str, operation: str, given: Mapping[str, object], request: str) -> Any:
-        """応答を待つので、操作ループの外で呼ぶ。できなければ Refused。who は、許可の画面に出す会話の名前。request は、本人に尋ねるときの番号。
+        """応答を待つので、操作ループの外で呼ぶ。できなければ Refused。who は、許可の画面に出す会話の名前。request は、ユーザーに尋ねるときの番号。
 
-        相手のアプリを変える操作では、断るときに state で、始めていない（stopped）・済んだ（done）・不明（unknown）を分ける。
+        断るときは、state で操作の状況を伝える（refusal）。
         """
         def refuse(code: int, text: str, reason: str, state: str, more: Mapping[str, object] = {}) -> Refused:
             return refusal(operation, code, text, reason, state, more)

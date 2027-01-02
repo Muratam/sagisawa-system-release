@@ -53,7 +53,7 @@ _WRITE = 0x2 | 0x4 | 0x40 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x4000000
 
 
 def _others(path: Path, mask: int) -> bool:
-    """本人・SYSTEM・Administrators のほかに、mask のどれかを許しているか。"""
+    """この OS ユーザー・SYSTEM・Administrators のほかに、mask のどれかを許しているか。"""
     holder, rules, security = c_void_p(), c_void_p(), c_void_p()
     if code := GetNamedSecurityInfo(str(path), 1, 0x1 | 0x4, byref(holder), None, byref(rules), None, byref(security)):
         raise ctypes.WinError(code)
@@ -83,7 +83,7 @@ def secluded(folder: Path) -> bool:
 
 
 def owned(path: Path) -> bool:
-    """ほかの OS ユーザーは、起動時に guard で確かめた保存先に入れない。管理者として動かしても、作るファイルは本人が読める。"""
+    """ほかの OS ユーザーは、起動時に guard で確かめた保存先に入れない。管理者として動かしても、作るファイルはこの OS ユーザーが読める。"""
     return True
 
 
@@ -92,7 +92,7 @@ class _Attributes(Structure):  # SECURITY_ATTRIBUTES
 
 
 def create_private(path: Path) -> int:
-    """フォルダの権限を受け継がず、初めから本人・SYSTEM・Administrators だけにして作る。"""
+    """フォルダの権限を受け継がず、初めからこの OS ユーザー・SYSTEM・Administrators だけにして作る。"""
     security = c_void_p()
     ConvertStringSecurity(f"D:P(A;;FA;;;{me()})(A;;FA;;;SY)(A;;FA;;;BA)", 1, byref(security), None)
     try:
@@ -104,8 +104,8 @@ def create_private(path: Path) -> int:
 
 
 def guard(data: Path, *folders: Path) -> None:
-    """C ドライブの直下などに作ったフォルダは、既定ではほかのユーザーも書き換えられる。"""
-    how = "本人・SYSTEM・Administrators だけに権限を絞ってください"
+    """C ドライブの直下などに作ったフォルダは、既定ではほかの OS ユーザーも書き換えられる。"""
+    how = "この OS ユーザー・SYSTEM・Administrators だけに権限を絞ってください"
     if _others(data, 0xFFFFFFFF):
         raise OSError(f"保存先を、ほかの OS ユーザーが使えます。{how}")
     for folder in folders:

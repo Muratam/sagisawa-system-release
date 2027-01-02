@@ -120,7 +120,7 @@ class Commands:
 
     @property
     def computer_use_assigned(self) -> bool:
-        """COMPUTER_USE を使える会話があり得るか。パートナーの割り当ても済んだ後に調べる。"""
+        """COMPUTER_USE を使える会話があり得るか。"""
         return bool(self._computer_use)
 
     def supply(self, role: str, number: str, conversation: str) -> tuple[Path | None, Mapping[str, str]]:

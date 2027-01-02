@@ -4,8 +4,10 @@ from pathlib import Path
 
 from . import platform
 
-# タスクに属さず、会話ごとに作業場所を持つ役割と、それをまとめるフォルダ。
-_OWN = {"chat": "chats", "supervisor": "supervisors", "anonymous": "anonymous", "partner": "partners"}
+# タスクに属さず、会話ごとに作業場所を持つ役割と、それをまとめるフォルダ。空は会話の外（ユーザー）で、番号も空なので 1 か所だけになる。
+_OWN = {"chat": "chats", "supervisor": "supervisors", "anonymous": "anonymous", "partner": "partners", "": "user"}
+# ランタイムが作業場所の直下に作るフォルダ。同じ名前のファイルを置くと、後で作れなくなる。
+RESERVED = ("files", "generated", "chrome", "computer_use", "streaming")
 
 
 class Places:
@@ -24,6 +26,10 @@ class Places:
     def room(self, role: str, number: str) -> Path:
         """会話の作業場所。"""
         return self.kept(role, number) if role in _OWN else self.tmp / number
+
+    def visitor(self, host: str, role: str, number: str) -> Path:
+        """別のホストの会話が、こちらに置くファイルの場所。host は認証済みの接続の名前"""
+        return self.workspaces / "peers" / host / self.kept(role, number).relative_to(self.workspaces)
 
     def uploads(self, role: str, number: str) -> Path:
         """ユーザーの添付。AI が作ったファイルと混ざらないように分ける。"""

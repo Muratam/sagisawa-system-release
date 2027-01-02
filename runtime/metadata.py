@@ -119,7 +119,7 @@ class PeerReplied(TypedDict):
 
 @final
 class Permitted(TypedDict):
-    """Chrome か computer_use で、本人が確認の画面で答えた。host は操作先、target はサイトかアプリ（タブの一覧と閲覧履歴なら Chrome）。項目は、target のほかは GET /permission-requests と同じ。"""
+    """Chrome か computer_use で、ユーザーが確認の画面で答えた。host は操作先、target はサイトかアプリ（一覧や閲覧履歴なら Chrome か ComputerUse）。項目は、target のほかは GET /permission-requests と同じ。"""
     kind: Literal["permission"]
     request: str
     feature: Literal["chrome", "computer_use"]

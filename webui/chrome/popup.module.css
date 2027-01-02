@@ -24,3 +24,91 @@
 .warn {
   color: var(--warn);
 }
+.instructed {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+}
+.instructed h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* ガイドカーソルとバッジと同じ色 */
+.instructed h2::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #ff8418;
+}
+/* 長い行に合わせて画面が横に広がらないように、幅は中身から決めない。 */
+.instruction {
+  contain: inline-size;
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+.instruction > :first-child {
+  margin-top: 0;
+}
+/* 拡大していて画面が 360px より狭くても、横に送らずに最後まで読める。16px は縦のスクロールバーの分 */
+/* 拡張機能の確認。下に続く AI の文（操作の説明）と別のものと分かるように、左の線と地と見出しの色で示す。 */
+.confirm {
+  background: var(--bg-side);
+  border-left: 4px solid var(--warn);
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
+}
+.asked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--gap-2);
+}
+.asked h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+.asked span {
+  color: var(--ink-sub);
+  font-size: var(--text-sm);
+}
+.asks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.section .sites {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-2);
+}
+.asked svg {
+  width: 16px;
+  height: 16px;
+}
+.site {
+  padding: 8px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+}

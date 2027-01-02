@@ -158,7 +158,7 @@ function focused() {
 
 // --- 重要操作 ---
 
-// 送信・購入・削除など、本人に確かめる操作か。語と形で見るので、見逃すことも、余計に尋ねることもある。
+// 送信・購入・削除など、ユーザーに確かめる操作か。語と形で見るので、見逃すことも、余計に尋ねることもある。
 const DEEDS = "送信|投稿|公開|購入|注文|決済|支払い?|申し?込み?|予約|確定|削除|解約|退会|送金|振込";
 const ENGLISH = "submit|send|post|publish|buy|purchase|order|pay|check ?out|book|reserve|confirm|delete|remove|unsubscribe|deactivate";
 const DEED = new RegExp(`${DEEDS}|\\b(${ENGLISH})\\b`, "i");
@@ -171,7 +171,7 @@ const YES = /^(ok|はい|yes|確認|確認する|続ける|続行|続行する|�
 const PRICE = /^[¥￥$€£]?\s*[0-9][0-9,.]*\s*円?$/; // 金額だけのボタン
 let outer = []; // 枠の中なら、外側のページの文（embed.js の around）。「続ける」や「3,000 円」だけのボタンが、支払いなどのものかを見分ける。
 
-const SHOWN = 30; // 本人に見せる項目の数。残りは数だけを出す。
+const SHOWN = 30; // ユーザーに見せる項目の数。残りは数だけを出す。
 
 const submits = (el) => (el instanceof HTMLButtonElement && el.type === "submit") || (el instanceof HTMLInputElement && /^(submit|image)$/.test(el.type));
 const posts = (form, button) => (button?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "").toLowerCase() === "post";
@@ -198,7 +198,7 @@ function valueOf(field) {
   return field instanceof HTMLSelectElement ? [...field.selectedOptions].map((option) => one(option.text)).join(", ") : field.value;
 }
 
-// 本人に見せる内容。print は、許可した後に変わっていないかを確かめるためのもので、画面に出さない隠れた値と送り先も含む。
+// ユーザーに見せる内容。print は、許可した後に変わっていないかを確かめるためのもので、画面に出さない隠れた値と送り先も含む。
 function account(el, gesture, name, form, text) {
   const controls = controlsOf(el, form);
   const fields = controls.map((field) => ({ name: labelOf(field) || field.placeholder || field.name || "", value: valueOf(field), size: field.isContentEditable || field instanceof HTMLTextAreaElement ? 500 : SHORT })).filter(({ value }) => value);
@@ -488,13 +488,13 @@ function press(el, point, { right = false, count = 0 } = {}) {
   if (fire(el, "mousedown", point, held)) settle(el);
   fire(el, "pointerup", point, button);
   fire(el, "mouseup", point, button);
-  if (right) fire(el, "contextmenu", point, button); // 本物の右クリックは、Chrome のメニューを本人の画面に出すので使わない。
+  if (right) fire(el, "contextmenu", point, button); // 本物の右クリックは、Chrome のメニューをユーザーの画面に出すので使わない。
   else if (el.click && !count) el.click();
   else fire(el, "click", point, button);
   if (count === 2) fire(el, "dblclick", point, button);
 }
 
-let once = null; // ダブルクリックの 1 回目に押した物
+let once = null; // 続けて押すときの、1 回目に押した物
 
 // 合成のドラッグ。grab でつかみ、pull で動かし、release で離す。間に時間を置くので、別々に呼ぶ。
 let pulled = null; // { grabbed, box, item: HTML5 で動かす要素, data: 始まった HTML5 のドラッグの中身, under, taken: 離すと受け取られるか }
@@ -619,7 +619,7 @@ const operations = {
 
   quiet: () => ({ quiet: performance.now() - changed, complete: document.readyState === "complete" }),
 
-  // real なら、本物の入力を送る点を決めるところまで。gesture は、本人に尋ねるときの操作の名前。
+  // real なら、本物の入力を送る点を決めるところまで。gesture は、ユーザーに尋ねるときの操作の名前。
   click(given) {
     const found = ready(given, "press");
     if (found.wait) return found;
@@ -640,18 +640,18 @@ const operations = {
     enter(hit, box);
     const now = judgeAll(hit, gesture); // 乗せると変わるボタンがある。
     if (now && now.print !== approved) return { important: now };
-    once = { hit, box, approved };
+    once = { hit, box, gesture, approved };
     show(gesture, chosen, box);
-    press(hit, box, { right: gesture === "right_click", count: gesture === "double_click" || "x" in given ? 1 : 0 });
+    press(hit, box, { right: gesture === "right_click", count: given.count > 1 || "x" in given ? 1 : 0 });
     return { target };
   },
 
-  // ダブルクリックの 2 回目。1 回目でページが変わる間を置く。押した物が消えるか、重要操作に変わったら、押さない。
-  again() {
-    const { hit, box, approved } = once;
-    const now = hit.isConnected && rendered(hit) ? judgeAll(hit, "double_click") : { print: null };
+  // 続けて押すときの count 回目（2 から）。前の回でページが変わる間を置く。押した物が消えるか、重要操作に変わったら、押さない。
+  again({ count }) {
+    const { hit, box, gesture, approved } = once;
+    const now = hit.isConnected && rendered(hit) ? judgeAll(hit, gesture) : { print: null };
     if (now && now.print !== approved) return { cut: true };
-    press(hit, box, { count: 2 });
+    press(hit, box, { count });
     return {};
   },
 

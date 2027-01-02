@@ -12,7 +12,7 @@ from runtime.steps import now
 _KIND = "computer_use/doubts"
 _AGAIN = timedelta(minutes=10)  # 知らせる間
 _LOOSE = {"window_id", "value", "text"}  # 比べないもの。窓の番号は操作プログラムの再起動で変わり、値と文は入力した中身なので残さない。
-_ONCE = {"press", "start", "click", "drag", "key", "type"}  # 2 回行うと困ることがある操作
+_ONCE = {"invoke", "open", "click", "drag", "key", "type"}  # 2 回行うと困ることがある操作
 
 
 def _pick(given: Mapping[str, Any]) -> dict[str, Any]:

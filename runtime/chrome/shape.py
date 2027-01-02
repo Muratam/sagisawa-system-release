@@ -3,7 +3,7 @@ from typing import Any
 
 from runtime.shape import Shape, answer, inverse, rename
 
-_GIVEN = {"tab_id": "tab", "tab_ids": "tabs", "destination": "to", "options": "option"}
+_GIVEN = {"tab_id": "tab", "tab_ids": "tabs", "target_id": "target", "destination": "to", "options": "option"}
 _NAMES = inverse(_GIVEN)
 _TAB = {"tab": "id"}
 _TARGETED: Shape = {"tab": "tab_id", "opened": ("opened", _TAB)}
@@ -11,13 +11,12 @@ _ENTRIES = {"time": "at", "status": "status_code"}
 _REST = {"next": "next_offset"}
 _START = {"start": "start_ms"}
 _ANSWERS = dict[str, Shape]({
-    "tabs": {"tabs": ("items", {**_TAB, "window": "window_id"})},
+    "tabs": {"tabs": ("items", {**_TAB, "window": "window_id", "target": "target_id"})},
     "browsing": {"pages": ("items", {"visits": "visit_count"}), "next": "next_cursor"},
     "visits": {"visited_at": "items", "next": "next_cursor"},
-    "close": {"tab": "tab_id"},
-    "batch": {"tab": "tab_id"},
-    **dict.fromkeys(("open", "navigate", "back", "forward", "reload", "wait"), _TAB),
-    **dict.fromkeys(("click", "double_click", "right_click", "hover", "focus", "fill", "press", "select", "dialog", "attach"), _TARGETED),
+    **dict.fromkeys(("close", "batch", "guide_cursor", "guide_instruction"), {"tab": "tab_id"}),
+    **dict.fromkeys(("open", "attach", "navigate", "back", "forward", "reload", "wait"), _TAB),
+    **dict.fromkeys(("click", "hover", "focus", "fill", "key", "select", "dialog", "deliver"), _TARGETED),
     "drag": {**_TARGETED, "to": "destination"},
     "check": {**_TARGETED, "changed": "pressed"},
     "download": {"others": "other_ids", "opened": ("opened", _TAB)},

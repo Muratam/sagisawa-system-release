@@ -94,6 +94,6 @@ export function drop(tabId) {
 // 停止
 export const endViews = () => views.forEach((view) => finish(view, "disconnected"));
 
-// 最後に許可を確かめたページのサイトの許可が、取り消されたら戻す。今のページでは調べない。まだ許可していないサイトに移り、本人が答えている間に終わらないように。
+// 最後に許可を確かめたページのサイトの許可が、取り消されたら戻す。今のページでは調べない。まだ許可していないサイトに移り、ユーザーが答えている間に終わらないように。
 export const noteAddress = (tabId, address) => views.has(tabId) && (views.get(tabId).address = address);
 export const recheckViews = () => Promise.all([...views.values()].map(async (view) => view.address && !(await granted(view.address, "read")) && finish(view, "revoked")));

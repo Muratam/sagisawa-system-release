@@ -14,7 +14,7 @@ sealed unsafe class Coding : IDisposable
     readonly Gpu gpu;
     readonly int width, height, fps;
     readonly Encoder.Made made;
-    readonly Action failed;
+    readonly Action begun, failed;
     readonly Lock gate = new();
     readonly AutoResetEvent signal = new(false);
     readonly Com<ID3D11Texture2D>[] slots = new Com<ID3D11Texture2D>[Ring];
@@ -22,10 +22,10 @@ sealed unsafe class Coding : IDisposable
     long time;  // その時刻。渡し終えたら 0
     bool key, ended;
 
-    /// <summary>failed は、使えるエンコーダーがなくなったときに呼ぶ。</summary>
-    public Coding(Gpu gpu, int width, int height, int fps, Encoder.Made made, Action failed)
+    /// <summary>begun は、エンコーダーを作るたびに、最初の 1 枚の前に呼ぶ。failed は、使えるエンコーダーがなくなったときに呼ぶ。</summary>
+    public Coding(Gpu gpu, int width, int height, int fps, Encoder.Made made, Action begun, Action failed)
     {
-        (this.gpu, this.width, this.height, this.fps, this.made, this.failed) = (gpu, width, height, fps, made, failed);
+        (this.gpu, this.width, this.height, this.fps, this.made, this.begun, this.failed) = (gpu, width, height, fps, made, begun, failed);
         for (var each = 0; each < Ring; each++)
             slots[each] = gpu.Texture(width, height, DXGI_FORMAT.DXGI_FORMAT_NV12, D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET);
         new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
@@ -56,6 +56,7 @@ sealed unsafe class Coding : IDisposable
                 {
                     using var encoder = new Encoder(gpu, kind, width, height, fps, made);
                     Log.Say($"{width}×{height}・{fps}fps を {kind.Name} でエンコードする{(kind.Luid == gpu.Luid ? "" : kind.Luid is null ? "（CPU）" : "（合成とは別の GPU）")}");
+                    begun();
                     if (Feed(encoder))
                         return;
                 }

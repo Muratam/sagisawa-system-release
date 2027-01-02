@@ -39,6 +39,20 @@
   opacity: 0.45;
   cursor: default;
 }
+.select:has(+ .icon) {
+  padding-inline: 29px 24px;
+}
+.icon {
+  position: absolute;
+  left: 8px;
+  width: 16px;
+  height: 16px;
+  color: var(--select-icon, var(--ink-soft)); /* 使う側が色を決められる */
+  pointer-events: none;
+}
+.select:disabled + .icon {
+  opacity: 0.45;
+}
 .arrow {
   position: absolute;
   right: 9px;

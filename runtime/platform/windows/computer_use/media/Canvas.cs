@@ -222,20 +222,8 @@ public sealed unsafe class Canvas : IDisposable
         return (nint)nv12.P;
     }
 
-    /// <summary>Draw で描いた絵を読む。1 画素は B・G・R・A の 4 バイトで、行の間に隙間はない。</summary>
-    public byte[] Read()
-    {
-        using var staging = gpu.Texture(width, height, DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 0, read: true);
-        var context = gpu.Context.P;
-        context->CopyResource((ID3D11Resource*)staging.P, (ID3D11Resource*)bgra.P);
-        D3D11_MAPPED_SUBRESOURCE seen;
-        context->Map((ID3D11Resource*)staging.P, 0, D3D11_MAP.D3D11_MAP_READ, 0, &seen);
-        var data = new byte[width * height * 4];
-        for (var row = 0; row < height; row++)
-            Marshal.Copy((nint)seen.pData + row * (nint)seen.RowPitch, data, row * width * 4, width * 4);
-        context->Unmap((ID3D11Resource*)staging.P, 0);
-        return data;
-    }
+    /// <summary>Draw で描いた絵を読む。</summary>
+    public byte[] Read() => gpu.Read(bgra, width, height);
 
     public void Dispose()
     {

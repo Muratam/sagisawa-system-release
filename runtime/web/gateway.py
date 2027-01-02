@@ -1,7 +1,7 @@
 """画面からランタイムのローカル API への中継。許可した操作だけを呼ぶ。ランタイムの起動・停止はしない。
 
 別のホスト（peer）の分も同じソケットに渡し、クエリの host で相手を指定する。通す操作も入力の検査も同じで、相手の側でももう一度検査する。
-本人の操作かどうかは、ランタイムがこのサーバーのプロセスを調べて決める（docs/peers.md の「本人の操作」）。
+ユーザーの操作かどうかは、ランタイムがこのサーバーのプロセスを調べて決める（docs/peers.md の「ユーザーの操作」）。
 """
 import json
 import re
@@ -126,7 +126,7 @@ def _checked(rules: Rules) -> Fields:
 
 
 def _pc(method: str) -> tuple[tuple[str, Rule], ...]:
-    """PC 操作の管理（runtime/pc/operations.py）は、どの経路も本人の画面のためのものなので、すべて通す。"""
+    """PC 操作の管理（runtime/pc/operations.py）は、どの経路もユーザーの画面のためのものなので、すべて通す。"""
     return tuple(("pc/" + route.replace("{id}", pc.ID), _checked(rules)) for route, (each, _, rules) in pc.WRITES.items() if each == method)
 
 

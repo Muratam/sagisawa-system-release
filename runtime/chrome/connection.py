@@ -2,13 +2,14 @@
 
 電文は Native Messaging と同じ形で、4 バイトの長さと JSON。
 つなぐとき: 拡張から {"hello": 拡張の版, "profile", "stops"}。返事は {"hello": このホストの名前} か {"refused": "busy" か "stopped"}。stops と stopped は、前の版の緊急停止を引き継ぐためだけに使う（Past）
-つないだ後: 拡張へ操作 {"id", "owner", "operation", "arguments", "act", "request"}。act は、履歴の番号（history.py）。0 なら控えない。request は、本人に尋ねるときの番号（runtime/requests.py）。応答は {"id", "result"} か {"id", "error", "more"} で、控えた状況（note）を添える。本人が止めるときは {"bye"}
-本人に尋ねていることか答えが変わったとき: 拡張から {"id": 0, "asks": [{"request", "owner", "result"}]}。番号のある依頼の全部で、つないだ直後にも届く。尋ねた分は、その操作の応答より先に届く。
+つないだ後: 拡張へ操作 {"id", "owner", "operation", "arguments", "act", "request"}。act は、履歴の番号（history.py）。0 なら控えない。request は、ユーザーに尋ねるときの番号（runtime/requests.py）。応答は {"id", "result"} か {"id", "error", "more"} で、控えた状況（note）を添える。ユーザーが止めるときは {"bye"}
+ユーザーに尋ねていることか答えが変わったとき: 拡張から {"id": 0, "asks": [{"request", "owner", "result"}]}。番号のある依頼の全部で、つないだ直後にも届く。尋ねた分は、その操作の応答より先に届く。
 配信（runtime/streaming/）: 拡張へ {"stream": {"from": 管理するホスト。手元なら空, "want"}}、拡張から {"id": 0, "stream": {"from", "have"}}。want は変わるたびと一定の間隔で、have は want を受けるたびと変わるたびに届く。
-全タブ一覧と閲覧履歴の許可が変わったときと、つないだ直後: 拡張から {"id": 0, "lookups": {"tabs"・"history": {"choice": "deny"・"ask"・"always", "granted": Chrome の権限があるか}}}
+一覧などの取得の扱いが変わったときと、つないだ直後: 拡張から {"id": 0, "lookups": {"tabs"（全タブ一覧）・"history"（閲覧履歴）・"attach"（未割当のタブ）: {"choice": "deny"・"ask"・"always", "granted": Chrome の権限があるか}}}
 管理用の接続（runtime/pc/）: 拡張から {"manage": 1, "version", "profile"}。profile は、拡張がプロファイルごとに決めた印で、hello にも付く。停止中も続く。
-　返事は {"manage": {"name": このホストの名前}}。その後は、拡張から {"id": 0, "state"}（変わるたびに全部）、
+　返事は {"manage": {"name": このホストの名前, "receivers": true}}。receivers は、下の ask に答える版の印。その後は、拡張から {"id": 0, "state"}（変わるたびに全部）、
 　拡張へ {"id", "manage": 名前, "arguments"}、応答は {"id", "result"} か {"id", "error", "more"}。この接続に操作は流れず、操作の接続に manage は流れない。
+　拡張の画面でユーザーが担当を選ぶとき: 拡張から {"ask": 名前, "number", "arguments"}、返事は {"answer": number, "result"} か {"answer": number, "error": true}。名前と中身は receivers.py の answer にある。
 """
 import json
 import re
@@ -41,7 +42,7 @@ Report = Callable[[Sequence[Mapping[str, Any]]], None]  # requests.py の report
 class Past:
     """起動をまたいで残すもの。
 
-    asker は、最後に操作の接続をしたプロファイル。本人に尋ねている依頼はその分だけなので、つながっていない間に止められたときに、依頼を終える。
+    asker は、最後に操作の接続をしたプロファイル。ユーザーに尋ねている依頼はその分だけなので、つながっていない間に止められたときに、依頼を終える。
     stops は、前の版にあった緊急停止の回数。そのとき動いていなかった Chrome は止まったことを知らないので、前に聞いた回数が違えば断り、停止にさせる。
     """
     asker: str = ""
@@ -167,6 +168,7 @@ class Connection:
         self._past, self._save = past, save
         self._read, self._report = read, report
         self.streamed: Callable[[dict[str, Any] | None], None] = lambda _: None  # 配信の電文を渡す。接続の状態が変わったら None
+        self.asked: Callable[[str, dict[str, Any]], dict[str, object]] = lambda *_: {"error": True}  # 拡張の画面からの問い合わせに答える。
         self._server: _Server | None = None
         self._lock = Lock()
         self._line: Line | None = None  # 操作の接続
@@ -206,7 +208,7 @@ class Connection:
 
     @property
     def lookups(self) -> dict[str, Any] | None:
-        """拡張が最後に知らせた、全タブ一覧と閲覧履歴の許可。つながっていないか、拡張が古ければ None。"""
+        """拡張が最後に知らせた、一覧などの取得の扱い。つながっていないか、拡張が古ければ None。"""
         with self._lock:
             return self._lookups
 
@@ -279,19 +281,21 @@ class Connection:
                 self._drop(left)
 
     def _attend_desk(self, connection: socket.socket, line: Line, version: str, profile: str) -> None:
-        """管理用の接続を、切れるまで受け持つ。応答と state のほかは読まないので、ここから操作は始まらない。"""
+        """管理用の接続を、切れるまで受け持つ。応答・state・担当の問い合わせのほかは読まないので、ここから操作は始まらない。"""
         if not re.fullmatch(PROFILE, profile):
             raise ValueError
         desk = Desk(version, line)
         with self._lock:
-            line.send({"manage": {"name": self._name}})
+            line.send({"manage": {"name": self._name, "receivers": True}})
             old, self._desks[profile] = self._desks.get(profile), desk
         if old is not None:  # 拡張だけが、切れたことに先に気づいた。
             old.line.hang_up()
         try:
             while True:
                 message = _receive(connection)
-                if not message["id"]:  # 番号のない電文は state だけ
+                if "ask" in message:
+                    Thread(target=self._answer, args=(line, message), daemon=True).start()  # 別のホストを待つ間も、接続を読み続ける。
+                elif not message["id"]:  # 番号のない電文は state だけ
                     desk.state = self._read(profile, message["state"])
                     if desk.state["state"] == "off":
                         self._settle(profile)
@@ -303,8 +307,12 @@ class Connection:
                     del self._desks[profile]
             line.end("disconnected")
 
+    def _answer(self, line: Line, message: dict[str, Any]) -> None:
+        with suppress(OSError):
+            line.send({"answer": message["number"], **self.asked(message["ask"], message["arguments"])})
+
     def _settle(self, profile: str) -> None:
-        """本人がこのプロファイルを止めてある。最後に操作していたものなら、つながっていない理由を停止にし、尋ねていた依頼を終える。ランタイムが動いていない間に止めた分も、ここで伝わる。"""
+        """ユーザーがこのプロファイルを止めてある。最後に操作していたものなら、つながっていない理由を停止にし、尋ねていた依頼を終える。ランタイムが動いていない間に止めた分も、ここで伝わる。"""
         with self._lock:
             asker = self._past.asker
             if self._line is not None or asker not in ("", profile) or self._state == "off":

@@ -10,16 +10,16 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace ComputerUse;
 
 /// <summary>
-/// 裏の画面の表示の窓。Windows に入っているリモートデスクトップの部品で、この PC の子セッションにつなぐ。
-/// ランタイムとは別に動き続け、サインインを保つ。普段は隠し、本人が管理の画面（Manage.cs）か、ランタイムが止まっていても使える専用のアイコンから、出して見たり、終えたりする。
+/// Child Session の表示の窓。Windows に入っているリモートデスクトップの部品で、この PC の子セッションにつなぐ。
+/// ランタイムとは別に動き続け、サインインを保つ。普段は隠し、ユーザーが管理の画面（Manage.cs）か、ランタイムが止まっていても使える専用のアイコンから、出して見たり、終えたりする。
 /// サインインの画面は Windows が出す。パスワードは、このプロセスにも届かない。
 /// </summary>
 sealed class View : Form
 {
-    public const string See = "see", End = "end", Quit = "quit", Cancel = "cancel";  // 窓口が伝える、本人の指示。出すか隠す、確かめてから終える、確かめずに終える、サインインの前ならやめる
-    const int Version = 1;  // 窓口との電文の形。増やすと、開いている裏の画面が使えなくなる。省ける項目を足すだけなら、増やさない。
+    public const string See = "see", End = "end", Quit = "quit", Cancel = "cancel";  // 窓口が伝える、ユーザーの指示。出すか隠す、確かめてから終える、確かめずに終える、サインインの前ならやめる
+    const int Version = 1;  // 窓口との電文の形。増やすと、開いている Child Session が使えなくなる。省ける項目を足すだけなら、増やさない。
 
-    /// <summary>窓口に伝える状態。Session は裏の画面の番号で、サインインの前なら null。Quits は Quit と Cancel を受けられるかで、前の版の窓なら偽。Ended は、本人が終えたのではなく閉じるときの理由。</summary>
+    /// <summary>窓口に伝える状態。Session は Child Session の番号で、サインインの前なら null。Quits は Quit と Cancel を受けられるかで、前の版の窓なら偽。Ended は、ユーザーが終えたのではなく閉じるときの理由。</summary>
     public sealed record Said(int Version, uint? Session, bool Quits = false, string? Ended = null)
     {
         /// <summary>版が違うか、読めなければ null。</summary>
@@ -46,17 +46,18 @@ sealed class View : Form
     readonly System.Windows.Forms.Timer timer = new() { Interval = 200 };
     readonly long began = Environment.TickCount64;
     readonly DateTime since = DateTime.UtcNow;
-    uint? session;  // サインインの後の、裏の画面の番号
+    uint? session;  // サインインの後の、Child Session の番号
     Thread? serving;
-    string? ended;  // 本人が終えたのではなく閉じるときの理由
+    string? ended;  // ユーザーが終えたのではなく閉じるときの理由
     volatile bool leaving;
 
-    /// <summary>server は、窓口（Back.cs）が接続するパイプ。</summary>
+    /// <summary>server は、窓口（ChildSession.cs）が接続するパイプ。</summary>
     public View(NamedPipeServerStream server)
     {
         this.server = server;
-        Text = Texts.BackTitle;
-        Icon = icon.Icon = Icons.Draw(Color.SteelBlue, round: false, Texts.BackMark);
+        Text = Texts.ChildSessionTitle;
+        using (var picture = Icons.Screens(SystemInformation.SmallIconSize.Width))
+            Icon = icon.Icon = Icon.FromHandle(picture.GetHicon());
         MinimizeBox = false;  // 最小化すると、中の実入力が断られる。
         ClientSize = new Size(Wide / 2, High / 2);
         StartPosition = FormStartPosition.CenterScreen;
@@ -65,10 +66,10 @@ sealed class View : Form
         Controls.Add(rdp);
         ((ISupportInitialize)rdp).EndInit();
 
-        icon.Text = Texts.BackTitle;
+        icon.Text = Texts.ChildSessionTitle;
         icon.ContextMenuStrip = new ContextMenuStrip();
-        var (see, hide) = (new ToolStripMenuItem(Texts.BackSee, null, (_, _) => Reveal(true)), new ToolStripMenuItem(Texts.BackHide, null, (_, _) => Reveal(false)));
-        icon.ContextMenuStrip.Items.AddRange([see, hide, new ToolStripSeparator(), new ToolStripMenuItem(Texts.BackEnd, null, (_, _) => Close(ask: true))]);
+        var (see, hide) = (new ToolStripMenuItem(Texts.ChildSessionSee, null, (_, _) => Reveal(true)), new ToolStripMenuItem(Texts.ChildSessionHide, null, (_, _) => Reveal(false)));
+        icon.ContextMenuStrip.Items.AddRange([see, hide, new ToolStripSeparator(), new ToolStripMenuItem(Texts.ChildSessionEnd, null, (_, _) => Close(ask: true))]);
         icon.ContextMenuStrip.Opening += (_, _) => (see.Visible, hide.Visible) = (!Seen, Seen);
         icon.MouseClick += (_, press) => { if (press.Button == MouseButtons.Left) Reveal(!Seen); };
         icon.Visible = true;
@@ -94,7 +95,7 @@ sealed class View : Form
         (control.DesktopWidth, control.DesktopHeight, control.ColorDepth) = (Wide, High, 32);
         var more = control.AdvancedSettings9;
         (more.EnableCredSspSupport, more.AuthenticationLevel, more.SmartSizing, more.GrabFocusOnConnect, more.ContainerHandledFullScreen) = (true, 0, true, false, 1);
-        // クリップボードもドライブも、本人の画面と分ける。Alt+Tab などは、本人の画面の側で効かせる。
+        // クリップボードもドライブも、ユーザーの画面と分ける。Alt+Tab などは、ユーザーの画面の側で効かせる。
         (more.RedirectClipboard, more.RedirectDrives, more.RedirectPrinters, more.RedirectSmartCards) = (false, false, false, false);
         control.SecuredSettings3.KeyboardHookMode = 0;
         rdp.Set("ConnectToChildSession", true);
@@ -106,7 +107,7 @@ sealed class View : Form
         serving.Start();
     }
 
-    /// <summary>つないできた窓口に状態を伝え続け、本人の指示を受け取る。窓口が切れたことは、書いてみて分かる。</summary>
+    /// <summary>つないできた窓口に状態を伝え続け、ユーザーの指示を受け取る。窓口が切れたことは、書いてみて分かる。</summary>
     void Serve()
     {
         try
@@ -164,14 +165,14 @@ sealed class View : Form
         {
             session = found;
             Reveal(false);
-            icon.ShowBalloonTip(5000, Texts.BackTitle, Texts.BackReady, ToolTipIcon.Info);
+            icon.ShowBalloonTip(5000, Texts.ChildSessionTitle, Texts.ChildSessionReady, ToolTipIcon.Info);
         }
         else if (state == 0 && Environment.TickCount64 - began > 1000)
-            Finish(session is not null && Session.Child is not null ? Texts.BackCut : null);
+            Finish(session is not null && Session.Child is not null ? Texts.ChildSessionCut : null);
         else if (session is null && Rejected() >= Tries)
-            Finish(Texts.BackRejected);
+            Finish(Texts.ChildSessionRejected);
         else if (session is null && Environment.TickCount64 - began > Signing)
-            Finish(Texts.BackLate);
+            Finish(Texts.ChildSessionLate);
     }
 
     /// <summary>開き始めてから、サインインが断られた数。部品は知らせずに尋ね直すので、Windows の記録で数える。利用者の名前などは読まない。</summary>
@@ -195,12 +196,12 @@ sealed class View : Form
         }
     }
 
-    /// <summary>本人が終えることを選んだ。中のアプリも終わる。サインインの前なら、つなぐのをやめるだけで、前から中にあるアプリは残る。管理の画面で確かめてあれば、尋ねない。離れた所からは答えられない。</summary>
+    /// <summary>ユーザーが終えることを選んだ。中のアプリも終わる。サインインの前なら、つなぐのをやめるだけで、前から中にあるアプリは残る。管理の画面で確かめてあれば、尋ねない。離れた所からは答えられない。</summary>
     void Close(bool ask)
     {
         if (session is { } mine)
         {
-            if (ask && MessageBox.Show(Texts.BackEnding, Texts.BackTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+            if (ask && MessageBox.Show(Texts.ChildSessionEnding, Texts.ChildSessionTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
                 return;
             if (Session.Child == mine)
                 PInvoke.WTSLogoffSession(default, mine, false);
@@ -208,7 +209,7 @@ sealed class View : Form
         Finish(null);
     }
 
-    /// <summary>why は、本人が終えたのではなく閉じる理由で、窓口を通して管理の画面に出る。</summary>
+    /// <summary>why は、ユーザーが終えたのではなく閉じる理由で、窓口を通して管理の画面に出る。</summary>
     void Finish(string? why)
     {
         if (leaving)

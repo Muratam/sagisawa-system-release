@@ -3,7 +3,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
-from runtime.arguments import Fields, check_fields, schema_of
+from runtime.arguments import Fields, check_fields, moment, schema_of
 
 NAME = "^[a-z0-9][a-z0-9_-]{0,31}$"
 CHROME, COMPUTER_USE = "chrome", "computer_use"
@@ -20,7 +20,7 @@ _SOURCES = {kind: Fields({"host": _HOST, "type": {"enum": [kind]}, number: _NUMB
 _WINDOW: tuple[Fields, Fields] = ({
     "name": {"type": "string", "pattern": r"\S", "description": "同じ配信の中で重複しない名前。改行などを含めず 64 字まで"},
     "capture": {"type": "object", "anyOf": [schema_of(fields, {}) for fields in _SOURCES.values()],
-               "description": "host は取得元。tab_id はこの会話の GET /chrome/tabs、window_id は合成ホストの GET /computer-use/windows の items[].id を使う。ウインドウの担当は不要"},
+               "description": "host は取得元。tab_id はこの会話の GET /chrome/tabs、window_id は合成ホストの GET /computer-use/apps?scope=all の items[].id を使う。ウインドウの担当は不要"},
     "rect": {**schema_of(_RECT, {}), "description": "配信画面の左上を原点とする位置と大きさ（ピクセル）。画面からはみ出してもよい"},
 }, {
     "z": {"type": "integer", "minimum": -1000, "maximum": 1000, "default": 0, "description": "大きいほど手前。同じなら配列の後ろが手前"},
@@ -29,7 +29,7 @@ _WINDOW: tuple[Fields, Fields] = ({
     "volume": _VOLUME,
 })
 _STREAM: tuple[Fields, Fields] = ({
-    "name": {"type": "string", "pattern": NAME, "description": "配信名。同じ名前で PUT すると設定全体を置き換える。本人が Web UI の「PC操作」で合成を止めた配信への PUT は 409。省いた項目は既定値に戻る"},
+    "name": {"type": "string", "pattern": NAME, "description": "配信名。同じ名前で PUT すると設定全体を置き換える。ユーザーが Web UI の「PC操作」で合成を止めた配信への PUT は 409。省いた項目は既定値に戻る"},
     "compositor": {**_HOST, "description": "映像と音声をまとめる Windows のホスト（合成ホスト）"},
     "windows": {"type": "array", "minItems": 0, "maxItems": 16, "items": schema_of(*_WINDOW)},
 }, {
@@ -39,11 +39,60 @@ _STREAM: tuple[Fields, Fields] = ({
     "fps": {"type": "integer", "minimum": 1, "maximum": 60, "default": 30},
     "background_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#000000"},
     "volume": _VOLUME,
+    "history_seconds": {"type": "integer", "minimum": 0, "maximum": 300, "default": 60, "description": "合成ホストのメモリに映像と音声を残す秒数。0 で無効。有効な間は視聴者がいなくてもエンコードを続ける"},
 })
 SCHEMA = schema_of(*_STREAM)
 # GET /streaming/events のクエリ
 EVENTS: tuple[Fields, Fields] = ({"name": {"type": "string", "pattern": NAME, "description": "配信名。まだない配信でもよい（status が absent になり、始まるのを待てる）"}},
                                  {"after": {"type": "string", "pattern": "^[0-9]{1,16}$", "description": "前の応答の rev。今の rev と同じ間だけ待ち、違えばすぐ返す。省くと、すぐ今の状態を返す"}})
+
+# 履歴から取り出す操作の本文
+_LONG, _SHORT, _IMAGES = 300, 60, 60  # 音声の秒数、映像を含むものの秒数、1 回の画像の枚数
+_LABEL: dict[str, Any] = {"type": "string", "pattern": r"\S", "maxLength": 64}
+_WHICH: Fields = {"name": {"type": "string", "pattern": NAME, "description": "配信名"}}
+_WHERE: Fields = {
+    "offset": {"type": "number", "minimum": 0, "maximum": _LONG, "default": 0, "description": "現在から何秒前を区間の終点または画像の時刻にするか。hold があれば確保した区間の末尾から数える"},
+    "mark": {**_LABEL, "description": "POST /streaming/mark で記録した label。その時刻を区間の始点または画像の時刻にする"},
+    "shift": {"type": "number", "minimum": -_LONG, "maximum": _LONG, "default": 0, "description": "mark の時刻に加える秒数。負の値で前にずらす"},
+}
+_FROM: Fields = {"start_at": {"type": "string", "description": "始点の時刻（ISO 8601）。offset・mark とは同時に指定できない"}}
+_HELD: Fields = {"hold": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "POST /streaming/hold で確保した区間の id"}}
+
+
+def _lasting(most: int) -> Fields:
+    return {"duration": {"type": "number", "minimum": 0.1, "maximum": most, "description": "区間の長さ（秒）"}}
+
+
+CUTS: dict[str, tuple[Fields, Fields]] = {
+    "markStreaming": ({**_WHICH, "label": {**_LABEL, "description": "現在時刻に付ける名前。同じ名前で記録し直すと前の時刻を上書きする"}}, {}),
+    "holdStreaming": ({**_WHICH, **_lasting(_SHORT)}, {**_WHERE, **_FROM}),
+    "audioStreaming": (_WHICH, {**_lasting(_LONG), **_WHERE, **_FROM, **_HELD}),
+    "clipStreaming": (_WHICH, {**_lasting(_SHORT), **_WHERE, **_FROM, **_HELD}),
+    "frameStreaming": (_WHICH, {**_WHERE, "at": {"type": "string", "description": "取り出す時刻（ISO 8601）"}, **_HELD, **_lasting(_SHORT), **_FROM,
+                                "interval": {"type": "number", "minimum": 0.1, "maximum": _SHORT, "description": f"画像を取り出す間隔（秒）。duration と併せて指定し、先頭から {_IMAGES} 枚まで取り出す"}}),
+}
+HISTORY: tuple[Fields, Fields] = (_WHICH, {})  # GET /streaming/history のクエリ
+
+
+def check_cut(operation: str, found: Mapping[str, object]) -> None:
+    check_fields(found, *CUTS[operation], "")
+    for name in ("start_at", "at"):
+        if name in found:
+            moment(name, str(found[name]))
+    if len(found.keys() & {"offset", "start_at", "at", "mark"}) > 1:
+        raise ValueError("offset・mark・at・start_at は同時に指定できません。どれか 1 つを選んでください")
+    if "shift" in found and "mark" not in found:
+        raise ValueError("shift は mark と一緒に指定してください")
+    if operation == "frameStreaming":
+        if ("duration" in found) != ("interval" in found):
+            raise ValueError("複数の画像を取り出すには duration と interval を両方指定してください")
+        if ("at" if "duration" in found else "start_at") in found:
+            raise ValueError("1 枚なら at、複数枚なら start_at で時刻を指定してください")
+        if "duration" in found and cast(float, found["duration"]) / cast(float, found["interval"]) > _IMAGES:
+            raise ValueError(f"1 回に取り出せるのは {_IMAGES} 枚までです。duration を短くするか interval を長くしてください")
+    elif operation in ("audioStreaming", "clipStreaming") and "duration" not in found and (
+            "hold" not in found or found.keys() & {"offset", "start_at", "mark"}):
+        raise ValueError("duration を指定してください。省けるのは、hold で確保した区間全体を取り出すときだけです")
 
 
 def _inside(value: object, where: str) -> dict[str, object]:

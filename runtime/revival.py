@@ -53,7 +53,7 @@ class Left:
         self._planned = restarted > events.last("conversation.started", history.id)  # 再起動の操作で終わった。
         self._jobs, self._stopped = calls._mcp.jobs.missed(history.id), calls._mcp.jobs.stopped(history.id)
         self._notices, self._cut = history.cut()
-        self._halted = False  # 本人が止めた後に、何も届いていないパートナー
+        self._halted = False  # ユーザーが止めた後に、何も届いていないパートナー
         if history.role == PARTNER:
             stopped = history.halted()
             self._halted = not history.running or history.count() <= stopped
@@ -66,7 +66,7 @@ class Left:
             self._replies = calls._missed(lambda sender: calls._same(sender, history))
 
     def _asked(self) -> tuple[list[tuple[History, Message, Reply]], list[tuple[History, Message, Reply]]]:
-        """本人が続ける依頼と、統括が続ける発言。返答がある分は、統括の分も本人が履歴で読む。"""
+        """ユーザーが続ける依頼と、統括が続ける発言。返答がある分は、統括の分もユーザーが履歴で読む。"""
         waits = [x for x in self._replies if x[0].role == "supervisor" and x[1].status != "completed"]
         return [x for x in self._replies if x not in waits], waits
 
@@ -134,7 +134,7 @@ class Left:
         return cut_jobs(self._stopped)
 
     def told(self) -> None:
-        """返答が届いたら呼ぶ。本人が知った分と、本人が続けた統括の依頼を、後で重ねて伝えない。"""
+        """返答が届いたら呼ぶ。ユーザーが知った分と、続けた統括の依頼を、後で重ねて伝えない。"""
         calls = self._calls
         with calls._lock:
             done = [(self._history, m, r) for m, r in self._history.missed()
@@ -236,5 +236,5 @@ class Revival:
             ("復帰できなかった会話（状態を確かめて、再開するか新しい会話に頼む）", self._failed)))
         if found:
             found += ("\n続きを始めた会話への、途切れた依頼の送り直しはしないでください。復帰した会話の再開も不要です。レビューの続きもワーカーが進めます。"
-                      "ワーカーから届いて途切れた発言は、本人は送り直さないので、確かめてタスク番号宛てに答えてください。")
+                      "ワーカーから届いて途切れた発言は、ユーザーは送り直さないので、確かめてタスク番号宛てに答えてください。")
         self._report(found, bool(self._failed))

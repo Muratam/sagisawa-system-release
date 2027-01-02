@@ -21,12 +21,12 @@ sealed partial class Elements
 
     static readonly UIA_PROPERTY_ID[] Wanted =
     [
-        UIA_RuntimeIdPropertyId, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_AutomationIdPropertyId, UIA_HelpTextPropertyId, UIA_FrameworkIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId,
+        UIA_RuntimeIdPropertyId, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_AutomationIdPropertyId, UIA_FrameworkIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId,
         UIA_HasKeyboardFocusPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId,
         UIA_RangeValueValuePropertyId, UIA_RangeValueMinimumPropertyId, UIA_RangeValueMaximumPropertyId, UIA_RangeValueIsReadOnlyPropertyId, UIA_ToggleToggleStatePropertyId,
         UIA_SelectionItemIsSelectedPropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_IsInvokePatternAvailablePropertyId, UIA_IsScrollItemPatternAvailablePropertyId,
         UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollHorizontalScrollPercentPropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
-        UIA_LegacyIAccessibleStatePropertyId, UIA_AccessKeyPropertyId, UIA_NativeWindowHandlePropertyId, UIA_ProcessIdPropertyId,
+        UIA_NativeWindowHandlePropertyId, UIA_ProcessIdPropertyId,
     ];
 
     /// <summary>会話に見せた部品。Print と Value は見せたときの中身で、操作の前に今と比べる。</summary>
@@ -39,8 +39,6 @@ sealed partial class Elements
     readonly Dictionary<string, Seen> known = [];  // ref → 部品
     readonly Dictionary<string, string> refs = [];  // 窓と UI Automation の番号 → ref
     HashSet<nint> scope = [];  // 今調べてよい窓（Target.Scope）
-    HWND[] from = [];  // 今の窓を開いた窓（Target.From）。確かめられなければ空
-    bool doubtful;  // 今の窓を開いた窓を、確かめられなかった。
     int count;  // これまでに付けた ref の数。忘れた ref の番号も使い回さない。
 
     /// <summary>show には、操作の位置と種類を渡す。</summary>
@@ -57,19 +55,11 @@ sealed partial class Elements
     /// <summary>これから触れる窓を決める。ほかの操作の前に呼ぶ。</summary>
     public void Aim(Target target)
     {
-        (scope, from, doubtful) = ([.. target.Scope.Select(each => (nint)each)], [.. target.From.Select(each => (HWND)(nint)each)], false);
+        scope = [.. target.Scope.Select(each => (nint)each)];
         var window = (HWND)(nint)target.Window;
-        if (from.Length == 0 || !Sights.Loose(window))
-            return;
         // 窓口は、関係の残らないメニューなどを、手前の窓が開いたとみなしている。後ろの窓が開いたのなら、担当が違う。
-        if (Opener(window) is { } opener)
-        {
-            if (!from.Contains(opener))
-                throw new Refused("window");
-            from = [.. from.SkipWhile(each => each != opener)];
-        }
-        else if (Surface.Beside(from))  // 同じアプリの別の窓が開いたのかもしれない。違う窓の中身を、確認に出さない。
-            (from, doubtful) = ([], true);
+        if (target.From.Length > 0 && Sights.Loose(window) && Opener(window) is { } opener && !target.From.Contains((nint)opener))
+            throw new Refused("window");
     }
 
     /// <summary>関係の残らないメニューなどを、実際に開いた窓。Windows の標準のメニューは Windows に尋ね、ほかは部品の親をたどる。途中のメニューは飛ばす。メニューのために隠し持つ窓が開いたことになっているアプリもあり、そのときも分からないので null。</summary>
@@ -95,11 +85,7 @@ sealed partial class Elements
         return Ask(() =>
         {
             var start = top is null ? automation.ElementFromHandleBuildCache(window, request) : Inside(Find(window, top).Element.BuildUpdatedCache(request));
-            if (known.Count > Kept)
-            {
-                known.Clear();
-                refs.Clear();
-            }
+            Trim();
             var holder = top is null ? null : Holder(start);
             var found = Walk(holder?.Element ?? start, Long, out var cut, holder?.Row ?? false);
             if (top is not null)  // 行の途中からなら、見分けるために行の全体を調べてある。
@@ -122,6 +108,57 @@ sealed partial class Elements
                 cut, unread = all && !cut && Surface.Hidden(window) is null ? Unread(frame.Size, covered) : null,
             };
         });
+    }
+
+    /// <summary>窓の全体から、role・name・id のすべてに合う部品を探す。</summary>
+    public object Search(HWND window, string? role, string? name, string? id, int offset, int limit)
+    {
+        Surface.Alive(window);
+        return Ask(() =>
+        {
+            Trim();
+            var found = Walk(automation.ElementFromHandleBuildCache(window, request), Long, out var cut).Where(each => each.Fits(role, name, id)).ToList();
+            var frame = Surface.Frame(window);
+            return new { matches = found.Skip(offset).Take(limit).Select(each => Give(window, each, frame)).ToList(), total = found.Count, next = offset + limit < found.Count ? offset + limit : (int?)null, cut };
+        });
+    }
+
+    /// <summary>条件がそろうまで、time ミリ秒を上限に待つ。visible・hidden・enabled は部品の条件で、still は窓の画像の変化が止まること。</summary>
+    public object Wait(HWND window, string until, string? role, string? name, string? id, int time)
+    {
+        const int Pause = 200;  // 調べ直す間隔（ミリ秒）
+        if (until == "still")
+            return Capture.Settled(window, time) ? new { } : throw new Refused("timeout");
+        Trim();
+        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(Pause))
+        {
+            try
+            {
+                Surface.Alive(window);
+                var met = Ask(() =>
+                {
+                    var found = Walk(automation.ElementFromHandleBuildCache(window, request), Long, out var cut).Where(each => each.Fits(role, name, id) && !each.Element.CachedIsOffscreen).ToList();
+                    if (until == "hidden")
+                        return (Met: found.Count == 0 && !cut, Part: null);  // 途中までしか調べていなければ、ないとは言えない。
+                    var part = found.FirstOrDefault(each => until == "visible" || each.Element.CachedIsEnabled);
+                    return (Met: part is not null, Part: part);
+                });
+                if (met.Met)
+                    return new { target = met.Part is { } part ? Give(window, part, Surface.Frame(window)) : null };
+            }
+            catch (Refused refused) when (refused.Message is "stale" or "hung") { }  // 読む間に画面が替わったか、アプリが処理中で答えない。
+            if (clock.ElapsedMilliseconds >= time)
+                throw new Refused("timeout");
+        }
+    }
+
+    /// <summary>覚えた部品が増えすぎたら、前の ref を無効にする。</summary>
+    void Trim()
+    {
+        if (known.Count <= Kept)
+            return;
+        known.Clear();
+        refs.Clear();
     }
 
     /// <summary>1 つの部品の、今の状態と値の全文。</summary>
@@ -318,7 +355,7 @@ sealed partial class Elements
 
     static bool Gone(COMException error) => (uint)error.HResult == 0x80040201;  // UIA_E_ELEMENTNOTAVAILABLE
 
-    static object Ask(Func<object> work)
+    static T Ask<T>(Func<T> work)
     {
         try
         {

@@ -1,6 +1,6 @@
 // ページの操作。FILES を文書ごとに 1 度入れ、結果が出るまで繰り返し呼ぶ。
 //
-// 操作のたびに、自分のタブか・本人が許可したサイトか・同じ文書かを確かめる。文書は documentId で指定するので、確かめた後に移ったページには届かない。
+// 操作のたびに、自分のタブか・ユーザーが許可したサイトか・同じ文書かを確かめる。文書は documentId で指定するので、確かめた後に移ったページには届かない。
 // 送った後に応答が途切れた操作は uncertain で返し、やり直さない。
 import "./address.js";
 import { allow, answered, consume } from "./consent.js";
@@ -36,7 +36,7 @@ const newSerial = () => inTurn("serial", async () => {
 });
 
 // 許可を確かめたタブ。needs は、このサイトに要る許可。枠の中（seat）を使うなら、ページには「読む」だけが要る。
-async function enter(owner, given, turn, needs) {
+export async function enter(owner, given, turn, needs) {
   let tab;
   while (((tab = await own(owner, given.tab)), !tab.url || (tab.url === "about:blank" && tab.pendingUrl))) {
     await turn.check(); // 開いた直後で、まだ何も届いていない。
@@ -154,8 +154,8 @@ const inspect = (work) => async (owner, given, turn) => {
   }
 };
 
-// 要素が操作できるようになるまで繰り返し、できたら操作する。重要操作なら、本人の許可を使う。
-// approved は、consume が本人の許可を確かめた印。outer は、枠の外側の文。引数（given）は別のホストからも届くので、その中の同じ名前のものは使わない。
+// 要素が操作できるようになるまで繰り返し、できたら操作する。重要操作なら、ユーザーの許可を使う。
+// approved は、consume がユーザーの許可を確かめた印。outer は、枠の外側の文。引数（given）は別のホストからも届くので、その中の同じ名前のものは使わない。
 export async function act(owner, operation, given, turn, approved) {
   const end = until(given, turn, PATIENCE);
   for (;;) {
@@ -282,14 +282,14 @@ export async function real(owner, operation, given, turn, send) {
       await unwatch(aimed.found, aimed.box);
       throw error;
     });
-    if (seen.cut) throw new Refused("uncertain"); // ダブルクリックの 1 回目だけが届いた。
+    if (seen.cut) throw new Refused("uncertain"); // 続けて押すうちの、途中までだけが届いた。
     if (seen.hit) return aimed;
     if (!seen.missed && !strayed) throw new Refused("uncertain");
     if (Date.now() >= end) throw new Refused("elsewhere");
   }
 }
 
-// 途中で止まった入力の後始末。押したままなら離し、見張りを外す。残すと、本人のクリックまで捨ててしまう。
+// 途中で止まった入力の後始末。押したままなら離し、見張りを外す。残すと、ユーザーのクリックまで捨ててしまう。
 // ダイアログなどでページが止まっていれば、応答だけ先に返し、動き出したときに行う。
 async function unwatch({ tabId, target, above }, box) {
   const outside = unguardAbove({ above });
@@ -317,7 +317,7 @@ async function push(owner, given, turn, work) {
   return { ...(await after(owner, given, done.target)), ...(done.to && { to: done.to }), ...added };
 }
 
-// 本物のマウス入力（real）で押す。帯が出るので、本人かチャットが選んだときだけ使う。少し遅れて出るダイアログにも答えられるように、push が終わるまでつないでおく。
+// 本物のマウス入力（real）で押す。帯が出るので、ユーザーかチャットが選んだときだけ使う。少し遅れて出るダイアログにも答えられるように、push が終わるまでつないでおく。
 async function mouse(owner, operation, given, turn, send) {
   const { tabId } = await reach(owner, given, turn, "operate"); // 許可がなければ、帯を出さずに断る。
   return debug.attached(tabId, (raw) => push(owner, given, turn, () => real(owner, operation, given, turn, (aimed) => send(raw, aimed))));
@@ -420,22 +420,17 @@ export const pages = {
     });
   },
 
+  // button が right のとき、count の 2 以上と real は operations.py が断っている。
   async click(owner, given, turn) {
-    const aimed = { ...given, gesture: "click" };
-    return given.real ? mouse(owner, "click", aimed, turn, (send, { box }) => debug.click(send, box)) : push(owner, given, turn, () => act(owner, "click", aimed, turn));
-  },
-
-  async double_click(owner, given, turn) {
-    const aimed = { ...given, gesture: "double_click" };
-    if (given.real) return mouse(owner, "click", aimed, turn, (send, { box }) => debug.click(send, box, 2));
+    const { button = "left", count = 1 } = given;
+    const aimed = { ...given, count, gesture: button === "right" ? "right_click" : ["click", "double_click", "triple_click"][count - 1] }; // 回数が違えば、別の許可が要る。
+    if (given.real) return mouse(owner, "click", aimed, turn, (send, { box }) => debug.click(send, box, count));
     return push(owner, given, turn, async () => {
       const done = await act(owner, "click", aimed, turn);
-      if ((await call(done.found, "again", {}, turn, true)).cut) throw new Refused("uncertain");
+      for (let nth = 2; nth <= count; nth++) if ((await call(done.found, "again", { count: nth }, turn, true)).cut) throw new Refused("uncertain");
       return done;
     });
   },
-
-  right_click: (owner, given, turn) => push(owner, given, turn, () => act(owner, "click", { ...given, gesture: "right_click" }, turn)),
 
   async drag(owner, given, turn) {
     const due = turn.due - 2000; // 止まったときに、離して応答するまでの分を残す。
@@ -484,7 +479,7 @@ export const pages = {
     return { ...(await after(owner, given, now.target)), changed: !same };
   },
 
-  async press(owner, given, turn) {
+  async key(owner, given, turn) {
     const { name, event } = debug.keyOf(given.key);
     const { tabId } = await reach(owner, given, turn, "operate");
     return debug.attached(tabId, async (send) => {

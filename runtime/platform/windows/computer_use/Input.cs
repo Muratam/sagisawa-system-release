@@ -7,29 +7,29 @@ using static Windows.Win32.UI.Input.KeyboardAndMouse.MOUSE_EVENT_FLAGS;
 namespace ComputerUse;
 
 /// <summary>
-/// マウスとキーの実入力。裏の画面（子セッション）の中でだけ動く。
-/// 裏の画面の番号は、窓口が Windows に尋ねて、操作役（Hand.cs）と作業プロセスの起動時に渡す。渡されていないプロセスでは、何も送れない。
+/// マウスとキーの実入力。Child Session（Windows の子セッション）の中でだけ動く。
+/// Child Session の番号は、窓口が Windows に尋ねて、操作役（Hand.cs）と作業プロセスの起動時に渡す。渡されていないプロセスでは、何も送れない。
 /// </summary>
 static class Input
 {
     public const nuint Mark = 0x5A61, Trial = Mark + 1;  // こちらが送った入力の印（Shield.cs）。Trial は、入力が通るかを試すだけのもので、数えない。
 
-    static uint? back;
+    static uint? childSession;
 
     /// <summary>これまでに送った数。途中で断られたときに、何か届いたかを見分ける。</summary>
     public static int Sent { get; private set; }
 
-    /// <summary>session を裏の画面として、実入力を使えるようにする。このプロセスがそこにいなければ断る。</summary>
+    /// <summary>session を Child Session として、実入力を使えるようにする。このプロセスがそこにいなければ断る。</summary>
     public static void Allow(uint session)
     {
-        back = session;
+        childSession = session;
         Check();
     }
 
-    /// <summary>本人の画面なら断る。1 回送るたびと、ほかの入力を捨て始める前（Shield.cs）に確かめる。</summary>
+    /// <summary>ユーザーの画面なら断る。1 回送るたびと、ほかの入力を捨て始める前（Shield.cs）に確かめる。</summary>
     public static void Check()
     {
-        if (back is not { } session || Session.Own != session || session == PInvoke.WTSGetActiveConsoleSessionId() || PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_REMOTESESSION) == 0)
+        if (childSession is not { } session || Session.Own != session || session == PInvoke.WTSGetActiveConsoleSessionId() || PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_REMOTESESSION) == 0)
             throw new Refused("own_screen");
     }
 
@@ -66,7 +66,7 @@ static class Input
             Send(trial);
             return true;
         }
-        catch (Refused)  // 断られたか、表示が切れて裏の画面と確かめられない。
+        catch (Refused)  // 断られたか、表示が切れて Child Session と確かめられない。
         {
             return false;
         }
@@ -95,7 +95,7 @@ static class Input
     /// <summary>画面の上の位置へ動かす。</summary>
     public static void Move(Point to) => Send(To(to));
 
-    /// <summary>マウスが、その位置にあるか。画面の外には置けず、本人が裏の画面を操作していれば、ずれる。</summary>
+    /// <summary>マウスが、その位置にあるか。画面の外には置けず、ユーザーが Child Session を操作していれば、ずれる。</summary>
     public static bool Placed(Point at) => PInvoke.GetCursorPos(out var now) && Math.Abs(now.X - at.X) <= 1 && Math.Abs(now.Y - at.Y) <= 1;
 
     static INPUT To(Point to)
@@ -236,6 +236,6 @@ static class Session
 
     static uint Find() => PInvoke.ProcessIdToSessionId((uint)Environment.ProcessId, out var found) ? found : throw new InvalidOperationException();
 
-    /// <summary>この画面から開いた裏の画面の番号。なければ null。</summary>
+    /// <summary>この画面から開いた Child Session の番号。なければ null。</summary>
     public static uint? Child => PInvoke.WTSGetChildSessionId(out var found) && found != uint.MaxValue ? found : null;
 }

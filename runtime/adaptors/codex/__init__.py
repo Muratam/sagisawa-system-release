@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 
 from runtime.adaptors.base import (
-    DRAW, SHELL, WEB, Adaptor, Ask, Capabilities, Event, Failure, Image, Kind, Limit, Lost, Model, Options,
+    DRAW, SHELL, SOUND, VIDEO, WEB, Adaptor, Ask, Capabilities, Event, Failure, Image, Kind, Limit, Lost, Model, Options,
     asking, moment, query, stop_group, temporary,
 )
 from mcps.shell import Recorder
@@ -45,6 +45,25 @@ _PICTURE = (
     "`const [note, url] = (await tools.open_image({path})).split(\"\\n\"); text(note); image(url)` のように、"
     "2 行目を image() に渡して見る。text() に渡しても画像は見えない"
 )
+
+
+# 動画認識と音声生成は OpenAI のアプリの MCP（codex_apps）が提供する。権限ごとの、アプリの ID と使わせるツール。
+_APPS = {
+    VIDEO: ("connector_openai_video_tool", ("video_understanding.get_metadata", "video_understanding.video_view")),
+    SOUND: ("connector_openai_audiogen", ("sound.generate_audio", "sound.get_audio_result")),
+}
+
+
+def _apps(allowed: frozenset[str]) -> dict[str, object]:
+    """許可したツールだけを有効にする設定。同じ MCP のほかのアプリと、後から増えるツールは使わせない。"""
+    found = {app: tools for name, (app, tools) in _APPS.items() if name in allowed}
+    return {
+        "features.apps": True,
+        "apps._default.enabled": False,
+        **{f"apps.{app}": {"enabled": True, "default_tools_enabled": False, "tools": {tool: {"enabled": True} for tool in tools}}
+           for app, tools in found.items()},
+        "project_doc_max_bytes": 0,  # 実行環境を渡すと、作業場所の AGENTS.md を指示として読むため。
+    } if found else {}
 
 
 # npm で入れたときの実体。npm の版で、置かれる階層が違う。
@@ -147,8 +166,10 @@ def _check_thread(response: dict[str, object]) -> str:
     return str(thread["id"])
 
 
-def _check_servers(inventory: dict[str, object]) -> None:
-    if inventory["data"] != [] or inventory.get("nextCursor") is not None:
+def _check_servers(inventory: dict[str, object], *, apps: bool = False) -> None:
+    servers = inventory["data"]
+    if (not isinstance(servers, list) or any(not apps or s["name"] != "codex_apps" for s in servers)
+            or inventory.get("nextCursor") is not None):
         raise RuntimeError("外部 MCP が有効です")
 
 
@@ -207,7 +228,7 @@ class Codex(Adaptor):
     """初期化は最初の発言か models・refresh の呼び出し時に行う。"""
 
     capabilities = Capabilities(
-        tools=SHELL | WEB | {DRAW}, isolated=True, steer=True,
+        tools=SHELL | WEB | {DRAW, VIDEO, SOUND}, isolated=True, steer=True,
         switch="next", resume="state", delta=True, images=True,
     )
     default_model = "gpt-6.3-astra"
@@ -221,6 +242,9 @@ class Codex(Adaptor):
         super().__init__(mcp, cwd, allowed=allowed, record=record, owner=owner,
                          caller=caller, safe_mode=safe_mode, options=options)
         self._cwd = cwd.resolve(strict=True)
+        self._apps = _apps(allowed)
+        # CLI は、動画をこの実行環境から読む。内蔵のシェルは無効のままで、書き込みは承認の要求になり _read が断る。
+        self._environments = [{"environmentId": "local", "cwd": str(self._cwd)}] if self._apps else []
         self._sending = Lock()
         self._opening = Lock()
         self._stopping = Lock()
@@ -285,7 +309,7 @@ class Codex(Adaptor):
                 found = query([args[0], "login", "status"], timeout=10, cwd=Path(directory), env=env)
         except (OSError, subprocess.SubprocessError):
             return ""
-        return ("ログインしていません。ランタイムと同じユーザーの端末で codex login を実行してください"
+        return ("ログインしていません。ランタイムと同じ OS ユーザーの端末で codex login を実行してください"
                 if found.returncode and b"Not logged in" in found.stdout + found.stderr else "")
 
     @classmethod
@@ -381,6 +405,8 @@ class Codex(Adaptor):
         params = dict[str, object](
             cwd=str(self._cwd), sandbox="read-only", approvalPolicy="on-request",
         )
+        if self._apps:
+            params["config"] = self._apps
         if self._options.model:
             params["model"] = self._options.model
         if self._options.system:
@@ -394,14 +420,14 @@ class Codex(Adaptor):
             })
         else:
             response = self._request("thread/start", {
-                **params, "ephemeral": self._options.state is None, "environments": [],
+                **params, "ephemeral": self._options.state is None, "environments": self._environments,
                 "dynamicTools": tools,
             })
             self._give(tools)
         thread_id = _check_thread(response)
         if wanted and thread_id != wanted:
             raise RuntimeError("Codex の会話が切り替わりました")
-        _check_servers(self._request("mcpServerStatus/list", {"threadId": thread_id}))
+        _check_servers(self._request("mcpServerStatus/list", {"threadId": thread_id, "detail": "toolsAndAuthOnly"}), apps=bool(self._apps))
         model, effort = str(response.get("model") or ""), str(response.get("reasoningEffort") or "")
         self._note(lambda s: replace(s, model=model or s.model, effort=s.effort or effort))
         return thread_id
@@ -441,7 +467,7 @@ class Codex(Adaptor):
     def _begin(self, text: str, images: Sequence[Image]) -> str:
         status = self.status()
         params = dict[str, object](
-            threadId=self._thread_id, environments=[], input=[
+            threadId=self._thread_id, environments=self._environments, input=[
                 {"type": "text", "text": text},
                 *({"type": "image", "url": f"data:{kind};base64,{base64.b64encode(data).decode()}"}
                   for kind, data in images),

@@ -1,6 +1,6 @@
-// AI の操作のための、ランタイムとの接続。本人の画面からの管理は、別の接続（manage.js）で受ける。Native Messaging Host（native/host.py）が、電文をそのままランタイムに流す。電文の形は connection.py にある。
+// AI の操作のための、ランタイムとの接続。ユーザーの画面からの管理は、別の接続（manage.js）で受ける。Native Messaging Host（native/host.py）が、電文をそのままランタイムに流す。電文の形は connection.py にある。
 //
-// 本人の選択は storage.local の mode で、"on" ならつなぎ、ほかは停止。このプロファイルだけに効き、Chrome を開き直しても残る。書くのは拡張の画面（popup.js）と、管理用の接続（manage.js）。
+// ユーザーの選択は storage.local の mode で、"on" ならつなぎ、ほかは停止。このプロファイルだけに効き、Chrome を開き直しても残る。書くのは拡張の画面（popup.js）と、管理用の接続（manage.js）。
 // storage.local の stops は、前の版が残した緊急停止の回数。気づかないうちに緊急停止されていれば、ランタイムが stopped と断るので、停止にする。
 // 接続の様子は storage.session の state に書き、status.js が読んで画面とアイコンに出す。
 import { HOST } from "./host.js";
@@ -9,6 +9,8 @@ import { endRecords, recheckRecords } from "./network.js";
 import { releaseAll } from "./dialogs.js";
 import { discard } from "./files.js";
 import { endGuides, recheckGuides } from "./guides.js";
+import { endInstructions, presentInstruction, recheckInstructions } from "./instruct.js";
+import { instructedIn, readInstruction } from "./instruction.js";
 import { readProfile } from "./manage.js";
 import { answer } from "./operations.js";
 import { drawIcon, readStatus } from "./status.js";
@@ -20,12 +22,12 @@ const GATHER = 100; // AI のポインターの動きを、まとめて知らせ
 let port = null;
 let refused = false; // ほかのプロファイルがつながっている。
 let failures = 0;
-let told = null; // 今の接続で最後に知らせた、本人に尋ねていることと答え。つながるまでは null
+let told = null; // 今の接続で最後に知らせた、ユーザーに尋ねていることと答え。つながるまでは null
 const said = new Map(); // 今の接続で配信の want を送ってきた、管理するホスト → 最後に返した have
 
 const show = (state, more = {}) => chrome.storage.session.set({ state: { state, ...more } });
 
-// 本人に尋ねていることか答えが変わっていれば、全部を知らせる。古いランタイムは、番号が 0 の電文を無視する。
+// ユーザーに尋ねていることか答えが変わっていれば、全部を知らせる。古いランタイムは、番号が 0 の電文を無視する。
 const tell = () => reportAsks((asks) => {
   const now = JSON.stringify(asks);
   if (!port || told === null || now === told) return;
@@ -33,7 +35,7 @@ const tell = () => reportAsks((asks) => {
   port.postMessage({ id: 0, asks });
 });
 
-// 全タブ一覧と閲覧履歴の、今の許可を知らせる。
+// 一覧などの取得の、今の扱いを知らせる。
 async function tellLookups() {
   const lookups = await readLookups();
   if (port && told !== null) port.postMessage({ id: 0, lookups });
@@ -59,7 +61,7 @@ chrome.runtime.onMessage.addListener(({ acted }, { tab }) => {
   else if (when) gathering ??= setTimeout(() => ((gathering = null), tellStreams()), GATHER);
 });
 
-// 本人の選択に、今の接続を合わせる。何度呼んでもよい。
+// ユーザーの選択に、今の接続を合わせる。何度呼んでもよい。
 async function follow() {
   const profile = await readProfile();
   const { mode, stops } = await chrome.storage.local.get({ mode: "off", stops: null });
@@ -71,6 +73,7 @@ async function follow() {
   endRecords();
   endViews();
   endGuides();
+  endInstructions();
   endStreams();
   releaseAll();
   if (port) {
@@ -81,7 +84,7 @@ async function follow() {
     said.clear();
     discard();
   }
-  abandon(); // endStreams より後に。先だと、待っていた配信が、確認が消えたとみて終わる。
+  abandon(); // endStreams より後に。先だと、待っていた配信が、また尋ねる。
   failures = 0;
   chrome.alarms.clear(ALARM);
   show("off");
@@ -102,6 +105,7 @@ function connect(stops, profile) {
     endRecords();
     endViews();
     endGuides();
+    endInstructions();
     releaseAll();
     discard();
     show(refused ? "busy" : "connecting", { detail: refused ? "" : detail });
@@ -149,12 +153,24 @@ chrome.storage.local.onChanged.addListener((changes) => (changes.sites || change
 chrome.permissions.onRemoved.addListener(recheckViews);
 chrome.storage.local.onChanged.addListener((changes) => (changes.sites || changes.newcomer) && recheckGuides());
 chrome.permissions.onRemoved.addListener(recheckGuides);
+chrome.storage.local.onChanged.addListener((changes) => (changes.sites || changes.newcomer) && recheckInstructions());
+chrome.permissions.onRemoved.addListener(() => recheckInstructions());
+chrome.tabs.onRemoved.addListener((tab) => recheckInstructions({ tab, url: "" }));
+chrome.webNavigation.onCommitted.addListener(async ({ tabId, frameId, url }) => {
+  if (frameId || !(await readInstruction(tabId))) return;
+  await recheckInstructions({ tab: tabId, url });
+  drawIcon([tabId]); // Chrome は、ページが移るとタブごとのバッジを消す。
+});
 chrome.storage.session.onChanged.addListener((changes) => (changes.asks || changes.answers) && tell());
-chrome.storage.session.onChanged.addListener((changes) => (changes.casts || changes.veiled) && tellStreams());
+chrome.storage.session.onChanged.addListener((changes) => (changes.casts || changes.stream) && tellStreams());
 chrome.tabs.onRemoved.addListener((id) => forget(id));
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, documentId }) => forget(tabId, documentId, frameId));
 chrome.storage.local.onChanged.addListener((changes) => changes.mode && drawIcon());
 chrome.storage.session.onChanged.addListener((changes) => (changes.state || changes.asks) && drawIcon());
+chrome.storage.session.onChanged.addListener((changes) => instructedIn(changes).length && drawIcon(instructedIn(changes)));
+chrome.storage.session.onChanged.addListener((changes) => instructedIn(changes).length && presentInstruction());
+chrome.tabs.onActivated.addListener(presentInstruction);
+chrome.windows.onFocusChanged.addListener(presentInstruction);
 
 // アイコンは Chrome が覚えていて、Service Worker が止まっても残るので、始まるたびに描き直す。前の接続が「接続中」のまま残っていれば、つなぎ直して改める。
 readStatus().then(({ now }) => (now === "connected" && !port ? follow() : drawIcon()));

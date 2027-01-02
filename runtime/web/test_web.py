@@ -133,7 +133,7 @@ class _Case(unittest.TestCase):
 
 
 class _Nginx(_Case):
-    """接続元の判定だけは、試験を動かすユーザーに替える。"""
+    """接続元の判定だけは、試験を動かす OS ユーザーに替える。"""
 
     def launch(self) -> None:
         if sys.platform != "linux":
@@ -156,7 +156,7 @@ class _Nginx(_Case):
 
 
 class OwnerTest(_Nginx):
-    """nginx の入口は、本人だけが使える。"""
+    """nginx の入口は、ユーザーだけが使える。"""
     CALLS = (("GET", "", None), ("GET", "elements.js", None), ("GET", "assets/core-a.js", None), ("GET", "api/peers", None), ("GET", "api/v1/status", None),
              ("POST", "api/v1/conversations", CHAT), ("PUT", "api/v1/conversations/C1/archive", {"archived": True}),
              ("POST", "api/peers/desktop-pc/v1/conversations", CHAT))
@@ -392,9 +392,9 @@ class AllowedTest(_Loopback):
                  ("streaming/connect", {"name": "sagisawa"}), ("streaming/connect", {"name": "sagisawa", "offer": "v=0"}), ("streaming/destroy", {"name": "sagisawa"}))
         puts = ((DATA, PART), (c + "settings", CHOICE), (c + "archive", {"archived": False}), (an + "settings", CHOICE), (an + "archive", {"archived": True}),
                 ("supervisor/next", {"provider": "codex"}))
-        values = {"profile_id": "0123abcd", "level": "read", "answer": "once", "name": "history", "choice": "ask", "feature": "chrome", "tab_ids": ["a-1"], "window_ids": ["a-1"], "from": ["signing"]}
+        values = {"profile_id": "0123abcd", "level": "read", "answer": "once", "choice": "ask", "feature": "chrome", "tab_ids": ["a-1"], "window_ids": ["a-1"], "from": ["signing"]}
         gets = (*gets, *(f"pc/{route}" + "".join(f"?{name}={values[name]}" for name in rules) for route, (_, rules) in pc.READS.items()))
-        writes = {each: [("pc/" + route.replace("{id}", "windows-k1"), {name: values.get(name, "x") for name in rules}) for route, (method, _, rules) in pc.WRITES.items() if method == each] for each in ("POST", "PUT")}
+        writes = {each: [("pc/" + route.replace("{id}", "windows-k1"), {name: rules[name]["enum"][0] if name == "name" else values.get(name, "x") for name in rules}) for route, (method, _, rules) in pc.WRITES.items() if method == each] for each in ("POST", "PUT")}
         want = list[tuple[str, str]]()
         calls: tuple[tuple[str, Any], ...] = ("GET", [(path, None) for path in gets]), ("POST", (*posts, *writes["POST"])), ("PUT", (*puts, *writes["PUT"]))
         for method, group in calls:
@@ -469,7 +469,7 @@ class AllowedTest(_Loopback):
                 [], None, FID, [FID, FID], ["../x"], [[FID]], [f"{i:032x}" for i in range(9)])))),
             ("POST", c + "attachments", {"name": "x", "size": 1}, ({"name": " "}, {"name": "a\0"}, {"size": -1}, {"size": True}, {"size": 1.5}, {"path": "/x"})),
             ("PUT", "pc/chrome/permissions/site", {"profile_id": "0123abcd", "site": "x", "level": None}, ({"level": "always"}, {"level": True}, {"site": " "}, {"site": None}, {"host": "x"})),
-            ("POST", "pc/computer-use/back/quit", {"from": ["signing"]}, ({"from": []}, {"from": ["x"]}, {"from": "signing"}, {"from": None}, {"order": "open"})),
+            ("POST", "pc/computer-use/child-session/quit", {"from": ["signing"]}, ({"from": []}, {"from": ["x"]}, {"from": "signing"}, {"from": None}, {"order": "open"})),
             ("POST", "pc/asks/windows-k1/answer", {"revision": "x", "answer": "once"}, ({"answer": "always"}, {"revision": None}, {"conversation_id": "C1"})),
             ("PUT", DATA, PART, ({"offset": -1}, {"offset": "0"}, {"offset": True}, {"data": ""}, {"data": 1}, {"path": "/x"})))
         for method, path, good, bads in cases:

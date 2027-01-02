@@ -35,12 +35,12 @@ describe("書き込みにランタイムの識別子を付ける（再起動で�
 });
 
 describe("返答の宛先", () => {
-  const calls = [chat, { ...chat, id: "SV1", role: "supervisor" }, { ...chat, id: "A7", task_id: "T149", role: "worker" }] as const;
+  const calls = [chat, { ...chat, id: "SV1", role: "supervisor" }, { ...chat, id: "A7", task_id: "T5", role: "worker" }] as const;
   const to = (over: Partial<Message> = {}) => replyTo(msg(1, "", over), calls);
   const system = { source: "system" } as const;
   const returned = { reply: { state: "returned" } } as const;
 
-  it("別のホストの統括からの依頼への返答は、その統括宛て。返事への返答は相手に届かないので、本人宛て", () => {
+  it("別のホストの統括からの依頼への返答は、その統括宛て。返事への返答は相手に届かないので、ユーザー宛て", () => {
     const asked = { ...system, metadata: { kind: "peer_request", host: "desktop-pc", conversation_id: "SV3" } } as const;
     assert.equal(to(asked), "→ desktop-pc 統括");
     assert.equal(to({ ...asked, status: "pending", answer: null }), "→ desktop-pc 統括");
@@ -48,10 +48,10 @@ describe("返答の宛先", () => {
     assert.equal(to({ ...system, metadata: { kind: "peer_reply", host: "desktop-pc", failed: true } }), "");
   });
 
-  it("本人の発言とランタイムの通知への返答は本人宛てで、ワーカーの報告とチャットの依頼への返答はその番号宛て", () => {
+  it("ユーザーの発言とランタイムの通知への返答はユーザー宛てで、ワーカーの報告とチャットの依頼への返答はその番号宛て", () => {
     assert.equal(to(), "");
-    assert.equal(to({ ...system, metadata: { kind: "report", task_id: "T149" } }), "");
-    assert.equal(to({ ...system, ...returned, sender_id: "A7" }), "→ T149");
+    assert.equal(to({ ...system, metadata: { kind: "report", task_id: "T5" } }), "");
+    assert.equal(to({ ...system, ...returned, sender_id: "A7" }), "→ T5");
     assert.equal(to({ ...system, ...returned, sender_id: "C1" }), "→ C1");
     assert.equal(to({ ...system, sender_id: "C1", reply: { state: "missed" } }), "→ C1 届いていない");
     assert.equal(to({ ...system, sender_id: "SV1", reply: { state: "unneeded" } }), "");
@@ -352,7 +352,7 @@ describe("タブの外で知らせる異常", () => {
   });
 });
 
-describe("本人の対応待ちと、システムの異常・未処理", () => {
+describe("ユーザーの対応待ちと、システムの異常・未処理", () => {
   const sv = { ...chat, id: "SV1", role: "supervisor" };
   const status = { instance: INST, restarting: false, supervisor: { front_id: "SV1", front_running: true }, partners: [], requests: [] } as unknown as Status;
   const base = { status, calls: [sv, chat], tasks: [] as Task[], jobs: {} as Jobs, error: null as SystemError | null, hidden: false };
@@ -376,7 +376,7 @@ describe("本人の対応待ちと、システムの異常・未処理", () => {
     const ids = (list: readonly Task[]) => list.map((t) => t.id);
     assert.deepEqual([x.alerts.map((a) => [a.kind, a.id]), x.chats.map((a) => [a.kind, a.id]), ids(x.questions), ids(x.reports), ids(x.unstarted), x.count], [[["call", "SV1"]], [["call", "C1"]], ["T2"], ["T1"], ["T3"], 5]);
     assert.equal(x.alerts.length + x.reports.length, alertsOf(s).length);
-    // 本人宛ての質問だけが、本人の対応待ちに出る
+    // 対応待ちに出るのはユーザー宛ての質問だけ
     assert.deepEqual([ids(turnsOf(s).tasks), turnsOf(s).count], [["T9"], 1]);
     // チャットは一覧にだけ出し、つまみ・上の帯・題名では知らせない。返答中・終了・アーカイブしたものは数えない
     const asked = (over: Partial<Call>) => ({ ...base, calls: [sv, { ...chat, ...over }] });

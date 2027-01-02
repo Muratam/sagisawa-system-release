@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FoldItem } from "./fold.ts";
 import { FoldRow } from "./Fold.tsx";
 import { Markdown } from "./Markdown.tsx";
-import md from "./markdown.module.css";
+import md from "../shared/components/Markdown.module.css";
 import type { Message, Tool } from "../core/api.ts";
 import type { System } from "./parts.tsx";
 import { parseBody, parsePrompt, viewTool, type Part, type Project } from "./prompt.ts";

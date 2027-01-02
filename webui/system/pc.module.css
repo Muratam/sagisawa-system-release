@@ -230,6 +230,10 @@
 .group .row > :is(.sub, button) {
   flex: none;
 }
+/* 黒画面・無音にしているタブの状態 */
+.dark {
+  color: var(--warn);
+}
 /* 配信の名前 */
 .stream {
   margin: 0;
@@ -249,34 +253,62 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.origin {
-  display: block;
-  color: var(--ink-soft);
-  font-size: 0.76rem;
-  white-space: pre-wrap;
+/* 幅は文字の分だけにし、行の空いた所は押せないようにする */
+.link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
-/* 設定の行。選ぶ欄の幅と位置を縦にそろえる。「権限」（permit）は、消すボタンのない行でも名前をそろえる */
+.link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.link:focus-visible {
+  outline-offset: -2px; /* 省略する枠の外は隠れる */
+}
+/* 設定の行。選ぶ欄の幅と位置を縦にそろえる。「権限」（permit）は、消すボタンやアイコンのない行でも名前をそろえる */
 .permit,
 .assign {
   flex: 1;
   display: grid;
-  grid-template-columns: 72px 30px minmax(0, 1fr);
+  grid-template-columns: 82px 30px 16px minmax(0, 1fr);
   align-items: center;
   column-gap: 10px;
   min-width: 0;
 }
+.permit {
+  --select-icon: color-mix(in oklab, var(--grade) 92%, var(--ink-soft)); /* 画面に馴染むように、少し抑える */
+}
 .assign {
-  grid-template-columns: 88px minmax(0, 1fr); /* 「C1234」「未割当」が入る */
+  grid-template-columns: 88px 16px minmax(0, 1fr); /* 「C1234」「未割当」が入る */
   column-gap: 12px;
 }
 [data-wide="true"] .assign {
-  grid-template-columns: 142px minmax(0, 1fr); /* ホスト名を付けた「sagisawa:C283」の番号まで入る */
+  grid-template-columns: 142px 16px minmax(0, 1fr); /* ホスト名を付けた「computer:C123」の番号まで入る */
 }
 :is(.permit, .assign) > .askText {
   grid-column: -2;
 }
 :is(.permit, .assign) > label > :last-child {
   flex: 1;
+}
+
+.itemIcon {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-soft);
+}
+.permit > .itemIcon {
+  grid-column: 3;
+}
+
+.gradeIcon {
+  width: 16px;
+  height: 16px;
+  margin-right: 3px;
+  vertical-align: -3px;
 }
 
 /* ---- ダイアログ ---- */
@@ -339,77 +371,6 @@
 }
 .lead b {
   color: var(--ink);
-}
-.facts {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 16px;
-  margin: 0;
-}
-.facts > div {
-  display: contents;
-}
-.facts dt {
-  color: var(--ink-soft);
-}
-.facts dd {
-  margin: 0;
-}
-.final,
-.lack {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-weight: 600;
-}
-.final :is(svg),
-.lack :is(svg) {
-  margin-top: 0.2em;
-}
-.final {
-  color: var(--bad);
-}
-.lack {
-  color: var(--warn);
-}
-.content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--bg-side);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-.content h3 {
-  margin: 0;
-  color: var(--ink-soft);
-  font-size: 0.76rem;
-  font-weight: 600;
-}
-.content dl,
-.content dd {
-  margin: 0;
-}
-.content dl {
-  display: grid;
-  gap: 8px;
-}
-.content dt {
-  color: var(--ink-soft);
-  font-size: 0.76rem;
-}
-.content dd,
-.long {
-  white-space: pre-wrap;
-}
-.content dd[data-empty] {
-  color: var(--ink-faint);
-}
-.file {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .answers {
   display: flex;
@@ -474,7 +435,7 @@
   flex: 0 1 auto;
   min-width: 0;
 }
-.backName {
+.childSessionName {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -555,4 +516,178 @@
   .target > button {
     padding-inline: 6px;
   }
+}
+
+/* ---- サイトの許可の一覧と、一括編集（PcSites.tsx） ---- */
+.category {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.category > h4 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+.category > h4 > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.category + .list > .row:first-child {
+  border-top: 0;
+}
+.category + .note {
+  padding-block: 10px;
+}
+.turn {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-soft);
+}
+[aria-expanded="true"] > .turn {
+  transform: rotate(90deg);
+}
+.categoryIcon {
+  display: grid;
+  font-size: 16px;
+}
+.hits {
+  padding: 0 8px;
+  color: var(--ink-soft);
+  border-radius: 999px;
+  font-size: 0.76rem;
+  line-height: 1.7;
+}
+.hits[data-some="true"] {
+  color: var(--bg);
+  background: var(--accent);
+}
+.iconAct {
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  font-size: 1rem;
+}
+.iconAct[data-said="ok"] {
+  color: var(--ok);
+}
+.iconAct[data-said="bad"] {
+  color: var(--bad);
+}
+.notCopied {
+  flex-basis: 100%;
+  padding-bottom: 8px;
+  color: var(--bad);
+  font-size: 0.78rem;
+}
+/* アイコンを読んでいる間 */
+.iconWait {
+  background: var(--line-strong);
+  border-radius: 50%;
+  transform: scale(0.6);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .iconWait {
+    animation: iconWait 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes iconWait {
+  to {
+    opacity: 0.3;
+  }
+}
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+.totals {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--ink-sub);
+  font-size: 0.8rem;
+}
+.sites {
+  width: 100%;
+  min-height: 120px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--bg-side);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 16px; /* これより小さいと、iOS が入力のときに拡大する */
+  line-height: 1.5;
+  resize: vertical;
+}
+.sites[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.badLines {
+  color: var(--bad);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+.badLines > ul {
+  max-height: 9.6em;
+  overflow-y: auto;
+}
+.badLines li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+}
+.report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.report:focus {
+  outline: none;
+}
+.report:empty {
+  display: none;
+}
+.report > progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.body .stale {
+  padding: 0;
+}
+.changes > ul {
+  margin-top: 6px;
+}
+.changes li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  border-top: 1px solid var(--line);
+}
+.changes .note {
+  padding: 2px 0 0;
 }

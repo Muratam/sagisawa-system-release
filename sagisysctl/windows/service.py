@@ -19,7 +19,7 @@ PAUSES = 10, 30, 60, 120, 300  # 続けて異常終了したときに待つ秒�
 STEADY = 600  # これだけ動き続けたら、待つ秒数を最初に戻す
 CODE = Path(__file__).resolve().parents[2]
 SERVICE = CODE.parent / "data/service"
-STOPPED = SERVICE / "stopped"  # 本人が止めた印。ある間は動かさない。
+STOPPED = SERVICE / "stopped"  # ユーザーが止めた印。ある間は動かさない。
 PYTHON = CODE.parent / "env/venv/Scripts/python.exe"
 WAKE = SERVICE / "wake"  # 始め直すのを待っているときに、すぐに進める印
 

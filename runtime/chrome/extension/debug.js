@@ -13,7 +13,7 @@ const COMMANDS = new Set([
 
 const links = new Map(); // Chrome でのタブの番号 → { users: 使っている数, drawing: 描かせている数, ready: つなぎ終わるまで }
 
-chrome.debugger.onDetach.addListener(({ tabId }) => links.delete(tabId)); // 本人が帯の「キャンセル」で外したか、タブが閉じた。
+chrome.debugger.onDetach.addListener(({ tabId }) => links.delete(tabId)); // ユーザーが帯の「キャンセル」で外したか、タブが閉じた。
 
 // Service Worker が途中で落ちると、つないだまま残り、帯も消えない。起動したときに外す。ほかの拡張などがつないだものは外れない。
 const swept = chrome.debugger.getTargets().then((targets) => Promise.all(targets.filter(({ attached, tabId }) => attached && tabId).map(({ tabId }) => chrome.debugger.detach({ tabId }).catch(() => {}))));
@@ -49,7 +49,7 @@ export async function connected(tabId, work) {
   }
 }
 
-// 裏のタブでも、前に出ているときと同じように描かせながら work を行う。本人が見ているタブは変わらない。
+// 裏のタブでも、前に出ているときと同じように描かせながら work を行う。ユーザーが見ているタブは変わらない。
 // work の中でもう一度呼んでもよく、最後のものが終わるまで続ける。ダイアログで止まったページは描かせる命令に応答しないので、もう描かせていれば送らず、
 // 送ったら patience まで待って断る。待つ間にダイアログが出たら、すぐに断る。null なら待ち続ける。
 export const attached = (tabId, work, patience = 10000) => connected(tabId, async (send, link) => {
@@ -75,11 +75,11 @@ export const hover = (send, point) => mouse(send, "mouseMoved", point);
 export async function click(send, point, count = 1) {
   await hover(send, point);
   const each = (clickCount) => ["mousePressed", "mouseReleased"].map((type) => mouse(send, type, point, { ...LEFT, clickCount }));
-  await Promise.all(count === 2 ? [...each(1), ...each(2)] : each(1));
+  await Promise.all(Array.from({ length: count }, (_, at) => each(at + 1)).flat());
 }
 
 // points の初めの点で押し、順に動かして、最後の点で離す。離す直前に fine を確かめ、偽なら離さずに取りやめる。check は、続けてよいかを確かめる関数。drop は、離す直前に呼ぶ関数。
-// HTML5 のドラッグが始まると、Chrome はマウスの代わりに中身を渡してくる（dragIntercepted）。本人のマウスを使う OS のドラッグは始まらない。
+// HTML5 のドラッグが始まると、Chrome はマウスの代わりに中身を渡してくる（dragIntercepted）。ユーザーのマウスを使う OS のドラッグは始まらない。
 // どこで止まっても、始めの点に戻して離す（release）。
 export async function drag(tabId, raw, points, { check, fine, drop, due }) {
   const [from, goal] = [points[0], points.at(-1)];
@@ -119,19 +119,19 @@ export async function drag(tabId, raw, points, { check, fine, drop, due }) {
   } finally {
     chrome.debugger.onEvent.removeListener(note);
     if (held) await within(release(raw, from), Date.now() + 1000, "uncertain").catch(() => {});
-    raw("Input.setInterceptDrags", { enabled: false }).catch(() => {}); // 通信の記録中はつないだままなので、本人のドラッグまで横取りしないように戻す。
+    raw("Input.setInterceptDrags", { enabled: false }).catch(() => {}); // 通信の記録中はつないだままなので、ユーザーのドラッグまで横取りしないように戻す。
   }
 }
 
-// 押したままのボタンを、point に戻して離す。HTML5 のドラッグを終えないまま外すと、そのタブは本人のマウスも受け付けなくなる。
+// 押したままのボタンを、point に戻して離す。HTML5 のドラッグを終えないまま外すと、そのタブはユーザーのマウスも受け付けなくなる。
 const release = (send, point) => Promise.all([
   send("Input.dispatchDragEvent", { type: "dragCancel", ...point, data: { items: [], dragOperationsMask: 1 } }),
   mouse(send, "mouseMoved", point, { button: "left", buttons: 1 }),
   mouse(send, "mouseReleased", point, LEFT),
 ]);
 
-// 途中で止まった後に離す。本人が帯の「キャンセル」で外していれば、離すためだけにつなぎ直す。
-export const free = (tabId, point) => attached(tabId, (send) => release(send, point), null); // 本人が alert を閉じるまで待つ。
+// 途中で止まった後に離す。ユーザーが帯の「キャンセル」で外していれば、離すためだけにつなぎ直す。
+export const free = (tabId, point) => attached(tabId, (send) => release(send, point), null); // ユーザーが alert を閉じるまで待つ。
 
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const KEYS = {
@@ -147,7 +147,7 @@ export function keyOf(text) {
   const last = names.pop();
   const key = SAME[last] ?? last;
   const known = Object.hasOwn(KEYS, key);
-  // 本人のクリップボードを、ページに貼ることも書き換えることもしない。
+  // ユーザーのクリップボードを、ページに貼ることも書き換えることもしない。
   const clipboard = (/^[cvx]$/i.test(key) && names.some((name) => name === "Control" || name === "Meta")) || (key === "Delete" && names.includes("Shift")); // Shift+Delete も切り取り
   if (clipboard || names.some((name) => !Object.hasOwn(MODIFIERS, name)) || !(known || /^[^\p{C}\p{Z}]$/u.test(key))) throw new Refused("key", { keys: [...Object.keys(KEYS), ...Object.keys(MODIFIERS).map((name) => name + "+")] });
   const modifiers = names.reduce((all, name) => all | MODIFIERS[name], 0);

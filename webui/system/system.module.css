@@ -618,12 +618,6 @@
   font-size: 0.78rem;
   overflow-wrap: anywhere;
 }
-.pastTalks summary {
-  padding: 6px;
-  color: var(--ink-soft);
-  font-size: 0.84rem;
-  cursor: pointer;
-}
 .partnerWhy .renew {
   display: block;
   margin-top: 6px;
@@ -749,7 +743,7 @@
   margin: 0;
   color: var(--ink-soft);
 }
-/* 一番下の知らせの行。黄色は本人の対応待ち、赤は異常 */
+/* 一番下の知らせの行。黄色はユーザーの対応待ち、赤は異常 */
 .board .taskName {
   color: var(--ink-soft);
 }
@@ -786,29 +780,48 @@
   color: var(--ink-soft);
   font-size: 0.84rem;
 }
-.pastTabs [role="tablist"] {
-  margin: 0 6px 8px 0;
+/* 一番上の段。履歴に切り替えてもスクロールバーの有無で幅が動かないように、その場所を空けておく */
+.sideBody:has(> .chatHead) {
+  scrollbar-gutter: stable;
+  /* キーで移った行が、残した段の後ろに隠れないように */
+  scroll-padding-top: 52px;
 }
-.pastTabs [role="tab"] {
-  padding: 5px 10px 6px;
-  font-size: 0.82rem;
+/* 一覧を送っても上に残す。.sideBody の上の余白も覆い、送った行を見せない */
+.chatHead {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  margin-top: -6px;
+  padding: 8px 6px 6px 0;
+  background: var(--bg);
 }
-.pastTabs [role="tab"][aria-selected="true"]::after {
-  left: 6px;
-  right: 6px;
+.side[data-over] .chatHead {
+  background: var(--surface);
 }
 .root .newBtn {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 100%;
-  margin: 0 0 8px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   padding: 6px 12px;
   border-radius: var(--radius);
   font-size: 0.9rem;
 }
-.root .newBtn[aria-current="page"] {
+.root .pastBtn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius);
+}
+.root :is(.newBtn[aria-current="page"], .pastBtn[data-on]) {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--accent);

@@ -24,8 +24,6 @@ sealed partial class Elements
         /// <summary>値の全文。秘密の欄なら null。</summary>
         public string? Value { get; }
         public bool Secret { get; }
-        /// <summary>選ばれているか。UI Automation の選択に対応せず、古い仕組み（MSAA）の状態にだけ出す表もある。</summary>
-        public bool Selected => State.GetValueOrDefault("selected") is true || (Property<int>(Element, UIA_LegacyIAccessibleStatePropertyId) & 0x2) != 0;  // STATE_SYSTEM_SELECTED
         /// <summary>空の項目を除いた、会話に見せる状態。位置とフォーカスは含めない。</summary>
         public Dictionary<string, object?> State { get; }
         /// <summary>頼める操作（Acts.cs）。scroll は、中を送れる部品だけに付ける。</summary>
@@ -69,7 +67,7 @@ sealed partial class Elements
                 if (able)
                     Actions.Add(action);
             }
-            Can("press", Property<bool>(element, UIA_IsInvokePatternAvailablePropertyId) && !Fronting(element));
+            Can("invoke", Property<bool>(element, UIA_IsInvokePatternAvailablePropertyId) && !Fronting(element));
             Can("fill", !Secret && Role != "title_bar" && (Property<bool?>(element, UIA_ValueIsReadOnlyPropertyId) == false || Property<bool?>(element, UIA_RangeValueIsReadOnlyPropertyId) == false));
             Can("select", State.ContainsKey("selected"));
             Can("check", State.ContainsKey("checked"));
@@ -79,9 +77,6 @@ sealed partial class Elements
 
         /// <summary>窓の中での番号。部品がなくなった後は、別の部品に使い回されることがある。</summary>
         public static string KeyOf(IUIAutomationElement element) => string.Join('.', Property<int[]>(element, UIA_RuntimeIdPropertyId) ?? []);
-
-        /// <summary>行かボタンなどの、自身と中の文。</summary>
-        public string Words => $"{Name}\n{Value}\n{inside}";
 
         /// <summary>会話に見せたものと同じかを確かめる文。ref が指す部品が、別の物に使い回されたことに気づくため。状態は含めない。</summary>
         public string Print => string.Join('\n', Role, Element.CachedAutomationId, Name, Holder?.Name, Holder?.Row == true ? Holder.Value : null, Holder?.inside);

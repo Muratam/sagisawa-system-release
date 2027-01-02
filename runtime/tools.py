@@ -25,7 +25,7 @@ PROGRAMS = {"uv": "uv", "gh": "gh", "jq": "jq", "ripgrep": "rg", "powershell": "
 BUILT = {"dotnet": "dotnet", "computer_use": "computer_use", "libdatachannel": "bin/datachannel.dll"}  # computer_use の操作プログラムと、その組み立てと実行に使う .NET SDK、配信の部品。使うホストだけに入れる。
 # PATH には置かないもの。powershell は一緒に入っている .NET の DLL をほかのプログラムが拾わないように、node は画面のビルドだけに使い、会話が扱うプロジェクトの Node.js と替わらないように。
 _APART = {"powershell", "node"}
-GUIDE = "本人の端末で sagisysctl install を実行してください"
+GUIDE = "ユーザーの端末で sagisysctl install を実行してください"
 
 
 def installed() -> dict[str, dict[str, str]]:
@@ -44,7 +44,7 @@ def file(name: str) -> str:
 
 
 def program(name: str) -> Path:
-    """入っている版の実行ファイル。なければ、本人のもので代えずに OSError。"""
+    """入っている版の実行ファイル。なければ、ユーザーのもので代えずに OSError。"""
     if entry := installed().get(name):
         if (found := ENV / name / entry["version"] / file(name)).exists():
             return found
@@ -57,7 +57,7 @@ def without(path: str) -> str:
 
 
 def ahead(path: str) -> str:
-    """今入っている版を、本人のものより先に使う PATH。path に前の版があれば除く。"""
+    """今入っている版を、ユーザーのものより先に使う PATH。path に前の版があれば除く。"""
     ours = [str(ENV / name / entry["version"]) for name, entry in installed().items() if name in PROGRAMS and name not in _APART]
     return os.pathsep.join([*ours, without(path)])
 

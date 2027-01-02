@@ -18,6 +18,18 @@ public sealed record Viewer(string Id, string Offer);
 /// <summary>Status は answered・connected・closed。closed にした視聴者は、管理するホストが次の want から外す。</summary>
 public sealed record ViewerState(string Id, string Status, string? Answer);
 
+/// <summary>履歴の頼み方。Id が変わったら、前の分を全部捨てて、始めから録る。</summary>
+public sealed record Keep(string Id, int Seconds, WantHold[] Holds);
+
+/// <summary>履歴から確保しておく区間。Start と End は、Stopwatch をミリ秒にしたもの。</summary>
+public sealed record WantHold(string Id, long Start, long End);
+
+/// <summary>履歴の今の様子。Id は、録っていなければ null</summary>
+public sealed record Kept(string? Id, KeptHold[] Holds);
+
+/// <summary>Status は held・gone。gone は、範囲になかったか、容量のために捨てた。</summary>
+public sealed record KeptHold(string Id, string Status, long Start, long End);
+
 /// <summary>Status と Reason は、取り決めの SourceStatus と理由の語。Answer の Id は、答えた offer と同じ。</summary>
 public sealed record TabState(string Status, string? Reason, Description? Answer);
 
@@ -60,7 +72,10 @@ public interface IOutlet : IDisposable
     /// <summary>使う GPU と、映像の大きさ・fps。初めと、変わるたびに呼ぶ。エンコーダだけを作り直し、視聴者の接続は保つ。</summary>
     void Use(Gpu gpu, int width, int height, int fps);
 
-    /// <summary>映像と音が要るか。偽の間は、合成もミックスもせず、Show と Sound を呼ばない。</summary>
+    /// <summary>履歴。持てなければ null</summary>
+    History? History { get; }
+
+    /// <summary>映像と音が要るか。視聴者がいるか、履歴を録る間は真。偽の間は、合成もミックスもせず、Show と Sound を呼ばない。</summary>
     bool Wanted { get; }
 
     /// <summary>1 コマ。nv12 は、BT.709（16〜235）の NV12。戻った後に書き換えるので、続けて使うなら写す。</summary>
@@ -97,6 +112,7 @@ public static class Edge
         public TabState State { get; } = new("unavailable", "failed", null);
         public Picture? Take() => null;
         public SoundBuffer Sound { get; } = new(0);
+        public History? History => null;
         public bool Wanted => false;
         public void Show(nint nv12, long time) { }
         void IOutlet.Sound(ReadOnlySpan<float> samples, long time) { }

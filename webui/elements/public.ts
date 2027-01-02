@@ -11,14 +11,14 @@ export type ConversationTarget = { host: string; conversation: { id: string; lin
 
 /** 開いている会話かホストが替わった。replace が真なら、履歴に積まずに今の場所を置き換える（開いていた会話が無くなって移ったとき） */
 export type NavigateEvent = CustomEvent<{ target: ConversationTarget; replace: boolean }>;
-/** 知らせることが変わった。bad は異常、ask は本人の対応待ち、null は無し。中身は知らせない */
+/** 知らせることが変わった。bad は異常、ask はユーザーの対応待ち、null は無し。中身は知らせない */
 export type AlertChangeEvent = CustomEvent<{ alert: "bad" | "ask" | null }>;
 
 type Listener<E> = ((event: E) => void) | null;
 
 /** 鷺沢システムの画面。置いた箱いっぱいに描く。1 ページに 1 つだけ置く */
 export interface SagisawaSystemElement extends HTMLElement {
-  /** 見せているか（既定は真）。偽の間は表示を消し、異常と本人の対応待ちだけを長い間隔で見張る。読んでいた位置と書きかけは残る */
+  /** 見せているか（既定は真）。偽の間は表示を消し、異常とユーザーの対応待ちだけを長い間隔で見張る。読んでいた位置と書きかけは残る */
   active: boolean;
   /** URL などで決まった場所を開く。navigate は起こさない */
   openConversation(target: ConversationTarget): void;

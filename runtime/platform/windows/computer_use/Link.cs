@@ -33,7 +33,7 @@ static class Reply
 }
 
 /// <summary>
-/// ほかの役への接続。窓口から裏の画面の操作役（Hand.cs）と配信の合成役（Stage.cs）へ、合成役から裏の取得役（Feeder.cs）へ使う。
+/// ほかの役への接続。窓口から Child Session の操作役（Hand.cs）と配信の合成役（Stage.cs）へ、合成役から Child Session の取得役（Feeder.cs）へ使う。
 /// 電文は 1 行の JSON で、要求は {id, operation, arguments}。切れたら、待っている要求をすべて断る。heard には、相手が頼まれずに知らせた、id のない電文を渡す。
 /// </summary>
 sealed class Link : IDisposable
@@ -76,7 +76,7 @@ sealed class Link : IDisposable
         lock (gate)
         {
             if (ended.Task.IsCompleted)
-                throw new Refused("back_lost");
+                throw new Refused("child_session_lost");
             waiting[id = ++count] = reply;
         }
         Send(new { id, operation, arguments });
@@ -142,7 +142,7 @@ sealed class Link : IDisposable
         {
             ended.TrySetResult();
             foreach (var reply in waiting.Values)  // 送った後なので、済んだかは分からない。
-                reply.TrySetResult(JsonDocument.Parse(Reply.Refuse(0, new("back_lost", outcome: Outcome.Unknown))).RootElement);
+                reply.TrySetResult(JsonDocument.Parse(Reply.Refuse(0, new("child_session_lost", outcome: Outcome.Unknown))).RootElement);
             waiting.Clear();
         }
     }

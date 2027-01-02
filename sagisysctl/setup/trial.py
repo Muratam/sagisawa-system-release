@@ -57,7 +57,7 @@ def trial(request: Path, anew: bool) -> int:
                     marks[name] = True
                     print(f"  OK {name}（{number}）" if name == "タスク" else f"  OK {name}")
             if work.get("question"):
-                print("  統括か本人の判断を待っています")
+                print("  統括かユーザーの判断を待っています")
                 break
             if task.get("completed"):
                 break

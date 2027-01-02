@@ -6,7 +6,7 @@ import { call, Gone, look, PAUSE, reach } from "./pages.js";
 import { Refused, sleep } from "./turns.js";
 
 export const guides = {
-  async guide(owner, given, turn) {
+  async guide_cursor(owner, given, turn) {
     const { tab, anchor, animation, dismiss } = given;
     const refs = [...new Set([anchor, dismiss, ...(animation?.frames ?? [])].map((each) => each?.ref).filter(Boolean))];
     for (;;) {

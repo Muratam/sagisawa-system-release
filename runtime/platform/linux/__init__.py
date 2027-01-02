@@ -84,8 +84,8 @@ def inside(pid: Peer) -> bool:
         return True
 
 
-# 会話のコマンドが自分では入れない場所。管理者が置いたサービスと、別のユーザーがログインして開いた端末（sudo -u でこのユーザーになる）。
-# ランタイムのユーザーの下（user-<uid>.slice）は含めない。systemd-run --user で好きな unit を、自分に鍵を許して ssh localhost でログインの端末を作れる。
+# 会話のコマンドが自分では入れない場所。管理者が置いたサービスと、別の OS ユーザーがログインして開いた端末（sudo -u でこの OS ユーザーになる）。
+# ランタイムの OS ユーザーの下（user-<uid>.slice）は含めない。systemd-run --user で好きな unit を、自分に鍵を許して ssh localhost でログインの端末を作れる。
 _ROOTED = re.compile(r"0::(/system\.slice/[^/]+\.service|/user\.slice/user-([0-9]+)\.slice/session-[^/]+\.scope)")
 _CGROUPS = Path("/sys/fs/cgroup")
 _SO_PEERPIDFD = 77  # Linux 6.5 から。socket モジュールにはまだない。
@@ -96,7 +96,7 @@ def _rooted(pid: Peer) -> bool:
         return False
     if found[2]:
         return int(found[2]) != os.geteuid()
-    # root が動かすサービスには、会話のコマンドが中で動くものを頼める（crontab など）。ランタイムのユーザーだけで動くものに限る。
+    # root が動かすサービスには、会話のコマンドが中で動くものを頼める（crontab など）。ランタイムの OS ユーザーだけで動くものに限る。
     for number in Path(f"{_CGROUPS}{found[1]}/cgroup.procs").read_text().split():
         with suppress(FileNotFoundError):  # 見る間に終わった。
             if Path(f"/proc/{number}").stat().st_uid != os.geteuid():

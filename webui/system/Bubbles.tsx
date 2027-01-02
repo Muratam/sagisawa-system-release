@@ -4,24 +4,24 @@ import { parseInline, parseMarkdown, type Block, type ListNode } from "../core/m
 import { hhmm } from "../core/format.ts";
 import { UserFace } from "../shared/components/Identity.tsx";
 import { Markdown } from "./Markdown.tsx";
-import md from "./markdown.module.css";
+import md from "../shared/components/Markdown.module.css";
 import { providerName } from "../core/model.ts";
 import { Face, MeContext, Named, PartnerFace } from "./parts.tsx";
 import { useSmooth } from "./smooth.ts";
 import s from "./system.module.css";
 
-/** 発言した相手。provider は AI の種類（人か、分からなければ null）。name が "" なら本人で、名前と顔は MeContext から出す */
+/** 発言した相手。provider は AI の種類（人か、分からなければ null）。name が "" ならユーザーで、名前と顔は MeContext から出す */
 export type Who = { name: string; provider: string | null };
 export const ME: Who = { name: "", provider: null };
 
-/** 本人の返事を待っている印 */
+/** ユーザーの返事を待っている印 */
 export const Turn = () => (
   <span className={s.asks}>
     <Named name={use(MeContext).name} tail="の番" />
   </span>
 );
 
-/** asks は名前の横に本人の番の印を出すか */
+/** asks は名前の横にユーザーの番の印を出すか */
 function Meta({ name, at, note, asks }: { name: string; at?: string | null; note: string; asks: boolean }) {
   const when = [note, at ? hhmm(at) : ""].filter(Boolean).join("・");
   return (

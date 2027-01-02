@@ -8,7 +8,7 @@
     "lint": "eslint . --max-warnings 0",
     "build:web": "vite build -c vite.web.ts --configLoader native",
     "build:chrome": "vite build -c vite.chrome.ts --configLoader native",
-    "test": "node --test --test-reporter=dot core/*.test.ts system/*.test.ts",
+    "test": "node --test --test-reporter=dot chrome/*.test.ts core/*.test.ts system/*.test.ts",
     "build:types": "tsc -p tsconfig.types.json",
     "check": "npm run types && npm run lint && npm test && npm run build:types && npm run build:web && npm run build:chrome"
   },

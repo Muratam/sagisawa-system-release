@@ -38,7 +38,7 @@ class Work:
     stage: Stage = "waiting"
     question: str = ""  # 判断・承認を待つ内容。解決したら resume で空に戻す。
     pull_requests: tuple[str, ...] = ()
-    # 質問を待つ相手。user は本人、supervisor は今の担当。None は不明で、推測しない。
+    # 質問を待つ相手。user はユーザー、supervisor は今の担当。None は不明で、推測しない。
     question_target: Target | None = None
     # 新しく起動するワーカーの思考量。既定値はここだけに置く。項目のない記録もこの値で読む。
     worker_effort: WorkerEffort = "medium"

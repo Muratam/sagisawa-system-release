@@ -1,10 +1,82 @@
-# ファイルの閲覧
+# ファイルの閲覧とコピー
 
-手元と[直接つないだ相手](peers.md)の本人と、[`shell` を使える会話](api.md#主体別の権限)（レビュワーを含む）が、公開したフォルダを読める。書き込み・削除・実行はできない。[会話への添付](api.md#会話への添付)やプロジェクトの登録とは別に設定する。
+手元と[直接つないだ相手](peers.md)の双方で、ユーザーと[`shell` を使える会話](api.md#主体別の権限)（レビュワーを含む）が、公開したフォルダを読める。ホスト間でファイルをコピーできる。任意の場所への書き込み、削除、実行はできない。[会話への添付](api.md#会話への添付)やプロジェクトの登録とは別に設定する。
 
+- 別のホストに送るときや取り込むときは[ホスト間のコピー](#ホスト間のコピー)を使う。
 - 読む人は [閲覧の API](#閲覧の-api) で登録名を調べ、一覧からファイルを選ぶ。
 - 公開する人は [公開範囲](#公開範囲) と [本体が常に除く場所と名前](#本体が常に除く場所と名前) を確認する。
 - 読めないときは [設定の確認](#設定の確認) と [エラー](#エラー) を見る。
+
+## ホスト間のコピー
+
+「伴奏を laptop に送り、アプリで書き出した歌声を手元に取り込んで」と頼める。相手の AI を起動する必要はない。コピーには個別の許可や割り当ては要らない。アプリの操作や外部への送信・公開に必要な確認は変わらない。
+
+### 相手のアプリに渡して受け取る
+
+手元の `desktop-pc` でパートナー `sagisawa` が操作する例。**送るときも受け取るときも、手元から同じ相手を指定する。**
+
+1. 手元の `data/workspaces/partners/sagisawa/` にある伴奏を `send` で送る。
+
+   ```sh
+   echo '{"path":"伴奏.wav","direction":"send"}' | runtime_api POST '/files/copy?host=laptop'
+   ```
+
+2. 応答の `absolute_path` を laptop のアプリで開く。歌声は **laptop の同じフォルダ**（`data/workspaces/peers/desktop-pc/partners/sagisawa/`）に `歌声.wav` として書き出す。
+3. 書き出しが終わったら、`receive` で手元の `data/workspaces/partners/sagisawa/` に取り込む。
+
+   ```sh
+   echo '{"path":"歌声.wav","direction":"receive"}' | runtime_api POST '/files/copy?host=laptop'
+   ```
+
+**同名でも上書きしない。** 内容が同じでも `歌声 (1).wav`、`歌声 (2).wav` のように空いている番号を付ける。成功（`201`）したら、次の操作には必ず保存後の名前を使う。
+
+| 応答 | 意味 |
+|---|---|
+| `host` | 保存先。上の例では送ると `laptop`、受け取ると `desktop-pc` |
+| `original_name`・`name`・`renamed` | 元の名前と保存後の名前。連番や保存先の OS で使えない文字の置き換えなどで名前が変わると `renamed` が `true` |
+| `size` | バイト数 |
+| `path` | 保存先の[閲覧 API](#閲覧の-api) で使う `登録名:/相対パス` |
+| `absolute_path` | 保存先のアプリに渡す OS の絶対パス |
+
+### コピー元と保存先
+
+`POST /files/copy?host=相手の名前` に `direction` と `path` を JSON で渡す。`send` は手元から相手へ、`receive` は相手から手元へコピーする。表のパスは各ホストの `sagisawa-system:/data/` から示す。手元のホスト名は `desktop-pc` とする。
+
+| 呼び出し元 | 手元 | 相手 |
+|---|---|---|
+| チャット C12 | `workspaces/chats/C12/` | `workspaces/peers/desktop-pc/chats/C12/` |
+| パートナー sagisawa | `workspaces/partners/sagisawa/` | `workspaces/peers/desktop-pc/partners/sagisawa/` |
+| 統括 SV3 | `workspaces/supervisors/SV3/` | `workspaces/peers/desktop-pc/supervisors/SV3/` |
+| ワーカー・レビュワー T5 | `tmp/T5/` | `workspaces/peers/desktop-pc/tasks/T5/` |
+| ユーザー（会話の外） | `workspaces/user/` | `workspaces/peers/desktop-pc/user/` |
+
+- `path` はコピー元の場所からの相対パス。どの OS でも `/` で区切る。絶対パス、空の段、`.`・`..`、末尾の `/` は使えない。[公開範囲](#公開範囲)にあり、`/files/read` で読める通常ファイルを一つ指定する。
+- ユーザーからの添付も送れる。タスクの添付は作業場所の外にあるため、先に作業場所に写す。例えば T5 なら `workspaces/tasks/T5/files/曲.wav` を `tmp/T5/曲.wav` に写し、`path` に `曲.wav` を指定する。
+- 保存先は自動で決まる。`render/歌声.wav` を指定しても保存先の直下に `歌声.wav` ができる。相手側の場所は初回の送信時に作る。会話の外から送るユーザーは手元の場所を作り、そこに元のファイルを置く。
+- 大文字と小文字、全角と半角だけの違いも同名とみなす。`files`・`generated`・`chrome`・`computer_use`・`streaming` は専用フォルダのために空け、同名のファイルには連番を付ける。
+- ファイルの大きさ、総容量、保存期間にコピー独自の上限はない。パートナーは会話を更新しても同じ場所を使う。ワーカーとレビュワーはタスクごとに両方の場所を共有する。[片付け](architecture.md#作業場所とタスクのファイル)で手元の `tmp/T5/` は消えるので、残すものは `workspaces/tasks/T5/` に移す。相手側のファイルは残る。
+
+### コピーの結果が分からないとき
+
+**`502`・`504` やコマンドの中断後は、再実行の前に保存先を一覧する。** コピーが続いていることがある。上の送信例なら次のように調べる。受け取りなら手元の作業場所を見る。
+
+```sh
+runtime_api '/files/list?host=laptop&path=sagisawa-system:/data/workspaces/peers/desktop-pc/partners/sagisawa&sort=modified_at&desc=true'
+```
+
+連番も含め、名前・大きさ・更新日時を確かめる。見当たらなければ 1 分ほど待ってもう一度調べ、届いていないときだけやり直す。
+
+次の場合は保存されていない。原因を解消してからやり直す。
+
+| コード | 確かめること |
+|---|---|
+| `400` | `host` の省略や手元の指定、JSON の項目、パスの書き方、フォルダの指定 |
+| `403` | [呼び出し元の権限](api.md#主体別の権限)。元を読めない場合は [`closed_reason`](#種類と読めない理由) |
+| `404` | 相手の登録名、コピー元の場所とファイル名 |
+| `409` | コピー中の変更（追記を含む）、保存先の途中にあるリンク、再起動の予約 |
+| `424` | 送信の依頼が届かなかった。相手との接続や混雑を確認する |
+| `503` | 混雑、切断、読み取りや保存の失敗。送信先の版が古ければ更新する |
+| `507` | 保存先の空き容量 |
 
 ## 閲覧の API
 

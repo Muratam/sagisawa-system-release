@@ -71,13 +71,13 @@ def addresses() -> set[bytes]:
 # OS に付いてくるプログラムのものは読めない。そちらは、責任を持つプロセスで見分ける。
 MARK = "SAGISAWA_SYSTEM_WITHIN"
 _place = ""  # この保存先の印
-# この OS の起動の間に、この保存先のランタイムが動いた coalition。強制終了の後も、残った子孫を本人と取り違えないように残す。
+# この OS の起動の間に、この保存先のランタイムが動いた coalition。強制終了の後も、残った子孫をユーザーと取り違えないように残す。
 _homes = dict[int, "_Home"]()
 
 
 class _Home(NamedTuple):
     born: int  # そこで最初に動いたランタイムの一意番号。子孫は、これより後にできている。
-    direct: bool  # ランタイムが launchd の直接の子。端末から切り離して起動したときも真になる。中のものは、すべて本人とみなさない。
+    direct: bool  # ランタイムが launchd の直接の子。端末から切り離して起動したときも真になる。中のものは、すべてユーザーとみなさない。
     alone: bool  # さらに、ランタイムより前からあるものがいない。中のものを、すべて止めてよい。
 
 
@@ -160,7 +160,7 @@ def _marks(pid: int) -> list[str]:
 def _sweep(root: int, leader: int, mark: str = "") -> None:
     """一意番号 root、PID が leader のプロセスの子孫と、mark の印を持つものを、見つからなくなるまで止める。root 自身は除く。
 
-    open で開いた本人のアプリも印を受け継ぐ。止めないように、印を見るのはランタイムと同じ coalition の中だけにする。
+    open で開いたユーザーのアプリも印を受け継ぐ。止めないように、印を見るのはランタイムと同じ coalition の中だけにする。
     """
     known, deadline, here = {root}, monotonic() + 3, processes.coalition(os.getpid())
     while root and monotonic() < deadline:
@@ -248,9 +248,9 @@ def inside(peer: Peer) -> bool:
 
 
 def personal(connection: socket.socket) -> bool:
-    """見分けられる会話のコマンドと、調べられないもののほかは、本人とみなす。
+    """見分けられる会話のコマンドと、調べられないもののほかは、ユーザーとみなす。
 
-    会話のコマンドが launchctl などに頼んで始めた処理も、本人として通る。本人の端末と見分ける方法がなく、受け入れている。
+    会話のコマンドが launchctl などに頼んで始めた処理も、ユーザーとして通る。ユーザーの端末と見分ける方法がなく、受け入れている。
     """
     found = peer(connection)
     if found.process is None or inside(found):
@@ -275,7 +275,7 @@ def _settle(runtime: Path) -> None:
     if saved.get("boot") == processes.boot():
         _homes.update((int(home), _Home(*found)) for home, found in saved["homes"].items())
     if (me := find(os.getpid())) is None or not (home := processes.coalition(me.pid)):
-        raise OSError("自分のプロセスを調べられないため、会話のコマンドと本人を見分けられません")
+        raise OSError("自分のプロセスを調べられないため、会話のコマンドとユーザーを見分けられません")
     line, whole = lineage(me)
     direct = whole and len(line) == 1
     first = not any(each.born < me.born and processes.coalition(each.pid) == home for each in processes.mine())
@@ -338,9 +338,9 @@ def _sheltered(place: Path) -> bool:
 
 
 def guard(data: Path, *folders: Path) -> None:
-    """macOS のホームには、同じ Mac のほかのユーザーも入れることがある（staff グループ）。保存先とコードを、それ自身の権限で守る。"""
+    """macOS のホームには、同じ Mac のほかの OS ユーザーも入れることがある（staff グループ）。保存先とコードを、それ自身の権限で守る。"""
     if not _sheltered(data):
-        raise OSError("保存先に、ほかの OS ユーザーが入れます。専用のフォルダに chmod -N と chmod 700 を実行し、本人だけに絞ってください")
+        raise OSError("保存先に、ほかの OS ユーザーが入れます。専用のフォルダに chmod -N と chmod 700 を実行し、この OS ユーザーだけに絞ってください")
     for folder in map(Path.resolve, folders):
         found = folder.stat()
         if not _sheltered(folder) and (found.st_uid not in (0, os.geteuid()) or found.st_mode & 0o022 or _shared(folder)):
@@ -357,7 +357,7 @@ library.acl_free.argtypes = [c_void_p]
 
 
 def _shared(path: Path) -> bool:
-    """ACL で誰かに許しているか。0600 や 0700 でも、ACL があればほかのユーザーが使える。拒否だけの ACL は数えない。"""
+    """ACL で誰かに許しているか。0600 や 0700 でも、ACL があればほかの OS ユーザーが使える。拒否だけの ACL は数えない。"""
     if not (rules := library.acl_get_file(os.fsencode(path), 0x100)):  # ACL_TYPE_EXTENDED
         if (code := ctypes.get_errno()) in (errno.ENOENT, errno.ENOTSUP):
             path.stat()  # パスがないときも同じ番号になる。

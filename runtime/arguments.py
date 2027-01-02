@@ -8,6 +8,10 @@ from urllib.parse import unquote_to_bytes
 Fields = dict[str, dict[str, Any]]  # 項目名 → JSON Schema の形
 _MOST = 30  # batch で続けて行える数
 
+# click で押すボタンと回数。Chrome と computer_use で共通
+CLICK: Fields = {"button": {"enum": ["left", "right"], "description": "省略時は left"},
+                 "count": {"type": "integer", "minimum": 1, "maximum": 3, "description": "続けて押す回数。2 ならダブルクリック。省略時は 1"}}
+
 
 def schema_of(required: Fields, optional: Fields) -> dict[str, object]:
     return {"type": "object", "properties": {**required, **optional}, "required": list(required), "additionalProperties": False}
@@ -79,7 +83,7 @@ def read_query(query: str, required: Fields, optional: Fields) -> dict[str, Any]
         elif name in found:
             raise ValueError("同じ項目を 2 回指定しています")
         else:
-            found[name] = int(text) if kind == "integer" and re.fullmatch("[0-9]{1,9}", text) else text
+            found[name] = int(text) if kind == "integer" and re.fullmatch("[0-9]{1,9}", text) else text == "true" if kind == "boolean" and text in ("true", "false") else text
     found = {**{name: rule["default"] for name, rule in known.items() if "default" in rule}, **found}
     check_fields(found, required, optional, "")
     for name, value in found.items():

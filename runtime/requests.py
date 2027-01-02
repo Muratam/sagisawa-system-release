@@ -1,7 +1,7 @@
-"""本人の許可を待っている、Chrome と computer_use の依頼。本人が Web UI（/pc/）か操作先で答えたら、依頼した会話に一度だけ知らせる。
+"""ユーザーの許可を待っている、Chrome と computer_use の依頼。ユーザーが Web UI（/pc/）か操作先で答えたら、依頼した会話に一度だけ知らせる。
 
 台帳は、依頼した会話のあるホストが持つ。許可の判定・対象の照合・期限・消費は、操作先（拡張と操作プログラム）だけが行う。
-操作先は、残っている依頼と本人の答えの全部を、変わるたびと、つながるたびに知らせる（report）。答えは、会話が結果を知るまで残っている。
+操作先は、残っている依頼とユーザーの答えの全部を、変わるたびと、つながるたびに知らせる（report）。答えは、会話が結果を知るまで残っている。
 台帳はその一覧に合わせるだけなので、同じ知らせが何度届いても、途中の知らせが抜けても、結果は変わらない。一覧にない依頼は、答えようがないか、
 会話がもう結果を知っているので、知らせずに終える。依頼は番号ごとに独立していて、会話に届いた発言では終わらない。
 
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 from .chrome.operations import LOOKUPS
+from .computer_use.operations import NAME
 from .events import Events
 from .metadata import Permitted
 from .notices import NOTIFIED
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 
 Feature = Literal["chrome", "computer_use"]
 Result = Literal["allowed", "denied"]
-Asks = dict[str, Result | None]  # 依頼の番号と、本人の答え。まだなら None
+Asks = dict[str, Result | None]  # 依頼の番号と、ユーザーの答え。まだなら None
 
 _KIND = "requests"
 _ID = re.compile("[0-9a-f]{32}")
@@ -43,11 +44,11 @@ class Request:
     conversation: str
     feature: Feature
     host: str  # 操作先のホスト。空なら手元
-    target: str  # サイトかアプリの名前。tabs と history なら Chrome
-    needs: str  # read・operate・act（重要操作の 1 回だけ）・upload（ファイルを渡す）・stream（タブの配信）・tabs（全タブ一覧の 1 回だけの取得）・history（閲覧履歴の 1 回だけの取得）
+    target: str  # サイトかアプリの名前。どちらにも結び付かない取得なら Chrome か ComputerUse
+    needs: str  # read・operate・act（重要操作の 1 回だけ）・upload（ファイルを渡す）・stream（タブの配信を始めるために、拡張のアイコンを押す）・tabs（全タブ一覧）・history（閲覧履歴）・apps（全アプリ一覧）・installed_apps（インストール済みアプリ一覧）・attach（未割当のタブかウインドウ）。tabs からは 1 回だけの取得
     action: str | None
     at: str
-    result: Result | None = None  # 会話にまだ知らせていない、本人の答え
+    result: Result | None = None  # 会話にまだ知らせていない、ユーザーの答え
 
 
 def _asks(found: object) -> Asks:
@@ -79,7 +80,7 @@ class Requests:
     def asking(self, chat: "History") -> Iterator[str]:
         """会話の 1 つの操作の間。答えを待つ操作は、その応答で結果を渡すので、終わるまで通知を送らない。
 
-        渡すのは、本人に尋ねることになったときに、操作先が付ける番号。前から尋ねていれば、前の番号のまま。
+        渡すのは、ユーザーに尋ねることになったときに、操作先が付ける番号。前から尋ねていれば、前の番号のまま。
         """
         with self._lock:
             self._busy[chat.id] += 1
@@ -94,13 +95,13 @@ class Requests:
         if (reason := body.get("reason")) not in ("permission", "confirm"):
             return body
         error = body["error"]
-        body = {**body, "notify": False, "error": f"{error}。回答は自動で届きません。許可したらこの会話で知らせるよう本人に頼んでください"}
+        body = {**body, "notify": False, "error": f"{error}。回答は自動で届きません。許可したらこの会話で知らせるようユーザーに頼んでください"}
         identifier = body.pop("request_id", None)
         if not isinstance(identifier, str) or not _ID.fullmatch(identifier):  # 操作先が、答えを届けられない版
             return body
-        needs, action = (str(body["needs"]), None) if reason == "permission" else (
-            LOOKUPS.get(operation) or ("upload" if operation == "upload" else "act"), None if operation == "tabs" else str(body["confirmation"]["name"]))
-        target = "Chrome" if operation in LOOKUPS else str(body["site" if feature == "chrome" else "app"])
+        needs = str(body.get("needs") or LOOKUPS.get(operation) or ("upload" if operation == "upload" else "act"))  # Chrome の 1 回だけの許可の断りには、needs がない。
+        action = str(body["confirmation"]["name"]) or None if reason == "confirm" else None
+        target = str(body.get("app") or NAME) if feature == "computer_use" else "Chrome" if operation in LOOKUPS else str(body["site"])
         with self._lock:
             old = self._records.get(identifier)
             if old and (old.conversation, old.feature, old.host) != (chat.id, feature, host):
@@ -133,7 +134,7 @@ class Requests:
                 self._put(replace(record, result=result))
 
     def step(self) -> None:
-        """操作ループから繰り返し呼ぶ。本人が会話を終えていれば依頼を終え、答えは、返答が終わってから知らせる。
+        """操作ループから繰り返し呼ぶ。ユーザーが会話を終えていれば依頼を終え、答えは、返答が終わってから知らせる。
 
         ランタイムの再起動や休止で動いていないだけの会話の分は残す。
         """
@@ -197,7 +198,7 @@ class Requests:
     # --- 操作先の側 ---
 
     def report(self, feature: Feature, found: Sequence[Mapping[str, Any]]) -> None:
-        """手元の拡張か操作プログラムに残っている依頼の全部。owner は依頼した会話（chrome.Owner の文字列）、result は本人の答えで、まだなら None。"""
+        """手元の拡張か操作プログラムに残っている依頼の全部。owner は依頼した会話（chrome.Owner の文字列）、result はユーザーの答えで、まだなら None。"""
         asks = dict[str, Asks]()
         for each in found:
             asks.setdefault(each["owner"].partition("/")[0], {})[each["request"]] = each["result"]

@@ -6,7 +6,7 @@ namespace ComputerUse;
 /// <summary>
 /// 作業プロセス。相手のアプリに触れて止まり得る処理だけを、頼まれた順に 1 つずつ行う。
 /// 許可と担当はここでは確かめない。窓口（Desk.cs）が確かめた窓だけが、標準入力から 1 行の JSON で届く。
-/// 裏の画面の中では、マウスとキーの実入力も行う（Input.cs）。
+/// Child Session の中では、マウスとキーの実入力も行う（Input.cs）。
 /// 相手を変える操作では、変える直前に Begun の行を先に返す。途中で終わらされたとき、窓口は、届いたかもしれないかをこれで見分ける。
 /// 操作の位置と種類（Mark.cs）も、応答の前に 1 行ずつ知らせる。
 /// </summary>
@@ -30,7 +30,7 @@ static class Work
             object answer;
             try
             {
-                answer = new { result = Answer(order.GetProperty("operation").GetString()!, order.GetProperty("target").Deserialize<Target>()!, new Given(order.GetProperty("given")), order.GetProperty("approved").GetString(), elements, () => Send([.. Begun.Select(each => (byte)each)])) };
+                answer = new { result = Answer(order.GetProperty("operation").GetString()!, order.GetProperty("target").Deserialize<Target>()!, new Given(order.GetProperty("given")), elements, () => Send([.. Begun.Select(each => (byte)each)])) };
             }
             catch (Refused refused)
             {
@@ -40,7 +40,7 @@ static class Work
         }
     }
 
-    static object Answer(string operation, Target target, Given given, string? approved, Lazy<Elements> elements, Action begin)
+    static object Answer(string operation, Target target, Given given, Lazy<Elements> elements, Action begin)
     {
         var window = (HWND)(nint)target.Window;
         if (operation == "screenshot")
@@ -49,9 +49,11 @@ static class Work
         return operation switch
         {
             "snapshot" => elements.Value.List(window, given.Text("ref"), given.Text("role"), given.Text("name"), given.Text("id"), given.Number("offset", 0), given.Number("limit", 200)),
-            "read" => elements.Value.Read(window, given.Text("ref")!, given.Number("offset", 0), given.Number("limit", 10000)),
-            _ when Elements.Acts.Contains(operation) => elements.Value.Act(operation, window, given, approved, begin),
-            _ when Elements.Touches.Contains(operation) => elements.Value.Touch(operation, window, given, approved, begin),
+            "find" => elements.Value.Search(window, given.Text("role"), given.Text("name"), given.Text("id"), given.Number("offset", 0), given.Number("limit", 50)),
+            "wait" => elements.Value.Wait(window, given.Text("until") ?? "visible", given.Text("role"), given.Text("name"), given.Text("id"), given.Number("timeout_ms", Given.Wait)),
+            "text" => elements.Value.Read(window, given.Text("ref")!, given.Number("offset", 0), given.Number("limit", 10000)),
+            _ when Elements.Acts.Contains(operation) => elements.Value.Act(operation, window, given, begin),
+            _ when Elements.Touches.Contains(operation) => elements.Value.Touch(operation, window, given, begin),
             _ => throw new Refused("unknown"),
         };
     }
@@ -61,11 +63,11 @@ static class Work
 readonly struct Given(JsonElement given)
 {
     public const int Still = 3000;  // 描画が落ち着くのを待つ時間の既定（ミリ秒）
+    public const int Wait = 10000;  // wait の条件がそろうのを待つ時間の既定（ミリ秒）
 
     public string? Text(string name) => given.TryGetProperty(name, out var found) ? found.GetString() : null;
     public int Number(string name, int missing) => given.TryGetProperty(name, out var found) ? found.GetInt32() : missing;
     public bool Flag(string name, bool missing = false) => given.TryGetProperty(name, out var found) ? found.GetBoolean() : missing;
-    public string? Raw(string name) => given.TryGetProperty(name, out var found) ? found.GetRawText() : null;
     public string[] List(string name) => given.TryGetProperty(name, out var found) ? [.. found.EnumerateArray().Select(each => each.GetString()!)] : [];
 
     /// <summary>窓の中の点。inside があれば、その項目の中から読む。</summary>

@@ -1,7 +1,7 @@
-"""AI 用の GitHub の token。本人が貼った値を確かめてから、AI 用の gh の設定（secrets/gh/）に置く。
+"""AI 用の GitHub の token。ユーザーが貼った値を確かめてから、AI 用の gh の設定（secrets/gh/）に置く。
 
 値は画面・引数・記録に出さない。`gh auth login` は使わない。別の GH_CONFIG_DIR でも OS の資格情報の保管場所（Windows の
-資格情報マネージャー、macOS のキーチェーン）の項目を消したり、そこに本人のログインがあるとそちらを使う形で書いたりするため、gh の設定の形で直に書く。
+資格情報マネージャー、macOS のキーチェーン）の項目を消したり、そこにユーザーのログインがあるとそちらを使う形で書いたりするため、gh の設定の形で直に書く。
 """
 import json
 import os
@@ -66,7 +66,7 @@ def store(login: str, number: int, token: str) -> None:
 
 
 def identify(login: str, email: str) -> None:
-    """本人の ~/.gitconfig の代わりに使わせるもの。"""
+    """ユーザーの ~/.gitconfig の代わりに使わせるもの。"""
     gitconfig = (TEMPLATE / "gitconfig").read_text(encoding="utf-8") + _EXTRA
     write(GH / "gitconfig", gitconfig.format(email=email, author=author()).encode())
     _align(GH, "--file", str(GH / "gitconfig"))
@@ -75,7 +75,7 @@ def identify(login: str, email: str) -> None:
 def prepare() -> bool:
     """登録前の設定をそろえる。変えたか。
 
-    gh は、設定に token がないと、GH_CONFIG_DIR が別でも OS の資格情報の保管場所にある本人の token を使う。使えない値を置いて防ぐ。
+    gh は、設定に token がないと、GH_CONFIG_DIR が別でも OS の資格情報の保管場所にあるユーザーの token を使う。使えない値を置いて防ぐ。
     """
     def read() -> list[bytes]:
         return [path.read_bytes() for path in sorted(GH.glob("*"))]
@@ -88,7 +88,7 @@ def prepare() -> bool:
 
 
 def ask() -> tuple[str, str, int, str]:
-    """本人に貼ってもらい、確かめる。token、持ち主の名前と番号、期限。"""
+    """ユーザーに貼ってもらい、確かめる。token、持ち主の名前と番号、期限。"""
     print(_HOW, flush=True)
     for _ in range(3):
         token = getpass("  トークンを貼り付けて Enter: ").strip()
@@ -133,7 +133,7 @@ def _align(place: Path, *file: str) -> bool:
     """place の git の設定 file が、AI 用の token だけを使うようにする。変えたか。
 
     環境変数や PATH が違う端末からも使えるように、場所をすべて書く。gh の場所には版が入るので、更新したら install が書き直す。
-    空の 1 つ目が、Git の配布元が決めたもの（manager・osxkeychain）と本人の設定を消す。
+    空の 1 つ目が、Git の配布元が決めたもの（manager・osxkeychain）とユーザーの設定を消す。
     """
     helpers = ["", _helper(str(tools.program("gh")), GH)]
     if git(place, "config", *file, "--null", "--get-all", "credential.helper", check=False).split("\0")[:-1] == helpers:
@@ -172,7 +172,7 @@ def auth() -> None:
     wanted = environment()
     env = dict(os.environ) if inside() else wanted
     if missing := [name for name in ("GIT_CONFIG_GLOBAL", "GH_CONFIG_DIR") if env.get(name) != wanted[name]]:
-        raise Fail(f"環境変数 {'・'.join(missing)} が届いていません。本人の資格情報を使うおそれがあるので、GitHub の操作を止めて報告してください")
+        raise Fail(f"環境変数 {'・'.join(missing)} が届いていません。ユーザーの資格情報を使うおそれがあるので、GitHub の操作を止めて報告してください")
     for label, place in [("作業コピーの外", HERE.data), *_copies().items()]:
         if not _answered(place, env):
             raise Fail(f"{label}の Git が AI 用のトークンを使っていません。git config --show-origin --get-all credential.helper を見てください")
@@ -185,7 +185,7 @@ def auth() -> None:
 def token() -> None:
     """登録と更新。確かめられなければ、何も変えない。"""
     if inside() or not sys.stdin.isatty():
-        raise Fail("本人の端末で実行してください")
+        raise Fail("ユーザーの端末で実行してください")
     _tools()
     try:  # 貼る前に、設定と登録の誤りを知らせる。
         author()

@@ -3,18 +3,18 @@ using System.Text.Json;
 namespace ComputerUse;
 
 /// <summary>
-/// 本人の画面（Web UI）からの管理。変わるたびに今の姿の全部をランタイムに知らせ、変更の頼みを受ける。停止中も動く。
-/// 会話からの操作（Tray.cs の Operations）とは表を分け、どちらからも、もう片方は呼べない。決めるのは Permits・Desk・Back・Streams で、ここでは持たない。
+/// ユーザーの画面（Web UI）からの管理。変わるたびに今の姿の全部をランタイムに知らせ、変更の頼みを受ける。停止中も動く。
+/// 会話からの操作（Tray.cs の Operations）とは表を分け、どちらからも、もう片方は呼べない。決めるのは Permits・Desk・ChildSession・Streams で、ここでは持たない。
 /// choose は、トレイと同じ処理で状態を変える。
 /// </summary>
-sealed class Manage(Permits permits, Desk desk, Back back, Streams streams, Action<Choice> choose, Action<object> send)
+sealed class Manage(Permits permits, Desk desk, ChildSession childSession, Streams streams, Action<Choice> choose, Action<object> send)
 {
     readonly AutoResetEvent changed = new(false);
     readonly Lock telling = new();  // 古い姿を、新しい姿の後に送らない。
 
     public void Start()
     {
-        foreach (var watch in new Action<Action>[] { on => permits.Changed += on, on => desk.Changed += on, on => back.Changed += on, on => streams.Changed += on })
+        foreach (var watch in new Action<Action>[] { on => permits.Changed += on, on => desk.Changed += on, on => childSession.Changed += on, on => streams.Changed += on })
             watch(() => changed.Set());
         new Thread(() =>
         {
@@ -23,7 +23,7 @@ sealed class Manage(Permits permits, Desk desk, Back back, Streams streams, Acti
         }) { IsBackground = true }.Start();
     }
 
-    /// <summary>今の姿を送る。確認の中身には本人の入力が入るので、ランタイムも保存しない。</summary>
+    /// <summary>今の姿を送る。</summary>
     void Tell()
     {
         using var one = telling.EnterScope();
@@ -31,8 +31,9 @@ sealed class Manage(Permits permits, Desk desk, Back back, Streams streams, Acti
         send(new
         {
             asks = permits.Asks,
-            back = new { state = back.State, visible = back.Visible, detail = back.Detail },
+            child_session = new { state = childSession.State, visible = childSession.Visible, detail = childSession.Detail },
             streams = new { count, seen_at = seen },
+            lookups = permits.Lookups,
             marks = new { permissions = permits.Edits, windows = desk.Moves },
         });
     }
@@ -45,8 +46,10 @@ sealed class Manage(Permits permits, Desk desk, Back back, Streams streams, Acti
         {
             case "permissions":
                 return Permissions();
-            case "windows":
-                return desk.Windows();
+            case "apps":
+                return desk.Survey();
+            case "icons":
+                return desk.Pictures();
         }
         try
         {
@@ -64,12 +67,15 @@ sealed class Manage(Permits permits, Desk desk, Back back, Streams streams, Acti
                 case "set_newcomer":
                     permits.Welcome(given.GetProperty("level").Deserialize<Level>());
                     return Permissions();
+                case "set_lookup":
+                    permits.SetLookup(Text("name"), given.GetProperty("choice").Deserialize<Consent>());
+                    return Permissions();
                 case "assign":
                     var to = given.GetProperty("to");
                     desk.Assign(given.GetProperty("windows").Deserialize<string[]>()!, to.ValueKind == JsonValueKind.Null ? null : (to.GetProperty("owner").GetString()!, to.GetProperty("who").GetString()!));
-                    return desk.Windows();
-                case "back":
-                    back.Order(Text("order"), given.TryGetProperty("from", out var from) ? from.Deserialize<Back.Stage[]>()! : []);
+                    return desk.Survey();
+                case "child_session":
+                    childSession.Order(Text("order"), given.TryGetProperty("from", out var from) ? from.Deserialize<ChildSession.Stage[]>()! : []);
                     break;
                 case "unstream":
                     streams.Stop();
@@ -89,9 +95,11 @@ sealed class Manage(Permits permits, Desk desk, Back back, Streams streams, Acti
         }
     }
 
+    /// <summary>署名のないアプリは、更新の前と後の許可が同じ app_id になる。1 つにまとめ、残っている許可を見落とさせないように、強い方を見せる。変えると、Permits.Set が両方に効かせる。</summary>
     object Permissions()
     {
         var now = permits.Decisions;
-        return new { newcomer = now.Newcomer, apps = now.Apps.OrderBy(each => each.Value.Name, StringComparer.CurrentCulture).Select(each => new { id = each.Key, name = each.Value.Name, origin = each.Value.Origin, level = each.Value.Level }) };
+        var apps = now.Apps.GroupBy(each => App.IdOf(each.Key), each => each.Value).Select(each => (Id: each.Key, Permit: each.MaxBy(one => one.Level)!));
+        return new { newcomer = now.Newcomer, lookups = permits.Lookups, apps = apps.OrderBy(each => each.Permit.Name, StringComparer.CurrentCulture).Select(each => new { app_id = each.Id, name = each.Permit.Name, origin = each.Permit.Origin, level = each.Permit.Level }) };
     }
 }

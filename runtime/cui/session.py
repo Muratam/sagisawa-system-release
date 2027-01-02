@@ -55,7 +55,7 @@ class Turn:
     total: int  # その会話の発言の数
     message: Json
     progress: Json
-    title: str = ""  # 本人以外の発言の種類
+    title: str = ""  # ユーザー以外の発言の種類
 
 
 @dataclass(frozen=True)
@@ -113,7 +113,7 @@ class Session:
         self.status = "接続しています"
         self.live = Live()
         self.fronts = list[str]()  # 開いてからの表の統括。詳細の画面で、交代の前にも戻れるようにする。
-        self.asks = dict[str, str]()  # 本人の答えを待っているタスクと、その質問
+        self.asks = dict[str, str]()  # ユーザーの答えを待っているタスクと、その質問
         self._stale = True  # asks を読み直す。
         self.past = list[str]()  # 前からあるユーザーの発言。入力の履歴に使う。
         self._link = ""
@@ -219,7 +219,7 @@ class Session:
             self._state("")
 
     async def _ask(self) -> None:
-        """本人宛ての質問。全文を一度だけ流し、答えが済むまで asks に残す。"""
+        """ユーザー宛ての質問。全文を一度だけ流し、答えが済むまで asks に残す。"""
         self._stale = False
         tasks = await self._client.get("/tasks?completed=false")
         asks = {task["id"]: task["work"]["question"] for task in tasks["items"]
@@ -290,7 +290,7 @@ class Session:
         return self._names[identifier]
 
     async def _entitle(self, front: str, message: Json) -> tuple[str, str]:
-        """本人以外の発言に見出しを付ける。本文が空なら metadata から補う。"""
+        """ユーザー以外の発言に見出しを付ける。本文が空なら metadata から補う。"""
         metadata = message.get("metadata") or {}
         peer = str(metadata.get("kind", "")).startswith("peer_")  # 別のホストの会話 ID は手元で引かない。
         for identifier in (message["sender_id"], None if peer else metadata.get("conversation_id")):

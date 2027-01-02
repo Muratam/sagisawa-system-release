@@ -53,7 +53,7 @@ export function Notices({ sys, onPick }: { sys: System; onPick: (id: string) => 
               : sys.machine && error.status !== 403
                 ? `${sys.machine} を開けない（${error.message}）。つながると自動で開く。`
               : error.status === 403
-                ? "本人だけが見られる。「見る役」を使っている場合は解除してからつなぎ直す。"
+                ? "ユーザーだけが見られる。「見る役」を使っている場合は解除してからつなぎ直す。"
                 : error.status === 503
                   ? `ランタイムに接続できない（${error.message}）。この画面からは起動できない。`
                   : `会話を読めない（${error.message}）。ランタイムが動いているか確認する。`}

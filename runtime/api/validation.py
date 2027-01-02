@@ -105,6 +105,10 @@ def _check(kind: str, value: object) -> None:
         if value not in WORKER_EFFORT["enum"]:
             raise ValueError
         return
+    elif kind == "direction":
+        if value not in ("send", "receive"):
+            raise ValueError
+        return
     elif kind == "count":
         if type(value) is not int or value < 0:
             raise ValueError

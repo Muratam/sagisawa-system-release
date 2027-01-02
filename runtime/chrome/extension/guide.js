@@ -1,6 +1,6 @@
 // ガイドカーソル（Content Script）。AI が説明や視線の誘導に使う、オレンジ色の光点。一番外側の文書にだけ、タブに 1 つ描く。
 //
-// 見せるだけで、ページには何もしない。動きは motion.js、要素の位置と本人のクリックは sights.js、描く場所は stage.js。受け付けと、拡張の側から消すことは guides.js。
+// 見せるだけで、ページには何もしない。動きは motion.js、要素の位置とユーザーのクリックは sights.js、描く場所は stage.js。受け付けと、拡張の側から消すことは guides.js。
 // 姿は、始めてからの実時間だけから決める。裏のタブでは描かないが、時間はたち、戻ったときに今の姿になる。
 const guide = (() => {
   const { edged, circle, WHITE, DOT, RING, PAD } = stage;

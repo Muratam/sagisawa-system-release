@@ -1,4 +1,4 @@
-"""nginx 経由の入口。systemd から待ち受けのソケットを受け取り、nginx が確かめた本人だけを通す。Linux だけで使う。"""
+"""nginx 経由の入口。systemd から待ち受けのソケットを受け取り、nginx が確かめたユーザーだけを通す。Linux だけで使う。"""
 import sys
 
 assert sys.platform == "linux"  # 型の検査を、Linux のときだけにする。
@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from .gateway import Refused
 
-USER = "www-data"  # 接続してよいユーザー（nginx のワーカー）
+USER = "www-data"  # 接続してよい OS ユーザー（nginx のワーカー）
 
 
 def listen() -> list[socket.socket]:
@@ -23,13 +23,13 @@ def listen() -> list[socket.socket]:
 
 
 def _from_nginx(connection: socket.socket) -> bool:
-    """接続してきたプロセスのユーザーを、カーネルの情報で確かめる。"""
+    """接続してきたプロセスの OS ユーザーを、カーネルの情報で確かめる。"""
     _, user, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
     return bool(user == pwd.getpwnam(USER).pw_uid)
 
 
 def _owner(headers: Message) -> bool:
-    """関所が確かめたメールが、nginx の設定にある本人のメールと同じか。どちらかが空か、1 つでなければ通さない。"""
+    """関所が確かめたメールが、nginx の設定にあるユーザーのメールと同じか。どちらかが空か、1 つでなければ通さない。"""
     got, want = headers.get_all("X-Sagisawa-Email", []), headers.get_all("X-Sagisawa-Expected-Email", [])
     if len(got) != 1 or len(want) != 1:
         return False

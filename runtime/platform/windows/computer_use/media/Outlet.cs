@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace ComputerUse.Media;
 
-/// <summary>1 つの配信のエンコードと視聴者。エンコードは 1 回で、全員に同じものを配る。</summary>
+/// <summary>1 つの配信のエンコードと視聴者、履歴。エンコードは 1 回で、全員に同じものを配り、履歴にも入れる。</summary>
 sealed class Outlet : IOutlet
 {
     const int Between = 1000;  // キーフレームを作る間隔の下限（ミリ秒）。全員の量が増えるので、求めはまとめて 1 回にする。
@@ -32,14 +32,15 @@ sealed class Outlet : IOutlet
     Coding? coding;
     long keyed = -Between;
 
-    public Outlet(Action changed)
+    public Outlet(Action changed, Shelf shelf)
     {
-        this.changed = changed;
+        (this.changed, History) = (changed, new(shelf));
         timer = new(_ => Check(), null, Every, Every);
     }
 
     public string? Trouble { get; private set; }
-    public bool Wanted => watchers.Any(each => each.Open);
+    public History History { get; }
+    public bool Wanted => History.Id is not null || watchers.Any(each => each.Open);
 
     /// <summary>answer ができるまでは載せない。</summary>
     public IReadOnlyList<ViewerState> Viewers => [.. watchers.Where(each => each.Answer is not null || each.Status == "closed").Select(each => new ViewerState(each.Id, each.Status, each.Answer))];
@@ -118,7 +119,7 @@ sealed class Outlet : IOutlet
             coding?.Dispose();
             Trouble = null;
             Coding? made = null;
-            coding = made = new(gpu, width, height, fps, (data, time, key) => Deliver(made!, data, time, key), () =>
+            coding = made = new(gpu, width, height, fps, (data, time, key) => Deliver(made!, data, time, key), () => Begin(made!, width, height), () =>
             {
                 lock (gate)
                     if (coding == made)
@@ -128,9 +129,17 @@ sealed class Outlet : IOutlet
         }
     }
 
+    void Begin(Coding from, int width, int height)
+    {
+        lock (gate)
+            if (from == coding)
+                History.Begin(width, height);
+    }
+
     public void Show(nint nv12, long time)
     {
-        var key = Rtp.Now - keyed >= Between && watchers.Any(each => each.Open && (each.Fresh || each.Asked));
+        var since = Rtp.Now - keyed;
+        var key = since >= Between && (History.Due(time, since) || watchers.Any(each => each.Open && (each.Fresh || each.Asked)));
         if (key)
         {
             keyed = Rtp.Now;
@@ -153,6 +162,7 @@ sealed class Outlet : IOutlet
                 each.Fresh = false;
                 each.Picture!.Send(data, Stamp(time, 90));
             }
+            History.Picture(data, time, key);  // 視聴者を待たせないように、送った後で入れる。
         }
     }
 
@@ -166,6 +176,7 @@ sealed class Outlet : IOutlet
         foreach (var each in watchers)
             if (each is { Status: not "closed", Sound: { Open: true } sound })
                 sound.Send(packet, Stamp(time, 48));
+        History.Sound(packet, time);
     }
 
     /// <summary>RTP の時刻。映像と音で同じ時計から作るので、相手の側で合う。</summary>
@@ -175,6 +186,7 @@ sealed class Outlet : IOutlet
     {
         timer.Dispose();
         Set([]);
+        History.Set(null);
         lock (gate)
         {
             coding?.Dispose();

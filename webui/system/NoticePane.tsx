@@ -49,7 +49,7 @@ function Group({ title, note = "", lines }: { title: string; note?: string; line
   );
 }
 
-/** 確認が要るもの: 本人の対応待ち（turnsOf）だけを出す。タスクは質問の全文まで出し、押すと担当の統括の会話へ、チャットとパートナーと操作の許可待ちはその会話へ移る。切れているホストの分は、前回の内容に「切断中」を付ける */
+/** 確認が要るもの: ユーザーの対応待ち（turnsOf）だけを出す。タスクは質問の全文まで出し、押すと担当の統括の会話へ、チャットとパートナーと操作の許可待ちはその会話へ移る。切れているホストの分は、前回の内容に「切断中」を付ける */
 export function TurnPane({ hosts, onOpen, onView }: { hosts: readonly Host[]; onOpen: Open; onView: OnView }) {
   const parts = hosts.map((host) => ({ host, ...turnsOf(host.sys.state) }));
   return (
@@ -81,7 +81,7 @@ function TurnFace({ sys, call }: { sys: System; call: Call | undefined }) {
   return partner ? <PartnerFace icon={icon} className={s.rowIcon} /> : <Face provider={call.provider} className={s.rowIcon} />;
 }
 
-/** 本人の返事を待っているチャットかパートナーの 1 行 */
+/** ユーザーの返事を待っているチャットかパートナーの 1 行 */
 function TurnCall({ host, call, onOpen }: { host: Host; call: Call; onOpen: Open }) {
   const { sys } = host;
   const now = useMinute();

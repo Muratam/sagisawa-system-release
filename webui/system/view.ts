@@ -1,7 +1,7 @@
 /** 右の欄の行に出す形（DOM と通信に触らない）。値は API のもの（model.ts の判定）だけから決め、会話の数だけ読み直さない */
 import { stepWord, waitWord } from "./side.ts";
 import type { Call, Settings, Task } from "../core/api.ts";
-import { callState, isAnon, isCancelled, isPartner, isTalk, isWorker, nowContext, nowModelName, providerName, questionOf, questionTarget, stageWord, taskState, taskTitle, waitsFor, workersOf, type Ctx, type Jobs, type Lamp } from "../core/model.ts";
+import { callState, isAnon, isCancelled, isTalk, isWorker, nowContext, nowModelName, providerName, questionOf, questionTarget, stageWord, taskState, taskTitle, waitsFor, workersOf, type Ctx, type Jobs, type Lamp } from "../core/model.ts";
 
 /** 会話ごとの、実行中のコマンドの数（起動元が分かっているものだけ） */
 export function jobsOf(jobs: Jobs): Readonly<Record<string, number>> {
@@ -10,7 +10,7 @@ export function jobsOf(jobs: Jobs): Readonly<Record<string, number>> {
   return out;
 }
 
-/** タスクの行の色分け。user は本人の答えを待つもの、review は確認・マージ・配信か、担当の統括が見る番の報告 */
+/** タスクの行の色分け。user はユーザーの答えを待つもの、review は確認・マージ・配信か、担当の統括が見る番の報告 */
 export type Kind = "user" | "running" | "review" | "waiting";
 const RANK: Readonly<Record<Kind, number>> = { user: 0, running: 1, review: 2, waiting: 3 };
 export function kindOf(t: Task): Kind {
@@ -31,7 +31,7 @@ export type TaskRow = {
   title: string;
   kind: Kind;
   stalled: boolean;
-  /** 右に出す様子。who は text の前に付ける本人の名前 */
+  /** 右に出す様子。who は text の前に付けるユーザーの名前 */
   why: { who?: string; text: string; warn: boolean };
   /** 今の手順の番号と全体の数「7/12」（無ければ ""） */
   steps: string;
@@ -46,7 +46,7 @@ export type TaskRow = {
   tip: readonly { label: string; text: string }[];
 };
 
-/** user は画面に出す本人の名前 */
+/** user は画面に出すユーザーの名前 */
 type Input = { calls: readonly Call[]; tasks: readonly Task[]; busy: Readonly<Record<string, number>>; now: number; user: string };
 
 const msOf = (at: string | null): number => Date.parse(at ?? "") || 0;
@@ -99,7 +99,7 @@ const isFailed = (c: Call): boolean => !c.running && c.ending === "failed";
 /** 行に結び付く会話: 動いているものと、進めている間は、同じ役割の代わりが始まっていない終わったもの */
 const onRow = (kind: Kind, mine: readonly Call[]): Call[] => mine.filter((c, i) => c.running || ((kind === "running" || kind === "review") && !mine.slice(i + 1).some((x) => x.role === c.role)));
 
-/** 未完了のタスクの行: 本人待ち・実行中・確認中・待ちの順で、番号の小さい順。どの会話が押せるかは、エージェントのタブ（attachWorkers）と同じ決まり */
+/** 未完了のタスクの行: ユーザー待ち・実行中・確認中・待ちの順で、番号の小さい順。どの会話が押せるかは、エージェントのタブ（attachWorkers）と同じ決まり */
 export function taskRows(x: Input): TaskRow[] {
   return x.tasks
     .filter((t) => !t.completed)
@@ -154,28 +154,20 @@ export function mixCalls<H extends { sys: { state: { calls: readonly Call[] } } 
     .sort((a, b) => (a.at === b.at ? 0 : b.at - a.at));
 }
 
-/** 一覧に出す名無しの数。対局などで一度に何十も並ぶので、残りは履歴に回してチャットを埋もれさせない */
+/** 一覧に出す名無しの数。対局などで一度に何十も並ぶので、残りは出さずにチャットを埋もれさせない */
 const ANON_MAX = 3;
-/** 履歴に入る会話。終わったものは、送っていなくても履歴に出す */
-const past = (c: Call): boolean => !c.running || c.archived;
-/** 履歴から開くことのある会話か。名無しは、一覧に入りきらなければ動いていても履歴に出る。パートナーは履歴に出ない */
-export const inPast = (c: Call): boolean => isAnon(c) || (!isPartner(c) && past(c));
+/** 一覧から外れた会話。終わったものは、送っていなくても外す */
+export const isPast = (c: Call): boolean => !c.running || c.archived;
 type TalkRow<H> = { host: H; call: Call };
 /**
- * チャットと名無しを、一覧（now）と、履歴のチャット（chat）・名無し（anonymous）に分ける。どれも新しい順で、一覧は全部のチャットの下に名無しを置く。一覧に入りきらない名無しは、動いていても履歴に出す。
- * moved は、この一覧で送ったか戻した行（その場に残す）。opened は左に開いている行で、一覧に入りきらなければ一覧と履歴の両方に出す
+ * 一覧に出すチャットと名無し。どちらも新しい順で、全部のチャットの下に名無しを置く。
+ * moved は、この一覧で外したか戻した行（その場に残す）、opened は左に開いている行。どちらの名無しも、数えずにいつも出す
  */
-export function talkRows<H extends { sys: { state: { calls: readonly Call[] } } }>(hosts: readonly H[], moved: (x: TalkRow<H>) => boolean, opened: (x: TalkRow<H>) => boolean): { now: TalkRow<H>[]; chat: TalkRow<H>[]; anonymous: TalkRow<H>[] } {
-  const all = mixCalls(hosts, isTalk);
-  const live = all.filter((x) => !past(x.call) || moved(x));
-  // 一覧に入りきらない名無し。hold は、数えずにいつも一覧に残す行
-  const over = (hold: (x: TalkRow<H>) => boolean) => new Set(live.filter((x) => isAnon(x.call) && !hold(x)).slice(ANON_MAX));
-  const out = over((x) => moved(x) || opened(x));
-  // 履歴に回す分は、開いているかに関係なく決める（履歴で押した行が消えない）
-  const back = over(moved);
-  const old = all.filter((x) => past(x.call) || moved(x) || back.has(x));
-  const now = live.filter((x) => !out.has(x));
-  return { now: [...now.filter((x) => !isAnon(x.call)), ...now.filter((x) => isAnon(x.call))], chat: old.filter((x) => !isAnon(x.call)), anonymous: old.filter((x) => isAnon(x.call)) };
+export function talkRows<H extends { sys: { state: { calls: readonly Call[] } } }>(hosts: readonly H[], moved: (x: TalkRow<H>) => boolean, opened: (x: TalkRow<H>) => boolean): TalkRow<H>[] {
+  const live = mixCalls(hosts, isTalk).filter((x) => !isPast(x.call) || moved(x));
+  const anon = live.filter((x) => isAnon(x.call));
+  const over = new Set(anon.filter((x) => !moved(x) && !opened(x)).slice(ANON_MAX));
+  return [...live.filter((x) => !isAnon(x.call)), ...anon.filter((x) => !over.has(x))];
 }
 
 /** 統括とパートナーの行の右端: モデル・エフォート・文脈の使用率。届いていない項目は出さない */

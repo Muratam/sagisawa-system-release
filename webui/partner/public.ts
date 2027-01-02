@@ -11,7 +11,7 @@ import type { ConversationTarget } from "../elements/public.ts";
  * - retrying: 切れて間もない。前回の内容を出したまま、自動でつなぎ直している
  * - offline: 切断が長引いているか、最初の読み込みに失敗した。自動で再接続を試みる
  * - signed-out: ログインが切れた。ログインし直すと、ページを読み込み直さなくても自動で接続が戻る
- * - forbidden: 本人として見ていない。閲覧できるまで会話と下書きを隠す
+ * - forbidden: ユーザーとして見ていない。閲覧できるまで会話と下書きを隠す
  */
 export type PartnerConnection = "connecting" | "online" | "retrying" | "offline" | "signed-out" | "forbidden";
 
@@ -32,7 +32,7 @@ export type PartnerConversation = "unknown" | "missing" | "preparing" | "ready" 
  */
 export type PartnerFailure = "unknown" | "wake" | "interrupted" | "limit" | "auth" | "busy" | "rejected" | "closed" | "other";
 
-/** 本人に見せる最後の返答（ほかの会話への返答は除く） */
+/** ユーザーに見せる最後の返答（ほかの会話への返答は除く） */
 export type PartnerReply = {
   /** 返答した発言の番号。同じ会話の中では、新しいほど大きい */
   id: number;

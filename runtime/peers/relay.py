@@ -1,8 +1,8 @@
 """別のホストの HTTP API を呼ぶ要求と応答の中継。統括どうしの通信とは別の種類で、記録には残さない。
 
 Relay は、対応付け・待ち時間・大きさ・同時の数だけを受け持つ共通の部分。誰の操作として何を通すかは、種類ごとに別のクラスが決める。
-Home は本人の操作。送る側は、HTTP API が接続元を本人と確かめたもの（platform.personal）だけを載せる。受ける側は、共有鍵で確かめた相手が載せたものを
-信じ、許した経路（api/spec.py の RELAYED）だけを本人の操作として扱う。会話のコマンドからの読み取りは remote.py、Chrome と computer_use の操作は drive.py。
+Home はユーザーの操作。送る側は、HTTP API が接続元をユーザーと確かめたもの（platform.personal）だけを載せる。受ける側は、共有鍵で確かめた相手が載せたものを
+信じ、許した経路（api/spec.py の RELAYED）だけをユーザーの操作として扱う。会話のコマンドからの読み取りは remote.py、Chrome と computer_use の操作は drive.py。
 """
 import json
 import re
@@ -306,10 +306,10 @@ class Relay:
 
 class Home(Relay):
     name = "home"
-    refusal = "{peer} は、別のホストからの本人の操作を受け付けていません（{peer} の鷺沢システムの版を確かめてください）"
+    refusal = "{peer} は、別のホストからのユーザーの操作を受け付けていません（{peer} の鷺沢システムの版を確かめてください）"
 
     def ask(self, peer: str, method: str, target: str, instance: str, body: bytes) -> Call:
-        """本人と確かめた要求だけを渡す。"""
+        """ユーザーと確かめた要求だけを渡す。"""
         if len(body) > BODY:
             raise Failed(413, f"別のホストに送る本文は {BODY >> 10} KiB までです")
         return self.begin(peer, method, target=target, instance=instance, body=b64encode(body).decode())

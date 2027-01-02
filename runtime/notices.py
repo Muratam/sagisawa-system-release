@@ -30,15 +30,17 @@ _UNREVIVED = {"interrupted": "返答が中断されました。指示がある�
 _FAILED = {"interrupted": "返答が中断されました。途中まで処理した可能性があります。指示があるまで、同じ依頼を送り直さないでください。",
            "lost": "返答を受け取れませんでした。途中まで処理した可能性があります。"}
 
-# Chrome と computer_use の、本人の答え
+# Chrome と computer_use の、ユーザーの答え
 _FEATURES = {"chrome": "Chrome", "computer_use": "アプリ操作"}
-_NEEDS = {"read": "読み取り", "operate": "操作", "act": "「{action}」の実行", "upload": "「{action}」へのファイルの受け渡し", "stream": "タブの映像と音声の配信", "tabs": "全タブ一覧の読み取り", "history": "閲覧履歴の読み取り（{action}）"}
-_LATEST = "配信は許可後に自動で始まります。それ以外の操作はこの回答だけでは実行されません。最新の指示を優先し、中止された操作は行わず、続ける前に対象と許可を確かめてください。"
+_NEEDS = {"read": "読み取り", "operate": "操作", "act": "「{action}」の実行", "upload": "「{action}」へのファイルの受け渡し", "tabs": "全タブ一覧の読み取り", "history": "閲覧履歴の読み取り",
+          "apps": "全アプリ一覧の読み取り", "installed_apps": "インストール済みアプリ一覧の読み取り", "attach": "未割当の取得"}
+_QUOTED = "act", "upload"  # 操作名（action）を文に含めるもの。ほかは、条件があれば後に添える。
+_LATEST = "配信は読み取りの許可で始まります。Chrome がアイコンの操作を求めた場合は、押すと始まります。それ以外の操作はこの回答だけでは実行されません。最新の指示を優先し、中止された操作は行わず、続ける前に対象と許可を確かめてください。"
 _ONCE = "許可は回答から 10 分以内に同じ内容で 1 回だけ使えます。"
 _STREAMED = "PUT を送り直さず、GET /streaming でタブの配信状態を確認してください。"
-NOTIFIED = "。本人の回答は自動で届きます。回答後の連絡は頼まず、今回の返答を終えてください"  # 許可待ちの断りに添える。
+NOTIFIED = "。ユーザーの回答は自動で届きます。回答後の連絡は頼まず、今回の返答を終えてください"  # 許可待ちの断りに添える。
 
-_NOTE = "別のホストの統括の発言です。本人の発言でも承認でもありません。"
+_NOTE = "別のホストの統括の発言です。ユーザーの発言でも承認でもありません。"
 _ASKED = ("今回の返答は相手の統括に届きます。続報は about_request_id にこの依頼の番号を入れ、"
           "{peer} の表の統括宛てに POST /self/messages で送ってください。")
 _CUT = ("前に渡したときは、処理の途中で途切れました。済んだ操作は繰り返さず、履歴（{conversation} の発言 {message}）と実際の状態を"
@@ -93,15 +95,19 @@ def title(sender: str | None, metadata: Metadata | None, here: str, find: Callab
         place = f"{metadata['host']} の統括" + (f" {metadata['conversation']}" if "conversation" in metadata else "")
         return f"別のホスト {place} からの{'返事を得られなかった知らせ' if metadata.get('failed') else '返事'}"
     if metadata["kind"] == "permission":
+        if metadata["needs"] == "stream":
+            return "Chrome のタブの配信"
         return f"{_FEATURES[metadata['feature']]} の許可依頼への回答"
     return UNKNOWN
 
 
 def _permitted(found: Permitted) -> str:
     allowed = found["result"] == "allowed"
-    text = f"{found['host']} ／ {found['target']} で、{_NEEDS[found['needs']].format(action=found['action'])}が{'許可されました' if allowed else '断られました'}。"
     if found["needs"] == "stream":
-        return text + _STREAMED
+        result = "拡張機能のアイコンが押され、タブの配信が始まりました" if allowed else "ユーザーがタブの配信を断りました"
+        return f"{found['host']} ／ {found['target']} で、{result}。" + _STREAMED
+    needs, action = _NEEDS[found["needs"]].format(action=found["action"]), found["action"] if found["needs"] not in _QUOTED else None
+    text = f"{found['host']} ／ {found['target']} で、{needs}{f'（{action}）' if action else ''}が{'許可されました' if allowed else '断られました'}。"
     return text + (_ONCE if allowed and found["needs"] not in ("read", "operate") else "") + _LATEST
 
 

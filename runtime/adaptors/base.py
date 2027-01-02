@@ -25,7 +25,9 @@ Image = tuple[str, bytes]  # 種類（image/png など）と本文
 SHELL = frozenset({"shell", "output", "open_image"})  # シェル MCP
 WEB = frozenset({"web_search", "web_fetch"})  # AI の内蔵
 DRAW = "generate_image"  # AI の内蔵
-EXTRA = frozenset({"web_fetch", DRAW})  # 使えない AI もある。使える AI の会話にだけ許可する。
+VIDEO = "view_video"  # OpenAI のアプリ。Codex だけが使える。
+SOUND = "generate_audio"  # 同上
+EXTRA = frozenset({"web_fetch", DRAW, VIDEO, SOUND})  # 使えない AI もある。使える AI の会話にだけ許可する。
 BUILTIN = WEB | {DRAW}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # 画面に出すエフォート。弱い順
 

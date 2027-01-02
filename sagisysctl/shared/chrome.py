@@ -1,6 +1,6 @@
-"""Chrome が起動する Native Messaging Host の、登録・診断・解除。
+"""Chrome が起動する Native Messaging Host の登録・診断・解除と、拡張の画面のビルド。
 
-登録は 1 つのファイル。macOS では本人の Chrome が読むフォルダに置く。Windows ではこの環境に置き、本人のレジストリのキーで指す。
+登録は 1 つのファイル。macOS ではユーザーの Chrome が読むフォルダに置く。Windows ではこの環境に置き、この OS ユーザーのレジストリのキーで指す。
 """
 import json
 import sys
@@ -25,9 +25,10 @@ KEY = rf"Software\Google\Chrome\NativeMessagingHosts\{NAME}"  # HKEY_CURRENT_USE
 
 TEXTS = {
     "help": "Chrome との接続を管理する",
-    "help_install": "Chrome に接続プログラムを登録し、拡張機能の画面をビルドする（本人の端末のみ）",
+    "help_install": "Chrome に接続プログラムを登録し、拡張機能の画面をビルドする（ユーザーの端末のみ）",
+    "help_build": "拡張機能の画面だけをビルドする。登録は変えない。反映するには、ユーザーが Chrome で拡張機能を再読み込みする",
     "help_status": "登録と接続の状態を確認する",
-    "help_uninstall": "接続プログラムの登録を解除する（本人の端末のみ）",
+    "help_uninstall": "接続プログラムの登録を解除する（ユーザーの端末のみ）",
     "unsupported": "Chrome を接続できるのは macOS と Windows だけです",
     "broken": "接続プログラムを起動できません。sagisysctl install で実行環境を用意してください",
     "installed": "Chrome に接続プログラムを登録しました。",
@@ -37,8 +38,12 @@ TEXTS = {
              "4. sagisysctl chrome status で接続を確認します。\n"
              "すでに読み込んでいれば、chrome://extensions で「鷺沢システム」を再読み込みするだけです。"),
     "building": "拡張機能の画面をビルドしています。",
-    "kept": "拡張機能の画面を更新できませんでした。前回の画面を引き続き使います。",
-    "lacking": "拡張機能の画面をビルドできませんでした。停止は使えます。原因を直してから、もう一度 sagisysctl chrome install を実行してください。",
+    "built": ("拡張機能の画面をビルドしました。\n"
+              "ユーザーが Chrome で chrome://extensions を開き、「鷺沢システム」を再読み込みすると反映されます。\n"
+              "再読み込みすると、それまでに開いたタブはどの会話からも操作できなくなり、タブの配信は止まります。\n"
+              "まだ Chrome に読み込んでいなければ、sagisysctl chrome install の案内に沿って次のフォルダを読み込みます。\n   {folder}"),
+    "kept": "拡張機能の画面を更新できませんでした。前回の画面を引き続き使います。原因を直してから、sagisysctl chrome build を実行してください。",
+    "lacking": "拡張機能の画面をビルドできませんでした。停止は使えます。原因を直してから、sagisysctl chrome build を実行してください。",
     "uninstalled": "登録を解除しました。拡張機能「鷺沢システム」は chrome://extensions で削除してください",
     "not_registered": "Chrome に接続プログラムは登録されていません。",
     "absent": "なし",
@@ -66,10 +71,14 @@ def _entry() -> bytes:
                        "allowed_origins": [f"chrome-extension://{_identifier()}/"]}, indent=1).encode()
 
 
-def _place() -> Path:
-    """この環境が登録するファイルの場所。"""
+def _check() -> None:
     if not platform.CHROME:
         raise Fail(TEXTS["unsupported"])
+
+
+def _place() -> Path:
+    """この環境が登録するファイルの場所。"""
+    _check()
     folder = SERVICE if sys.platform == "win32" else Path.home() / "Library/Application Support/Google/Chrome/NativeMessagingHosts"
     return folder / f"{NAME}.json"
 
@@ -91,6 +100,13 @@ def _try() -> int:
     return run([str(PROGRAM)], timeout=20)[0]
 
 
+def _build() -> None:
+    print(TEXTS["building"], flush=True)
+    built = webui.build("chrome")
+    if built.failure:
+        raise Fail(f"{TEXTS['kept' if built.place else 'lacking']}\n{built.failure}")
+
+
 def install() -> int:
     place = _place()
     if _try() not in (0, 1):
@@ -98,11 +114,17 @@ def install() -> int:
     write(place, _entry())
     if sys.platform == "win32":
         winreg.SetValue(winreg.HKEY_CURRENT_USER, KEY, winreg.REG_SZ, str(place))
-    print(f"{TEXTS['installed']}\n{TEXTS['building']}", flush=True)
-    built = webui.build("chrome")
-    if built.failure:
-        raise Fail(f"{TEXTS['kept' if built.place else 'lacking']}\n{built.failure}")
+    print(TEXTS["installed"])
+    _build()
     print(TEXTS["next"].format(folder=EXTENSION))
+    return 0
+
+
+def build() -> int:
+    """登録には読み書きとも触れないので、会話からも使える。"""
+    _check()
+    _build()
+    print(TEXTS["built"].format(folder=EXTENSION))
     return 0
 
 

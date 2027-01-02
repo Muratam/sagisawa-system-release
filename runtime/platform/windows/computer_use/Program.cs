@@ -4,11 +4,11 @@ static class Program
 {
     /// <summary>
     /// 最初の引数で役割を選ぶ。
-    /// tray はランタイム（runtime/computer_use/connection.py）が起動する窓口で、トレイ・許可・窓の担当と、本人の画面からの管理（Manage.cs）を受け持つ。
+    /// tray はランタイム（runtime/computer_use/connection.py）が起動する窓口で、トレイ・許可・窓の担当と、ユーザーの画面からの管理（Manage.cs）を受け持つ。
     /// work は窓口（Worker.cs）が起動する作業プロセスで、相手のアプリに触れる。固まれば、窓口がこれだけを終わらせる。
-    /// back は裏の画面の表示の窓（View.cs）、hand はその中の操作役（Hand.cs）で、どちらも窓口（Back.cs）が起動する。
-    /// stream は配信の合成役（Stage.cs）で、窓口（Streams.cs）が配信のある間だけ起動する。stream back は裏の画面の取得役（Feeder.cs）で、操作役が起動する。
-    /// 操作役が起動する work にだけ、裏の画面の番号が付き、マウスとキーの実入力を使える（Input.cs）。
+    /// child-session は Child Session の表示の窓（View.cs）、hand はその中の操作役（Hand.cs）で、どちらも窓口（ChildSession.cs）が起動する。
+    /// stream は配信の合成役（Stage.cs）で、窓口（Streams.cs）が配信のある間だけ起動する。stream child-session は Child Session の取得役（Feeder.cs）で、操作役が起動する。
+    /// 操作役が起動する work にだけ、Child Session の番号が付き、マウスとキーの実入力を使える（Input.cs）。
     /// </summary>
     [STAThread]
     static int Main(string[] args)
@@ -21,7 +21,7 @@ static class Program
                 using (var channel = new Channel(address))
                     Application.Run(new Tray(channel));
                 return 0;
-            case ["back", var pipe]:
+            case ["child-session", var pipe]:
                 try
                 {
                     Application.Run(new View(Pipes.Serve(pipe)));
@@ -39,7 +39,7 @@ static class Program
             case ["stream", var pipe]:
                 Apart(() => Stage.Run(pipe));
                 return 0;
-            case ["stream", "back", var pipe]:
+            case ["stream", "child-session", var pipe]:
                 Apart(() => Feeder.Run(pipe));
                 return 0;
             default:

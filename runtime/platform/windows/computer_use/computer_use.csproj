@@ -6,7 +6,7 @@
     <RootNamespace>ComputerUse</RootNamespace>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <!-- 組み立てに使った env/dotnet/ の版で動かす。環境変数に頼ると、裏の画面で起動したアプリにも伝わる。dotnet publish のときだけ効く。 -->
+    <!-- 組み立てに使った env/dotnet/ の版で動かす。環境変数に頼ると、Child Session で起動したアプリにも伝わる。dotnet publish のときだけ効く。 -->
     <AppHostDotNetSearch>AppRelative</AppHostDotNetSearch>
     <AppHostRelativeDotNet>../../dotnet/$(NETCoreSdkVersion)</AppHostRelativeDotNet>
   </PropertyGroup>

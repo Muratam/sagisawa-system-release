@@ -18,7 +18,7 @@ sealed unsafe class Encoder : IDisposable
 
     const uint Rate = 6_000_000;  // 1 秒あたりのビット数。全員に同じものを配るので、回線の細い視聴者がいても変えない。
     const int Hung = 2000;  // 渡した絵を受け取らないまま、これだけたてば（ミリ秒）、動いていないとみなす。
-    const int High = 100;  // eAVEncH264VProfile_High
+    public const int High = 100;  // eAVEncH264VProfile_High
     const uint NeedInput = 601, HaveOutput = 602;  // METransformNeedInput・METransformHaveOutput
 
     readonly Gpu gpu;

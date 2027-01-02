@@ -1,7 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { BgElapsed } from "./Fold.tsx";
 import { Composer } from "./Composer.tsx";
-import { copyText } from "./Code.tsx";
+import { copyText } from "../shared/components/Code.tsx";
 import { Figures } from "./Mermaid.tsx";
 import { useMic } from "./useMic.ts";
 import { usePasteDrop } from "./usePasteDrop.ts";
@@ -87,7 +87,7 @@ function Log({ sys, call, onPick }: { sys: System; call: Call; onPick: (id: stri
   const lead = call.task?.supervisor_id;
   const from = (m: Message): Call | Who | "supervisor" | null => {
     const c = calls.find((x) => x.id === m.sender_id);
-    // 一覧に無い会話から届いた文を、本人の発言にしない
+    // 一覧に無い会話から届いた文を、ユーザーの発言にしない
     if (m.sender_id && !c) return { name: m.sender_id, provider: null };
     return c ?? (isWorker(call) && m.source === "user" ? (calls.find((x) => x.id === lead) ?? "supervisor") : null);
   };
@@ -266,10 +266,10 @@ const sameFiles = (a: readonly FileInfo[], b: readonly FileInfo[]) => a.length =
 
 type RowProps = { m: Message; name: string; face: string | null; report: string; title: string; to: string; spot: boolean; given: readonly FileInfo[]; made: readonly FileInfo[]; load: System["readFile"]; place: string; id: string; readAdded: System["readAdded"]; stay: (el: HTMLElement) => void; hold: () => void; provider: string; p: Progress | undefined; jobs: Jobs; onOpen?: (message: number) => void; queued: boolean; onReuse?: (text: string) => void; children: React.ReactNode };
 
-/** 発言 1 件と、その経過と返答。name と face は発言した相手（Who と同じ）、given はその添付、made は返答の間に AI が渡したファイル、title は通知の行に出す題、to は返答の宛先（本人なら ""）、spot は「システムの異常・未処理」から開いた発言か、place と id は開いている会話、p は読んだ経過、children は返答中の行 */
+/** 発言 1 件と、その経過と返答。name と face は発言した相手（Who と同じ）、given はその添付、made は返答の間に AI が渡したファイル、title は通知の行に出す題、to は返答の宛先（ユーザーなら ""）、spot は「システムの異常・未処理」から開いた発言か、place と id は開いている会話、p は読んだ経過、children は返答中の行 */
 const Row = memo(
   function Row({ m, name, face, report, title, to, spot, given, made, load, place, id, readAdded, stay, hold, provider, p, jobs, onOpen, queued, onReuse, children }: RowProps) {
-    // ほかの会話への返答は、生成途中から畳む（確定しても同じ行のままで、開閉が変わらない）。本人への答えや頼みごとが隠れないように、追加指示が入った返答と needs_user の印が付いた返答は畳まない。
+    // ほかの会話への返答は、生成途中から畳む（確定しても同じ行のままで、開閉が変わらない）。ユーザーへの答えや頼みごとが隠れないように、追加指示が入った返答と needs_user の印が付いた返答は畳まない。
     // 終わった返答に追加指示が入ったかは、経過を読むまで分からない。見える前に読むので、それまでは畳んでおく
     const asks = replyAsksUser(m, p);
     const fold = !!to && !asks && (p ? !p.steps.some((x) => x.kind === "steer" && x.state !== "failed") : m.status === "pending" || !m.step_count || !!onOpen);

@@ -3,7 +3,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from runtime.arguments import Fields, check_fields, check_steps, moment, read_query, schema_of, steps_of
+from runtime.arguments import CLICK, Fields, check_fields, check_steps, moment, read_query, schema_of, steps_of
 
 from . import guide
 
@@ -63,7 +63,7 @@ _CATEGORIES = dict[str, dict[str, tuple[Fields, Fields]]]({"page": {
                  "fields": {"type": "object", "additionalProperties": {"type": "string"},
                             "description": "項目名をキーに、行内の CSS セレクターを指定する。空なら行自体。末尾に @href・@src・@alt・@title・@datetime・@aria-label を付けると属性値を返す（例 a@href）"}}, {**_FRAME, **_range(500, "行の数")}),
     "wait": ({}, {**_WITHIN, **_TIME, "until": {"enum": ["visible", "hidden", "enabled", "url", "load", "still", "allowed"],
-                                              "description": "省略時は visible。visible・hidden・enabled には要素を指定する。still は読み込み後に DOM が 0.5 秒変わらない状態、allowed は本人の回答と必要な Chrome の権限を待つ"},
+                                              "description": "省略時は visible。visible・hidden・enabled には要素を指定する。still は読み込み後に DOM が 0.5 秒変わらない状態、allowed はユーザーの回答と必要な Chrome の権限を待つ"},
                   "url": {**_TEXT, "description": "until が url のとき、移動先の URL に含まれる文字列（url か from が必要）"},
                   "from": {**_TEXT, "description": "until が url のとき、この URL から変わるのを待つ"}}),
 }, "devtools": {
@@ -75,23 +75,21 @@ _CATEGORIES = dict[str, dict[str, tuple[Fields, Fields]]]({"page": {
                               "description": "通信の種類で絞る。例として fetch は Fetch API、xhr は XMLHttpRequest による通信"}}),
     "viewport": ({}, {"width": {"type": "integer", "minimum": 100, "maximum": 4000, "description": "このタブの表示幅（CSS px）。変更のたびに必要な設定をすべて指定する。tab_id だけなら現在の表示サイズを返す"},
                       "height": {"type": "integer", "minimum": 100, "maximum": 4000, "description": "表示範囲の高さ（CSS px）。省略時は 800"},
-                      "scale": {"type": "integer", "minimum": 1, "maximum": 4, "description": "画素の倍率（devicePixelRatio）。省略時は本人の画面の倍率。撮影した画像では通常 1 CSS px が 1 px。縮小時は screenshot の応答の scale で画像上の座標を割る"},
+                      "scale": {"type": "integer", "minimum": 1, "maximum": 4, "description": "画素の倍率（devicePixelRatio）。省略時はユーザーの画面の倍率。撮影した画像では通常 1 CSS px が 1 px。縮小時は screenshot の応答の scale で画像上の座標を割る"},
                       "mobile": {**_FLAG, "description": "true ならスマートフォンと同様にページの viewport 設定を反映し、タッチ端末として扱う。User-Agent は変わらない"},
                       "reset": {**_FLAG, "description": "true で元の表示に戻す。変更中は Chrome の全ウインドウに帯が出るので、変更から解除までを 1 回の batch にまとめる。未許可のサイトへの移動後は 403 でも解除される"}}),
     "performance": ({}, {"reload": {"enum": ["cached", "fresh"], "description": "背面のタブで描画時間を測るには、fresh（キャッシュを使わない）か cached（キャッシュを使う）で読み込み直す。測定中は帯が出る。省略時は帯を出さず、今のページの記録を読むだけ"}}),
 }, "input": {
-    "click": ({}, {**_WITHIN, **_POINT, **_TIME, **_REAL}),
-    "double_click": ({}, {**_WITHIN, **_POINT, **_TIME, **_REAL}),
-    "right_click": ({}, {**_WITHIN, **_POINT, **_TIME}),
+    "click": ({}, {**_WITHIN, **_POINT, **CLICK, **_TIME, **_REAL}),
     "hover": ({}, {**_WITHIN, **_POINT, **_TIME, "real": {**_FLAG, "description": "CSS の :hover で開くメニューなど、通常の hover に反応しなかったときだけ true にする。batch ではこの操作から最後まで帯が出る"}}),
     "drag": ({"destination": {"type": "object", "properties": {**TARGET, **_POINT}, "additionalProperties": False,
                      "description": "ドラッグで離す先。要素、座標（x と y）、またはその両方で指定する。始点と終点を同時に表示できる必要がある"}}, {**_WITHIN, **_POINT, **_TIME, **_REAL}),
     "check": ({}, {**_WITHIN, **_TIME, "checked": {**_FLAG, "description": "true で選択し、false で解除する。省略時は true。すでに指定の状態なら押さない。ラジオボタンは解除できない"}}),
     "focus": ({}, {**_WITHIN, **_TIME}),
     "fill": ({"value": {"type": "string", "description": "入力する文。ジョブに記録されるので秘密は渡さない"}}, {**_WITHIN, **_TIME}),
-    "press": ({"key": {**_TEXT, "description": "Enter・Tab・Space などのキー名か空白以外の 1 文字。修飾キーは Shift+Tab のように前に付ける。要素を省くと現在フォーカスがある場所に送る"}}, {**_WITHIN, **_TIME}),
+    "key": ({"key": {**_TEXT, "description": "Enter・Tab・Space などのキー名か空白以外の 1 文字。修飾キーは Shift+Tab のように前に付ける。要素を省くと現在フォーカスがある場所に送る"}}, {**_WITHIN, **_TIME}),
     "select": ({"options": {"type": "array", "items": _TEXT, "description": "選択肢の表示名か値。1 件でも配列で指定する"}}, {**_WITHIN, **_TIME}),
-    "dialog": ({}, {"accept": {**_FLAG, "description": "省略すると読むだけ。true は OK または「離れる」、false はキャンセルまたは「とどまる」。alert を閉じる場合を除き、true では毎回本人に確認する"},
+    "dialog": ({}, {"accept": {**_FLAG, "description": "省略すると読むだけ。true は OK または「離れる」、false はキャンセルまたは「とどまる」。alert を閉じる場合を除き、true では毎回ユーザーに確認する"},
                     "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "回答するダイアログの id。accept を指定するときは必須"},
                     "text": {"type": "string", "description": "prompt で accept が真のときに入力する文。省略すると初期値を使う。ジョブに記録されるので秘密は渡さない"}}),
     "scroll": ({}, {**_WITHIN, "to": {"enum": ["down", "up", "top", "bottom"]}}),
@@ -101,21 +99,24 @@ _CATEGORIES = dict[str, dict[str, tuple[Fields, Fields]]]({"page": {
     "pdf": ({}, {}),
 }, "files": {
     "upload": ({"paths": {"type": "array", "items": _TEXT, "maxItems": 10,
-                          "description": "この会話の作業場所にあるファイルのパスの配列。相対パスの基準は作業場所。最大 10 件、合計 50 MiB まで。毎回、本人の確認が必要"}},
+                          "description": "この会話の作業場所にあるファイルのパスの配列。相対パスの基準は作業場所。最大 10 件、合計 50 MiB まで。毎回、ユーザーの確認が必要"}},
                {**_WITHIN, **_TIME}),
     "download": ({}, {**_WITHIN, **_TIME, "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "初回はクリックする要素を指定する。続きを待つときは要素の代わりに前の応答の id を指定し、押し直さない"}}),
 }})
 OPERATIONS = {name: given for operations in _CATEGORIES.values() for name, given in operations.items()}
 # 操作ごとの、/chrome/ の後の経路
 PATHS = {**{name: f"{category}/{name.replace('_', '-')}" for category, operations in _CATEGORIES.items() for name in operations},
-         "handover": "tabs/handover", "batch": "actions/batch", "guide": "guide"}
+         "attach": "tabs/attach", "handover": "tabs/handover", "batch": "actions/batch", "guide_cursor": "guide/cursor", "guide_instruction": "guide/instruction"}
+METHODS = {"guide_instruction": "PUT"}  # ほかは POST
+# 未割当のタブを担当する操作。まだ番号（tab_id）がないので、batch では使えない。
+_ATTACH: Fields = {"target_id": {**_TEXT, "description": "GET /chrome/tabs?scope=all の items[].target_id。担当を取得するときだけに使い、Chrome を再起動すると変わる"}}
 # タブを渡す操作。1 つのタブではなく、いくつかをまとめて扱うので、batch では使えない。
 _HANDOVER: Fields = {
     "tab_ids": {"type": "array", "items": _TAB["tab_id"], "minItems": 1, "maxItems": 100, "description": "この会話で使えるタブの番号。使えない番号が 1 つでもあれば、どのタブも渡さない"},
-    "to": {**_TEXT, "description": "本人に渡してグループから外すには user。別の会話に渡すには会話 ID（例 C8）。ホスト名を省くと、渡す側の会話と同じホストを指す。別のホストなら laptop:C8 のように指定する"},
+    "to": {**_TEXT, "description": "ユーザーに渡してグループから外すには user。別の会話に渡すには会話 ID（例 C8）。ホスト名を省くと、渡す側の会話と同じホストを指す。別のホストなら laptop:C8 のように指定する"},
 }
 # ファイルの中身を運ぶ操作と、そのために api/chrome.py が拡張に送る手順。batch では使えない。
-CARRIED = {"upload": ("attach", "piece"), "download": ("download", "take", "leave")}
+CARRIED = {"upload": ("deliver", "piece"), "download": ("download", "take", "leave")}
 _STEPPED = [name for name in OPERATIONS if name not in CARRIED]
 
 
@@ -129,15 +130,15 @@ def _page(unit: str) -> Fields:
 _WHEN = "ISO 8601 の日時か日付。日付だけならその日の 0 時、時差を省くと操作先のホストの時刻"
 # GET で読む操作と、その必須のクエリと省略できるクエリ
 QUERIES = dict[str, tuple[Fields, Fields]]({
-    "tabs": ({}, {"scope": {"enum": ["owned", "all"], "default": "owned", "description": "owned はこの会話の担当タブ。all は接続中のプロファイルの通常ウインドウにある全タブ（シークレットを除く）。all には本人の許可が必要"}}),
+    "tabs": ({}, {"scope": {"enum": ["owned", "all"], "default": "owned", "description": "owned はこの会話の担当タブ。all は接続中のプロファイルの通常ウインドウにある全タブ（シークレットを除く）。all にはユーザーの許可が必要"}}),
     "browsing": ({}, {"query": {**_TEXT, "description": "伏せ字にした題名と URL から、空白で区切った語をすべて含むページを探す。大文字と小文字は区別せず、URL は % 符号化を解いた形でも探す"},
                       "domain": {"type": "string", "pattern": r"^[^\s/:?#@]+$", "description": "ドメイン。サブドメインを含む（例 example.com）"},
                       "since": {**_TEXT, "description": f"この時刻以降に訪問したページ。{_WHEN}"},
                       "until": {**_TEXT, "description": f"この時刻より前に訪問したページ。{_WHEN}"}, **_page("ページ")}),
     "visits": ({"id": {"type": "string", "pattern": "^[0-9]{1,19}$", "description": "GET /chrome/history の items[].id。URL は指定できない"}}, _page("訪問")),
 })
-# 本人が許可を選ぶ操作と、その許可の単位（tabs は scope が all のとき）
-LOOKUPS = {"tabs": "tabs", "browsing": "history", "visits": "history"}
+# ユーザーが許可を選ぶ操作と、その許可の単位（tabs は scope が all のとき）。拡張の consent.js の LOOKUPS と同じ
+LOOKUPS = {"tabs": "tabs", "browsing": "history", "visits": "history", "attach": "attach"}
 
 
 def parse_query(operation: str, query: str) -> dict[str, object]:
@@ -154,10 +155,10 @@ def parse_query(operation: str, query: str) -> dict[str, object]:
 def fields(operation: str) -> tuple[Fields, Fields]:
     if operation == "batch":
         return {**_TAB, **steps_of(_STEPPED, "tab_id")}, {}
-    if operation == "handover":
-        return _HANDOVER, {}
-    if operation == "guide":  # 見せるだけで、ページには何もしない。batch では使えない。
-        return guide.FIELDS
+    if operation in ("attach", "handover"):
+        return _ATTACH if operation == "attach" else _HANDOVER, {}
+    if operation in guide.FIELDS:
+        return guide.FIELDS[operation]
     required, optional = OPERATIONS[operation]
     return {**_TAB, **required}, optional
 
@@ -169,7 +170,13 @@ def schema(operation: str) -> dict[str, object]:
 def check(operation: str, found: Mapping[str, object]) -> None:
     """引数の形を確かめる。違えば、どこが違うかを ValueError で伝える。"""
     if operation == "batch":
-        return check_steps(found, _TAB, _STEPPED, lambda action, given, where: check_fields(given, *OPERATIONS[action], where))
-    if operation == "guide":
-        return guide.check(found)
-    check_fields(found, *fields(operation), "")
+        return check_steps(found, _TAB, _STEPPED, lambda action, given, where: _check(action, given, OPERATIONS[action], where))
+    if operation in guide.FIELDS:
+        return guide.check(operation, found)
+    _check(operation, found, fields(operation), "")
+
+
+def _check(operation: str, found: Mapping[str, object], known: tuple[Fields, Fields], where: str) -> None:
+    check_fields(found, *known, where)
+    if operation == "click" and found.get("button") == "right" and (found.get("count", 1) != 1 or found.get("real")):
+        raise ValueError(f"{where}button が right のときは、count の 2 以上と real: true を使えません")

@@ -6,8 +6,9 @@
 |---|---|
 | [server.py](server.py) | 起動、振り分け、画面のファイルの配信 |
 | [gateway.py](gateway.py) | ランタイムへの中継と、許可する操作の一覧（`ROUTES`） |
-| [nginx.py](nginx.py) | Linux の入口。systemd から受け取るソケットと、nginx が確かめた本人の照合 |
+| [nginx.py](nginx.py) | Linux の入口。systemd から受け取るソケットと、nginx が確かめたユーザーの照合 |
 | [loopback.py](loopback.py) | localhost の入口。ループバックの待ち受けと、`Host`・`Origin` の検査 |
+| [state.py](state.py) | Windows と macOS で動いている Web サーバーの様子（`data/service/web.json`）の読み取り |
 | [test_web.py](test_web.py) | 安全の層の試験。直下で `python -m unittest runtime.web.test_web` |
 
 ## 起動の引数
@@ -45,7 +46,7 @@ localhost のポートは [`config/system.toml`](../../examples/system.toml) の
 - 別のホストに送る前の切断は、書き込みなら `424`（未送信）、読み取りなら `503`。送った後の切断と、応答がないときは `504`。同時に待つのは 12 件までで、超えたらすぐ `424` か `503` を返す。
 - 1 KiB 以上の `GET` の応答は、ブラウザが受け取れるなら gzip にする。添付の中身は圧縮しない。
 
-[「PC操作」](../../docs/system-chat.md#pc操作を開く)は `api/v1/pc/…`、直接つながるホストには `api/peers/<名前>/v1/pc/…` を使う。本人の操作として中継し、会話向けの `/chrome/…` や `/computer-use/…` とは経路を分ける。確認への回答は操作先の `pc/asks/{id}/answer` に送る。依頼元の許可待ちを取り消しても、会話への通知が止まるだけで、操作先への回答にはならない。
+[「PC操作」](../../docs/system-chat.md#pc操作を開く)は `api/v1/pc/…`、直接つながるホストには `api/peers/<名前>/v1/pc/…` を使う。ユーザーの操作として中継し、会話向けの `/chrome/…` や `/computer-use/…` とは経路を分ける。確認への回答は操作先の `pc/asks/{id}/answer` に送る。依頼元の許可待ちを取り消しても、会話への通知が止まるだけで、操作先への回答にはならない。
 
 ### 成果物のフォルダ
 
@@ -55,11 +56,11 @@ localhost の画面の CSP は、同じ場所のファイルだけを読み込�
 
 ## だれが使えるか
 
-どちらの入口でも、別のホストを操作できるかは[ランタイムが接続元を調べて](../../docs/peers.md#本人の操作)決める。
+どちらの入口でも、別のホストを操作できるかは[ランタイムが接続元を調べて](../../docs/peers.md#ユーザーの操作)決める。
 
 ### localhost（Windows・macOS）
 
-`127.0.0.1` と `[::1]` だけで待ち、**認証はしない。同じ PC で動くプログラムなら、だれでも本人として操作できる。** 会話のコマンドも、ほかの OS ユーザーも含む。
+`127.0.0.1` と `[::1]` だけで待ち、**認証はしない。同じ PC で動くプログラムなら、だれでもユーザーとして操作できる。** 会話のコマンドも、ほかの OS ユーザーも含む。
 
 ほかのサイトのページからは使えない。`Host` が `localhost`・`127.0.0.1`・`[::1]` と実際のポートの組でない要求（DNS リバインディング）と、`Origin` が違う要求、`Origin` のない書き込みを `403` で断る。
 
@@ -67,8 +68,8 @@ localhost の画面の CSP は、同じ場所のファイルだけを読み込�
 
 `api/health` を除き、画面のファイルも含めて、次のどれか 1 つでも満たさなければ `403`。
 
-1. ソケットにつないだプロセスのユーザーが `www-data`。
-2. nginx が渡す本人のメール（`X-Sagisawa-Email`）が、設定のメール（`X-Sagisawa-Expected-Email`、URL エンコード済み）と一致する。空と重複は断る。**同じ名前のヘッダーをブラウザから受け取らないように、nginx で必ず上書きする。**
+1. ソケットにつないだプロセスの OS ユーザーが `www-data`。
+2. nginx が渡すユーザーのメール（`X-Sagisawa-Email`）が、設定のメール（`X-Sagisawa-Expected-Email`、URL エンコード済み）と一致する。空と重複は断る。**同じ名前のヘッダーをブラウザから受け取らないように、nginx で必ず上書きする。**
 3. 見る役のクッキー（`sagisawa_view` が `friend` か `public`）がない。
 4. 書き込みは、同じオリジンから送られている。
 
@@ -76,7 +77,7 @@ nginx は、ベースパスを含むパスをそのまま渡す（`proxy_pass` �
 
 systemd では次の条件で動かす。
 
-- **`/system.slice` の直下のシステムの unit で、全プロセスをランタイムと同じユーザーで動かす。** ほかの形では、別のホストへの本人の操作が `403` になる（[Linux での本人確認](../../docs/peers.md#linux-での本人確認)）。root で動く `ExecStartPre=+…` などを同じサービスに置かない。
+- **`/system.slice` の直下のシステムの unit で、全プロセスをランタイムと同じ OS ユーザーで動かす。** ほかの形では、別のホストへのユーザーの操作が `403` になる（[Linux での本人確認](../../docs/peers.md#linux-での本人確認)）。root で動く `ExecStartPre=+…` などを同じサービスに置かない。
 - `.socket` の unit から待ち受けを 1 本だけ渡す。`SocketUser=root`・`SocketGroup=www-data`・`SocketMode=0660`。`Accept=yes` は使えない。
 - 書き込む場所はない。`ProtectSystem=strict`・`ProtectHome=read-only`・`PrivateTmp=yes`・`PrivateDevices=yes`・`NoNewPrivileges=yes`・`RestrictAddressFamilies=AF_UNIX` で動く。`ProtectHome` を `yes` にすると、コードとランタイムのソケットに届かない。
 - メモリは待機中に約 30 MB。上限は 256 MB でよい。

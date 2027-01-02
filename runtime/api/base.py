@@ -28,7 +28,7 @@ class Waiting:
 
 @dataclass(frozen=True)
 class Guest:
-    """本人とも手元の会話とも確かめられていない呼び出し元。読めるものを一覧で決め、ほかは断る。所有や担当と照合しない。
+    """ユーザーとも手元の会話とも確かめられていない呼び出し元。読めるものを一覧で決め、ほかは断る。所有や担当と照合しない。
 
     host があれば、つないだ別のホストの会話（conversation が空なら、会話の外）。番号が同じでも手元の会話とは別で、手元の会話を引くのに使わない。
     """
@@ -47,13 +47,13 @@ class Driver(Guest):
     link: str
     title: str
     act: int = 0  # 別のホストの会話の、履歴の番号
-    request: str = ""  # 別のホストの会話の、本人に尋ねるときの番号。空なら、答えを届けられない版
+    request: str = ""  # 別のホストの会話の、ユーザーに尋ねるときの番号。空なら、答えを届けられない版
 
     def valid(self) -> bool:
         return super().valid() and re.fullmatch("[0-9a-f]{32}", self.link) is not None
 
 
-Sender = History | Guest  # None は本人の操作
+Sender = History | Guest  # None はユーザーの操作
 
 
 class Error(Exception):

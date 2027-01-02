@@ -1,7 +1,7 @@
 // ファイルの受け渡し。チャットの作業場所を読み書きするのは、チャットのあるホストのランタイム（api/chrome.py）。
-// ここには、手順（operations.py の CARRIED）ごとに分けて届く。upload は attach・piece、download は download・take・leave。
+// ここには、手順（operations.py の CARRIED）ごとに分けて届く。upload は deliver・piece、download は download・take・leave。
 //
-// ダウンロードは Chrome が本人の「ダウンロード」フォルダに保存する。チャットの操作で始まったと確かめたものだけを、storage.session の
+// ダウンロードは Chrome がユーザーの「ダウンロード」フォルダに保存する。チャットの操作で始まったと確かめたものだけを、storage.session の
 // 「download:持ち主:id」に Chrome での番号で残す。id は始めたチャットだけが使える。Chrome を終えるか、拡張を読み込み直すと消える。
 import { siteOf } from "./consent.js";
 import * as debug from "./debug.js";
@@ -58,7 +58,7 @@ const encode = (data) => new Promise((resolve, reject) => {
 
 // 押して、このタブから始まったダウンロードの id（ids）と、一緒に開いたタブ（more）を返す。デバッガーは、始まるまでの間だけつなぐ。
 // Chrome は、どのタブから始まったかを downloads には出さない。そこで、このタブで始まったとデバッガーが知らせた URL か、このタブから開いた
-// タブの URL と、同じ URL で作られたものを探す。同じ URL のものが知らせより多ければ、本人のものと区別できないので、どれも選ばない。
+// タブの URL と、同じ URL で作られたものを探す。同じ URL のものが知らせより多ければ、ユーザーのものと区別できないので、どれも選ばない。
 async function begin(owner, given, turn, end) {
   const { tabId, url: address, from } = await reach(owner, given, turn, "operate");
   // 別のサイトの枠で始まったダウンロードは、デバッガーが知らせない。押すとファイルだけが残るので、先に断る。
@@ -119,9 +119,9 @@ async function follow(owner, id, turn, end) {
 }
 
 export const files = {
-  // 名前とハッシュだけで本人の許可を確かめ、中身がそろっていれば入れる。足りなければ、続きの位置を wanted で返す。
-  async attach(owner, given, turn) {
-    const { wanted, target, how } = await act(owner, "attach", given, turn);
+  // 名前とハッシュだけでユーザーの許可を確かめ、中身がそろっていれば入れる。足りなければ、続きの位置を wanted で返す。
+  async deliver(owner, given, turn) {
+    const { wanted, target, how } = await act(owner, "deliver", given, turn);
     if (wanted) return { wanted };
     return { ...(await after(owner, given, target)), files: given.files.map(({ name, size }) => ({ name, size })), how };
   },

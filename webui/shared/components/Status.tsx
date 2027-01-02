@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import s from "./Status.module.css";
 
-/** ok は正常、run は動いている途中、warn は本人の対応待ちか注意、bad は異常、off は切れているか止まっている */
+/** ok は正常、run は動いている途中、warn はユーザーの対応待ちか注意、bad は異常、off は切れているか止まっている */
 export type Tone = "ok" | "run" | "warn" | "bad" | "off";
 
 /** 小さな丸。色だけに頼らないよう、意味は隣の文字か aria-label でも伝える。 */

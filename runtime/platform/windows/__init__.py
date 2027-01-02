@@ -125,7 +125,7 @@ def metrics() -> dict[str, dict[str, int]]:
     GlobalMemoryStatusEx(byref(memory))
     folder = ctypes.create_unicode_buffer(260)
     GetSystemWindowsDirectory(folder, len(folder))  # 環境変数の SystemDrive は、起動した側が変えられる。
-    free, size, empty = c_uint64(), c_uint64(), c_uint64()  # 本人が使える残り、全体、空き全体
+    free, size, empty = c_uint64(), c_uint64(), c_uint64()  # この OS ユーザーが使える残り、全体、空き全体
     GetDiskFreeSpaceEx(Path(folder.value).anchor, byref(free), byref(size), byref(empty))
     return {
         "cpu": {"busy": total - number(idle), "total": total, "core_count": os.cpu_count() or 1},

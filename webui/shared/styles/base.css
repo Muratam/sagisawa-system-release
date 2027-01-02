@@ -5,7 +5,7 @@
  *   面:   --bg（ページ）--bg-side（沈めた面）--surface（パネル）--surface-2（パネルの中の面・ホバー）--surface-3（溝・ゲージの地）
  *   線:   --line（細い罫線）--line-strong（強めの罫線・入力の枠）
  *   文字: --ink（本文）--ink-sub（小さくても読ませる補足）--ink-soft（補足）--ink-faint（軸・目盛り）
- *   色:   意味にだけ使う。--accent（いまいる場所・選択・動いているもの）--ok（正常）--warn（本人の番・注意）--bad（異常）。-soft は地の色
+ *   色:   意味にだけ使う。--accent（いまいる場所・選択・動いているもの）--ok（正常）--warn（ユーザーの番・注意）--bad（異常）。-soft は地の色
  *         --c1〜--c6 は図の系列（意味は持たない）
  *   余白: --gap-1〜--gap-5
  *   字:   --text-xs〜--text-lg、--font-sans（本文）--font-mono（数字・時刻・パス）
@@ -30,6 +30,7 @@
   --ok-soft: rgb(79 195 138 / 0.13);
   --warn: #f0b445;
   --warn-soft: rgb(240 180 69 / 0.14);
+  --violet: #cf8af0;
   --bad: #f26d6d;
   --bad-soft: rgb(242 109 109 / 0.14);
   --c1: #2aa1be;

@@ -30,11 +30,11 @@ _USAGE = """\
 操作:
   status  相手ごとの接続状態、保留中の依頼数、通信障害の理由を表示する
   check   設定・鍵・接続・入口を診断する。何も変えない
-  on      手動で止めた接続を再開する（本人と統括だけ）
-  off     接続を止める。再起動後も on にするまでつながらない（本人と統括だけ）
-  init    共有鍵を作る。すでにある鍵はそのまま使う（本人だけ）
-  join    相手が作った鍵を標準入力から受け取る（本人だけ）
-  renew   鍵を作り直す。その鍵を使うすべての相手に影響する（本人だけ）
+  on      手動で止めた接続を再開する（ユーザーと統括だけ）
+  off     接続を止める。再起動後も on にするまでつながらない（ユーザーと統括だけ）
+  init    共有鍵を作る。すでにある鍵はそのまま使う（ユーザーだけ）
+  join    相手が作った鍵を標準入力から受け取る（ユーザーだけ）
+  renew   鍵を作り直す。その鍵を使うすべての相手に影響する（ユーザーだけ）
 
 相手を省くと、status と check はすべての相手を調べます。
 on と off は相手が 1 台、init・join・renew は鍵が 1 種類のときに相手を省けます。
@@ -66,12 +66,12 @@ def _names(peers: list[Peer]) -> str:
 def _personal(config: Config) -> None:
     """会話のコマンドを断る。環境変数を外したものも、動いているランタイムが接続元から見分ける。
 
-    端末の有無では決めない。本人の root の作業から、runuser などで呼ぶことがある。
+    端末の有無では決めない。ユーザーが root での作業中に、runuser などで呼ぶことがある。
     """
     if ADDRESS in os.environ:
         raise OSError(PERSONAL)
     if not platform.owned(config.place.data):
-        raise OSError("ランタイムの OS ユーザーで実行してください。ほかのユーザーで作った鍵は、ランタイムが使えません")
+        raise OSError("ランタイムの OS ユーザーで実行してください。ほかの OS ユーザーで作った鍵は、ランタイムが使えません")
     try:
         reply = request(config.place.control, "personal")
     except NotRunning:
